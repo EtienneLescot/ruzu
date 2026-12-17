@@ -32,21 +32,9 @@ Works on **any already-provisioned `x86_64` Ubuntu 24.04 / 26.04 / 22.04 or Debi
 
 ## 3. One-Command Non-Interactive Ruzu Install
 
+*(Single-line safe on both POSIX shells and Windows PowerShell)*:
 ```bash
-ssh <user>@<VM_IP> '
-  set -euo pipefail
-  sudo apt-get update -qq && sudo apt-get install -y -qq git curl ca-certificates
-  if [ -d /opt/ruzu/.git ]; then
-    sudo git -C /opt/ruzu pull --ff-only
-  else
-    sudo git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu
-  fi
-  cd /opt/ruzu
-  sudo RUZU_NONINTERACTIVE=1 \
-       RUZU_HTTPS_MODE="sslip" \
-       TZ="Europe/Paris" \
-       bash /opt/ruzu/iac/install.sh
-'
+ssh <user>@<VM_IP> "set -euo pipefail; sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq git curl ca-certificates && (if [ -d /opt/ruzu/.git ]; then sudo git -C /opt/ruzu pull --ff-only; else sudo git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu; fi) && cd /opt/ruzu && sudo RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE=sslip TZ=Europe/Paris bash /opt/ruzu/iac/install.sh"
 ```
 *(For `domain` mode, add `RUZU_CUSTOM_DOMAIN="ruzu.example.com"`. For `tailscale` mode, use `RUZU_HTTPS_MODE="tailscale"` and then run `sudo tailscale up` + `sudo tailscale serve --bg --https=443 http://127.0.0.1:8787`.)*
 

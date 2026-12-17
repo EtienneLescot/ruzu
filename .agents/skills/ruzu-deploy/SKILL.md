@@ -89,7 +89,7 @@ Once installation completes (via `cloud-init.yaml` or `iac/install.sh`), run **a
    ssh <user>@<VM_IP> "cd /opt/ruzu && sudo docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml --profile caddy ps"
    ```
    Expected: `browser` (`healthy`), `cdp-proxy` (`healthy`), `agy-hub` (`healthy`), `caddy` (`Up` in `sslip`/`domain` mode).
-3. **Verify public HTTPS with strict TLS (never `curl -k`):**
+3. **Verify public HTTPS with strict TLS (never `-k`; on Windows PowerShell use `curl.exe` instead of `curl`):**
    ```bash
    curl -fsS "https://<DASHED_IP>.sslip.io/api/health"
    ```

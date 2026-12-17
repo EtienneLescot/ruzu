@@ -38,14 +38,9 @@ OVHcloud offers two distinct paths for Ruzu: **Classic VPS** (lowest monthly pri
    Confirm `x86_64` and ~8 GB RAM.
 
 ### Install Ruzu on the OVH VPS
+*(Single-line safe on both POSIX shells and Windows PowerShell)*:
 ```bash
-ssh ubuntu@<REAL_VM_IP> '
-  set -euo pipefail
-  sudo apt-get update -qq && sudo apt-get install -y -qq git curl ca-certificates
-  [ -d /opt/ruzu/.git ] || sudo git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu
-  cd /opt/ruzu
-  sudo RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE=sslip TZ=Europe/Paris bash /opt/ruzu/iac/install.sh
-'
+ssh ubuntu@<REAL_VM_IP> "set -euo pipefail; sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq git curl ca-certificates && ([ -d /opt/ruzu/.git ] || sudo git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu) && cd /opt/ruzu && sudo RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE=sslip TZ=Europe/Paris bash /opt/ruzu/iac/install.sh"
 ```
 *(Firewall note: OVH's Network Firewall is off by default on new VPS instances, so UFW configured by `install.sh` handles ports cleanly. If the user manually enabled OVH Network Firewall, ensure TCP `22`, `80`, `443` and UDP `443` are allowed.)*
 

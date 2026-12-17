@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Ruzu — Turnkey VM Setup Script (Ubuntu 22.04/24.04 & Debian 12)
+# Ruzu — Turnkey VM Setup Script (Ubuntu 22.04/24.04/26.04 & Debian 12)
 # Supports 3 automatic HTTPS modes (100% iOS ATS strict compliant):
 #   1. sslip     (default): Caddy + <ip-dashed>.sslip.io (zero domain, zero VPN app)
 #   2. tailscale           : Tailscale Serve (*.ts.net, zero open public ports)
@@ -26,6 +26,8 @@ log "Installation de Ruzu dans ${RUZU_DIR}…"
 
 # 1. Base packages & Docker
 export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=l
+export NEEDRESTART_SUSPEND=1
 apt-get update -qq
 apt-get install -y -qq curl ca-certificates jq gnupg ufw openssl >/dev/null
 
@@ -163,12 +165,15 @@ cat > /usr/local/bin/ruzu-auth <<EOF
 set -euo pipefail
 cd "${RUZU_DIR}"
 if [[ "\${1:-}" == "--status" ]]; then
-  docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml exec -T agy-hub agy login --status
-  exit \$?
+  if ! docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml exec -T agy-hub agy login --status; then
+    echo "[ruzu] Not signed in yet. Run: sudo ruzu-auth" >&2
+    exit 1
+  fi
+  exit 0
 fi
 docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml exec agy-hub agy login --no-browser
 docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml restart agy-hub >/dev/null
-echo "[ruzu] Connexion Gemini validée et agy-hub redémarré."
+echo "[ruzu] Gemini authentication saved and agy-hub restarted."
 EOF
 chmod 0755 /usr/local/bin/ruzu-auth
 

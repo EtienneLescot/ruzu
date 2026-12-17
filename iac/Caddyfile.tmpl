@@ -7,11 +7,10 @@ ${RUZU_DOMAIN} {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
 		-Server
+		-X-Powered-By
 	}
 
 	reverse_proxy agy-hub:8787 {
 		flush_interval -1
-		header_up X-Forwarded-Proto {scheme}
-		header_up X-Forwarded-Host {host}
 	}
 }
