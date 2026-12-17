@@ -36,12 +36,26 @@
 
 ## Déployer ta VM en quelques clics
 
-### Option 1 · Sans installer aucun outil — 3 clics chez ton hébergeur *(Recommandé)*
+### Option 1 · Avec ton agent IA — 1 seul prompt à coller *(Recommandé)*
+
+Compatible **Antigravity, Claude Code, Codex, Cursor, Gemini CLI**. Colle simplement ce prompt dans ton agent :
+
+```text
+Clone https://github.com/EtienneLescot/ruzu et suis la skill .agents/skills/ruzu-deploy/SKILL.md pour déployer mon assistant personnel Ruzu sur ma VM.
+```
+
+La skill **[`ruzu-deploy`](.agents/skills/ruzu-deploy/SKILL.md)** s’occupe de tout de manière 100 % agnostique :
+1. Elle détecte tes outils locaux (`ssh`, `hcloud`, `scw`, `doctl`, `gcloud`, `aws`, `terraform`, clé SSH) et te demande simplement ton fournisseur (**OVHcloud**, **Hetzner**, **Scaleway**, **DigitalOcean**, **GCP/AWS** ou **VPS déjà existant**).
+2. Elle charge le playbook dédié ([OVHcloud](.agents/skills/ruzu-deploy/references/ovhcloud.md), [Hetzner](.agents/skills/ruzu-deploy/references/hetzner.md), [Scaleway](.agents/skills/ruzu-deploy/references/scaleway.md), [DigitalOcean](.agents/skills/ruzu-deploy/references/digitalocean.md), [GCP/AWS](.agents/skills/ruzu-deploy/references/gcp-aws.md), [VPS existant](.agents/skills/ruzu-deploy/references/existing-vps.md)), vérifie les stocks/prix en direct avant tout achat, installe Ruzu + HTTPS automatique, puis t’accompagne jusqu’au `sudo ruzu-auth` et au QR code `sudo ruzu-pair`.
+
+---
+
+### Option 2 · Manuellement en 3 clics chez ton hébergeur *(Cloud-Init)*
 
 100 % agnostique : fonctionne sur **n’importe quelle VM Ubuntu 24.04 `x86_64` (4 vCPU / 8 Go RAM)** — **OVHcloud**, **Hetzner**, **Scaleway**, **DigitalOcean** ou tout VPS Linux :
 
 1. Crée un serveur **Ubuntu 24.04 `x86_64`** *(recommandé : 4 vCPU / 8 Go RAM — ex. OVH `VPS-2` / `d2-8`, Hetzner `CX33` / `CPX32`, etc.)*.
-2. Si ton hébergeur supporte **Cloud-Init / User Data**, colle simplement **[`iac/cloud-init.yaml`](iac/cloud-init.yaml)** *(sinon passe directement à l’Option 2 en 1 commande SSH, ou donne simplement ce repo à ton agent IA — [`AGENTS.md`](AGENTS.md) le guide de A à Z)* :
+2. Si ton hébergeur supporte **Cloud-Init / User Data**, colle simplement **[`iac/cloud-init.yaml`](iac/cloud-init.yaml)** *(sinon passe directement à l’Option 3 en 1 commande SSH)* :
    ```yaml
    #cloud-config
    package_update: true
@@ -62,7 +76,7 @@
 
 ---
 
-### Option 2 · Sur un VPS Ubuntu / Debian déjà existant (1 commande)
+### Option 3 · Sur un VPS Ubuntu / Debian déjà existant (1 commande)
 
 ```bash
 git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu && sudo bash /opt/ruzu/iac/install.sh
@@ -72,7 +86,7 @@ Le script te pose **une seule question** (HTTPS automatique `sslip.io`, privé `
 
 ---
 
-### Option 3 · Terraform 1-commande (Hetzner Cloud ou OVHcloud)
+### Option 4 · Terraform 1-commande (Hetzner Cloud ou OVHcloud)
 
 Pour provisionner la VM, le pare-feu et Ruzu en Infrastructure-as-Code :
 

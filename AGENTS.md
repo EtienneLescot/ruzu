@@ -1,6 +1,6 @@
 # AGENTS.md — Deploying **Ruzu** (`ruzu.me`) from Scratch
 
-When a user hands you this repository and asks to deploy their personal **Ruzu** assistant on a VM, follow this provider-agnostic playbook from start to finish.
+When a user hands you this repository and asks to deploy their personal **Ruzu** assistant on a VM, **read and follow the full provider-agnostic skill at [`.agents/skills/ruzu-deploy/SKILL.md`](.agents/skills/ruzu-deploy/SKILL.md)** (which includes dedicated provider playbooks for OVHcloud, Hetzner, Scaleway, DigitalOcean, GCP/AWS, and any existing Linux VPS).
 
 ---
 
