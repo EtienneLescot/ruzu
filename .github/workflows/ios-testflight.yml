@@ -32,11 +32,22 @@ jobs:
 
       - name: Build and run iOS Simulator unit tests
         run: |
-          xcodebuild test \
-            -project Ruzu.xcodeproj \
-            -scheme Dot \
-            -destination 'platform=iOS Simulator,name=iPhone 16' \
-            CODE_SIGNING_ALLOWED=NO
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((dev["udid"] for rt,devs in sorted(d.items(), reverse=True) if "iOS" in rt for dev in devs if dev.get("isAvailable") and "iPhone" in dev.get("name","")), ""))')
+          if [ -n "$SIM_ID" ]; then
+            echo "Testing on simulator UDID=$SIM_ID"
+            xcodebuild test \
+              -project Ruzu.xcodeproj \
+              -scheme Dot \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            echo "No iOS Simulator runtime preinstalled; compiling for generic iOS Simulator"
+            xcodebuild build \
+              -project Ruzu.xcodeproj \
+              -scheme Dot \
+              -destination 'generic/platform=iOS Simulator' \
+              CODE_SIGNING_ALLOWED=NO
+          fi
 
   deploy-testflight:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_testflight == true

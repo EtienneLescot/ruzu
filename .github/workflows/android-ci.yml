@@ -27,7 +27,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests and build Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-watch-fs --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-watch-fs --stacktrace
 
       - name: Upload Dot Android APK
         uses: actions/upload-artifact@v4
