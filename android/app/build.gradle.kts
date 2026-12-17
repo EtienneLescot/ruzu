@@ -20,14 +20,14 @@ if (keystorePropsFile.exists()) {
 
 android {
     namespace = "com.agydots.dot"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "me.ruzu.app"
         minSdk = 29
-        targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        targetSdk = 36
+        versionCode = 3
+        versionName = "1.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -49,6 +49,9 @@ android {
             }
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                debugSymbolLevel = "FULL"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
