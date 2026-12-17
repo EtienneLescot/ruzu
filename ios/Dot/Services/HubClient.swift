@@ -1,0 +1,377 @@
+import Foundation
+
+public enum HubClientError: LocalizedError {
+    case invalidUrl
+    case unauthorized
+    case serverError(Int, String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidUrl:
+            return "URL du serveur invalide"
+        case .unauthorized:
+            return "Authentification requise (vérifie le token dans Réglages)"
+        case let .serverError(code, body):
+            return body.isEmpty ? "Erreur serveur (\(code))" : "Erreur serveur (\(code)): \(body)"
+        }
+    }
+}
+
+public enum WsConnectionState: Equatable, Sendable {
+    case connecting
+    case connected
+    case disconnected
+}
+
+public final class HubClient: @unchecked Sendable {
+    private let session: URLSession
+    private var wsTask: URLSessionWebSocketTask?
+    private var receiveTask: Task<Void, Never>?
+    private var shouldRunWs = false
+    private var backoffSeconds: Double = 1.0
+
+    public var config: HubConfig
+
+    public var onWsStateChanged: (@Sendable (WsConnectionState) -> Void)?
+    public var onWsEvent: (@Sendable (WsEvent) -> Void)?
+
+    public init(config: HubConfig = HubConfig(serverUrl: HubConfig.defaultServerUrl, authToken: "")) {
+        self.config = config
+        let urlConfig = URLSessionConfiguration.default
+        urlConfig.timeoutIntervalForRequest = 300
+        urlConfig.timeoutIntervalForResource = 360
+        self.session = URLSession(configuration: urlConfig)
+    }
+
+    public func getHealth() async throws -> HealthResponse {
+        try await requestJson("/api/health", method: "GET")
+    }
+
+    public func exchangePairing(
+        serverUrl: String,
+        bootstrapToken: String,
+        deviceName: String,
+        devicePubkey: String? = nil
+    ) async throws -> PairExchangeResponse {
+        let base = HubUrlHelper.normalizeBaseUrl(serverUrl)
+        guard let url = URL(string: "\(base)/api/pair/exchange") else {
+            throw HubClientError.invalidUrl
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload = PairExchangeRequest(
+            bootstrapToken: bootstrapToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            deviceName: deviceName.isEmpty ? "iPhone" : deviceName,
+            platform: "ios",
+            devicePubkey: devicePubkey
+        )
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
+        }
+        return try JSONDecoder().decode(PairExchangeResponse.self, from: data)
+    }
+
+    public func getMessages() async throws -> [ChatMessage] {
+        let resp: MessagesResponse = try await requestJson("/api/messages", method: "GET")
+        return resp.messages
+    }
+
+    public func resetThread() async throws {
+        try await requestEmpty("/api/messages", method: "DELETE")
+    }
+
+    public func sendMessage(text: String, images: [ImageAttachment]) async throws -> SendMessageResponse {
+        let payload = SendMessageRequest(text: text, images: images)
+        let body = try JSONEncoder().encode(payload)
+        return try await requestJson("/api/messages", method: "POST", body: body)
+    }
+
+    public func cancelRun() async throws {
+        try await requestEmpty("/api/cancel", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func notifyTakeoverDone() async throws -> SendMessageResponse {
+        try await requestJson("/api/takeover/done", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func getBrowserTabs() async throws -> [BrowserTab] {
+        let resp: BrowserTabsResponse = try await requestJson("/api/browser/tabs", method: "GET")
+        return resp.tabs
+    }
+
+    public func listRoutines() async throws -> [RoutineRecord] {
+        let resp: RoutinesResponse = try await requestJson("/api/routines", method: "GET")
+        return resp.routines
+    }
+
+    public func createRoutine(name: String, cron: String, prompt: String) async throws -> RoutineRecord {
+        let dict: [String: Any] = ["name": name, "cron": cron, "prompt": prompt, "enabled": true]
+        let body = try JSONSerialization.data(withJSONObject: dict)
+        let resp: RoutineSingleResponse = try await requestJson("/api/routines", method: "POST", body: body)
+        return resp.routine
+    }
+
+    public func toggleRoutine(id: String, enabled: Bool) async throws -> RoutineRecord {
+        let body = try JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        let resp: RoutineSingleResponse = try await requestJson("/api/routines/\(id)", method: "PATCH", body: body)
+        return resp.routine
+    }
+
+    public func deleteRoutine(id: String) async throws {
+        try await requestEmpty("/api/routines/\(id)", method: "DELETE")
+    }
+
+    public func runRoutineNow(id: String) async throws {
+        try await requestEmpty("/api/routines/\(id)/run", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func registerPushToken(_ token: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["token": token, "platform": "ios"])
+        try await requestEmpty("/api/push-tokens", method: "POST", body: body)
+    }
+
+    public func getGpmExtension() async throws -> GpmExtensionConfig {
+        let resp: GpmExtensionResponse = try await requestJson("/api/extensions/gpm", method: "GET")
+        return resp.gpm
+    }
+
+    public func updateGpmExtension(_ patch: GpmExtensionPatch) async throws -> GpmExtensionConfig {
+        let body = try JSONEncoder().encode(patch)
+        let resp: GpmExtensionResponse = try await requestJson("/api/extensions/gpm", method: "PATCH", body: body)
+        return resp.gpm
+    }
+
+    public func activateGpmExtension() async throws -> ActivateGpmResponse {
+        try await requestJson("/api/extensions/gpm/activate", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func startGoogleAuth() async throws -> StartGoogleAuthResponse {
+        try await requestJson("/api/extensions/gpm/start-google-auth", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func finishGoogleAuth() async throws -> GpmExtensionConfig {
+        let resp: GpmExtensionResponse = try await requestJson("/api/extensions/gpm/finish-google-auth", method: "POST", body: Data("{}".utf8))
+        return resp.gpm
+    }
+
+    public func getConnections() async throws -> ConnectionsResponse {
+        try await requestJson("/api/connections", method: "GET")
+    }
+
+    public func startAgentSiteConnection(domain: String, url: String? = nil) async throws -> StartAgentConnectionResponse {
+        var payload: [String: String] = ["domain": domain.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if let url, !url.isEmpty { payload["url"] = url }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try await requestJson("/api/connections/agent-start", method: "POST", body: body)
+    }
+
+    public func startSiteConnection(domain: String, url: String? = nil) async throws -> VaultApprovalRequest {
+        var payload: [String: String] = ["domain": domain.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if let url, !url.isEmpty { payload["url"] = url }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let resp: SingleApprovalResponse = try await requestJson("/api/connections/start", method: "POST", body: body)
+        return resp.approval
+    }
+
+    public func disconnectSite(domain: String) async throws -> [ConnectedSiteRecord] {
+        let encoded = domain.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? domain
+        let resp: DisconnectSiteResponse = try await requestJson("/api/connections/\(encoded)", method: "DELETE")
+        return resp.sites
+    }
+
+    public func startPunctualAuth() async throws -> VaultApprovalRequest {
+        let resp: SingleApprovalResponse = try await requestJson("/api/vault/punctual/start", method: "POST", body: Data("{}".utf8))
+        return resp.approval
+    }
+
+    public func getPendingVaultApprovals() async throws -> [VaultApprovalRequest] {
+        let resp: VaultApprovalsResponse = try await requestJson("/api/vault/approvals", method: "GET")
+        return resp.approvals
+    }
+
+    public func approveVaultWithGpm(id: String, email: String? = nil) async throws -> VaultApproveGpmOutcome {
+        var dict: [String: String] = [:]
+        if let email, !email.isEmpty { dict["email"] = email }
+        let body = try JSONEncoder().encode(dict)
+        let req = try makeRequest("/api/vault/approvals/\(id)/approve-gpm", method: "POST", body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        if (200 ..< 300).contains(http.statusCode) {
+            return VaultApproveGpmOutcome(ok: true, needsMobileAuth: false, error: nil)
+        }
+        if let decoded = try? JSONDecoder().decode(VaultApproveGpmOutcome.self, from: data) {
+            return decoded
+        }
+        return VaultApproveGpmOutcome(ok: false, needsMobileAuth: http.statusCode == 409, error: "Erreur (\(http.statusCode))")
+    }
+
+    public func fulfillVaultApproval(id: String, envelope: VaultFulfillRequest) async throws -> VaultFulfillResponse {
+        let body = try JSONEncoder().encode(envelope)
+        let req = try makeRequest("/api/vault/approvals/\(id)/fulfill", method: "POST", body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        if let decoded = try? JSONDecoder().decode(VaultFulfillResponse.self, from: data) {
+            return decoded
+        }
+        if (200 ..< 300).contains(http.statusCode) {
+            return VaultFulfillResponse(ok: true, nextStep: "done", promptHint: nil, nextApproval: nil, error: nil)
+        }
+        return VaultFulfillResponse(ok: false, nextStep: "error", promptHint: nil, nextApproval: nil, error: "Erreur (\(http.statusCode))")
+    }
+
+    public func checkVaultApprovalStatus(id: String) async throws -> VaultApprovalStatusResponse {
+        try await requestJson("/api/vault/approvals/\(id)/status", method: "GET")
+    }
+
+    public func confirmPushApproval(id: String) async throws {
+        try await requestEmpty("/api/vault/approvals/\(id)/confirm-push", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func submitChoiceApproval(id: String, choiceId: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["choiceId": choiceId])
+        try await requestEmpty("/api/vault/approvals/\(id)/choose", method: "POST", body: body)
+    }
+
+    public func rejectVaultApproval(id: String) async throws {
+        try await requestEmpty("/api/vault/approvals/\(id)/reject", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func startWebSocket() {
+        shouldRunWs = true
+        connectWs()
+    }
+
+    public func restartWebSocket() {
+        wsTask?.cancel(with: .goingAway, reason: nil)
+        receiveTask?.cancel()
+        backoffSeconds = 1.0
+        if shouldRunWs {
+            connectWs()
+        }
+    }
+
+    public func stopWebSocket() {
+        shouldRunWs = false
+        receiveTask?.cancel()
+        wsTask?.cancel(with: .normalClosure, reason: nil)
+        wsTask = nil
+        onWsStateChanged?(.disconnected)
+    }
+
+    private func connectWs() {
+        guard shouldRunWs,
+              let url = HubUrlHelper.deriveWsUrl(serverUrl: config.serverUrl, token: config.authToken) else {
+            onWsStateChanged?(.disconnected)
+            return
+        }
+
+        onWsStateChanged?(.connecting)
+        var req = URLRequest(url: url)
+        let cleanToken = config.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanToken.isEmpty {
+            req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+        }
+
+        let task = session.webSocketTask(with: req)
+        wsTask = task
+        task.resume()
+
+        receiveTask?.cancel()
+        receiveTask = Task { [weak self] in
+            guard let self else { return }
+            self.backoffSeconds = 1.0
+            self.onWsStateChanged?(.connected)
+
+            while !Task.isCancelled {
+                do {
+                    let message = try await task.receive()
+                    switch message {
+                    case let .string(text):
+                        if let event = WsEvent.parse(from: text) {
+                            self.onWsEvent?(event)
+                        }
+                    case let .data(data):
+                        if let text = String(data: data, encoding: .utf8),
+                           let event = WsEvent.parse(from: text) {
+                            self.onWsEvent?(event)
+                        }
+                    @unknown default:
+                        break
+                    }
+                } catch {
+                    break
+                }
+            }
+
+            if !Task.isCancelled && self.shouldRunWs {
+                self.onWsStateChanged?(.disconnected)
+                let delay = self.backoffSeconds
+                self.backoffSeconds = min(self.backoffSeconds * 2.0, 15.0)
+                try? await Task.sleep(for: .seconds(delay))
+                if !Task.isCancelled && self.shouldRunWs {
+                    self.connectWs()
+                }
+            }
+        }
+    }
+
+    private func makeRequest(_ path: String, method: String, body: Data? = nil) throws -> URLRequest {
+        let base = HubUrlHelper.normalizeBaseUrl(config.serverUrl)
+        guard let url = URL(string: "\(base)\(path)") else {
+            throw HubClientError.invalidUrl
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        let cleanToken = config.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanToken.isEmpty {
+            req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+        }
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    private func requestJson<T: Decodable>(_ path: String, method: String, body: Data? = nil) async throws -> T {
+        let req = try makeRequest(path, method: method, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func requestEmpty(_ path: String, method: String, body: Data? = nil) async throws {
+        let req = try makeRequest(path, method: method, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
+        }
+    }
+}

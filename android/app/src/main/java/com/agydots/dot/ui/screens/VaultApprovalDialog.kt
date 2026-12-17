@@ -1,0 +1,542 @@
+package com.agydots.dot.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.agydots.dot.ui.components.DomainAutofillWebView
+import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.theme.DotBorder
+import com.agydots.dot.ui.theme.DotEmerald
+import com.agydots.dot.ui.theme.DotPrimary
+import com.agydots.dot.ui.theme.DotSurface
+import com.agydots.dot.ui.theme.DotSurfaceVariant
+import com.agydots.dot.ui.theme.DotText
+import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.RuzuJade
+import com.agydots.dot.ui.theme.RuzuJadeBorder
+import com.agydots.dot.ui.theme.RuzuJadeOnBadge
+import com.agydots.dot.ui.theme.RuzuJadeTint
+import com.agydots.dot.ui.theme.RuzuTextHi
+import com.agydots.dot.vault.VaultApprovalRequest
+
+@Composable
+fun VaultApprovalDialog(
+    approval: VaultApprovalRequest,
+    step: String,
+    promptHint: String?,
+    feedbackMessage: String?,
+    isSubmitting: Boolean,
+    onReject: () -> Unit,
+    onApproveWithGpmBiometrics: (email: String?) -> Unit,
+    onApproveWithNativeAuthBiometrics: (username: String, password: String) -> Unit,
+    onSubmit2faCode: (code: String) -> Unit,
+    onConfirmPush: () -> Unit,
+    onSelectChoice: (choiceId: String) -> Unit,
+    onOpenBrowserFallback: () -> Unit
+) {
+    val isSignup = approval.kind == "signup"
+    val isChoice = approval.kind == "choice" || step == "choice"
+    val showGpmPrimary = (approval.kind == "login" && approval.gpmEnabled && step == "credentials" && feedbackMessage.isNullOrBlank())
+
+    var useManualCredentials by remember(approval.domain, approval.kind) {
+        mutableStateOf(!showGpmPrimary)
+    }
+    var username by rememberSaveable(approval.id, approval.domain) { mutableStateOf(approval.suggestedEmail.orEmpty()) }
+    var password by remember(approval.id, approval.domain) { mutableStateOf("") }
+    var otpCode by rememberSaveable(approval.id, step) { mutableStateOf("") }
+
+    AlertDialog(
+        // Never auto-reject on window dismiss so switching to Google Authenticator / SMS / multitasking
+        // keeps the modal alive until the user explicitly completes it or taps "Annuler".
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
+        containerColor = DotSurface,
+        titleContentColor = DotText,
+        textContentColor = DotText,
+        icon = {
+            Icon(
+                when {
+                    isChoice -> Icons.Rounded.TouchApp
+                    isSignup -> Icons.Rounded.PersonAdd
+                    step == "2fa_code" || step == "2fa_push" -> Icons.Rounded.Security
+                    else -> Icons.Rounded.Lock
+                },
+                contentDescription = null,
+                tint = if (isChoice) DotPrimary else DotEmerald,
+                modifier = Modifier.size(30.dp)
+            )
+        },
+        title = {
+            Text(
+                when {
+                    isChoice -> approval.title?.takeIf { it.isNotBlank() } ?: "Fais ton choix"
+                    isSignup -> "Créer un compte · ${approval.domain}"
+                    step == "2fa_code" -> "Code de vérification · ${approval.domain}"
+                    step == "2fa_push" -> "Validation · ${approval.domain}"
+                    step == "captcha" -> "Vérification requise · ${approval.domain}"
+                    else -> "Connexion · ${approval.domain}"
+                },
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val subtitle = when {
+                    isChoice -> promptHint ?: approval.reason.ifBlank { "Choisis une option :" }
+                    isSignup -> "Un mot de passe sécurisé sera créé et enregistré."
+                    step == "2fa_code" -> promptHint ?: "Saisis le code reçu par SMS, email ou Authenticator."
+                    step == "2fa_push" -> promptHint ?: "Approuve la demande sur ton téléphone — Ruzu attend en arrière-plan."
+                    step == "captcha" -> promptHint ?: "Un CAPTCHA ou blocage imprévu demande une action manuelle."
+                    else -> "Tes mots de passe restent privés — Ruzu n'y a jamais accès."
+                }
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DotTextMuted
+                )
+
+                if (!feedbackMessage.isNullOrBlank()) {
+                    Text(
+                        feedbackMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotAmber
+                    )
+                }
+
+                when {
+                    isChoice -> {
+                        val options = approval.choices.orEmpty()
+                        val primaryOptions = options.filter { !it.secondary }.ifEmpty { options }
+                        val secondaryOptions = if (primaryOptions.size < options.size) {
+                            options.filter { it.secondary }
+                        } else {
+                            emptyList()
+                        }
+                        var showSecondary by remember(approval.id) { mutableStateOf(false) }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            primaryOptions.forEachIndexed { idx, opt ->
+                                ChoiceOptionCard(
+                                    label = opt.label,
+                                    description = opt.description,
+                                    highlighted = idx == 0,
+                                    isSubmitting = isSubmitting,
+                                    onClick = { onSelectChoice(opt.id) }
+                                )
+                            }
+
+                            if (secondaryOptions.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { showSecondary = !showSecondary },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        approval.secondaryLabel?.takeIf { it.isNotBlank() }
+                                            ?: "Autres moyens de se connecter",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = DotTextMuted
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        if (showSecondary) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = DotTextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (showSecondary) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        secondaryOptions.forEach { opt ->
+                                            ChoiceOptionCard(
+                                                label = opt.label,
+                                                description = opt.description,
+                                                highlighted = false,
+                                                isSubmitting = isSubmitting,
+                                                onClick = { onSelectChoice(opt.id) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    isSignup -> {
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it },
+                            label = { Text("Adresse email") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentType = ContentType.EmailAddress }
+                        )
+                        if (useManualCredentials) {
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("Mot de passe personnalisé (optionnel)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentType = ContentType.NewPassword }
+                            )
+                        }
+                    }
+
+                    step == "2fa_code" -> {
+                        val digitsCount = approval.digits ?: 6
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = { otpCode = it.take(16) },
+                            label = { Text("Code à $digitsCount chiffres") },
+                            placeholder = { Text("123456") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (!isSubmitting && otpCode.trim().isNotEmpty()) {
+                                        onSubmit2faCode(otpCode.trim())
+                                    }
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentType = ContentType.SmsOtpCode }
+                        )
+                    }
+
+                    step == "2fa_push" -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (!approval.matchCode.isNullOrBlank()) {
+                                Surface(
+                                    color = DotSurfaceVariant,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                                    ) {
+                                        Text(
+                                            "Nombre à sélectionner",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DotTextMuted
+                                        )
+                                        Text(
+                                            approval.matchCode,
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DotEmerald
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = DotEmerald
+                                )
+                                Text(
+                                    "Valide sur ton téléphone puis appuie sur « C'est validé ».",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DotText
+                                )
+                            }
+                        }
+                    }
+
+                    step == "captcha" -> {
+                        OutlinedButton(
+                            onClick = onOpenBrowserFallback,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Ouvrir le navigateur pour débloquer")
+                        }
+                    }
+
+                    else -> {
+                        if (approval.gpmEnabled && !useManualCredentials) {
+                            TextButton(onClick = { useManualCredentials = true }) {
+                                Text("Utiliser un autre identifiant")
+                            }
+                        } else {
+                            DomainAutofillWebView(
+                                domain = approval.domain,
+                                usernameLabel = "Identifiant ou email",
+                                usernamePlaceholder = "nom@exemple.com",
+                                passwordLabel = "Mot de passe",
+                                passwordPlaceholder = "••••••••",
+                                initialUsername = username,
+                                isEmail = true,
+                                isNewPassword = false,
+                                onCredentialsChanged = { u, p ->
+                                    username = u
+                                    password = p
+                                },
+                                onSubmit = { u, p ->
+                                    username = u
+                                    password = p
+                                    if (!isSubmitting && u.isNotBlank() && p.isNotBlank()) {
+                                        onApproveWithNativeAuthBiometrics(u, p)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                isChoice -> Unit
+
+                isSignup -> {
+                    Button(
+                        onClick = {
+                            if (useManualCredentials && password.isNotBlank()) {
+                                onApproveWithNativeAuthBiometrics(username, password)
+                            } else {
+                                onApproveWithGpmBiometrics(username)
+                            }
+                        },
+                        enabled = !isSubmitting && username.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                    ) {
+                        if (isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                        } else {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Créer le compte", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                step == "2fa_code" -> {
+                    Button(
+                        onClick = { onSubmit2faCode(otpCode.trim()) },
+                        enabled = !isSubmitting && otpCode.trim().isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                    ) {
+                        if (isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                        } else {
+                            Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Valider", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                step == "2fa_push" -> {
+                    Button(
+                        onClick = onConfirmPush,
+                        enabled = !isSubmitting,
+                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                    ) {
+                        if (isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                        } else {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("C'est validé", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                step == "captcha" -> {
+                    Button(
+                        onClick = onOpenBrowserFallback,
+                        colors = ButtonDefaults.buttonColors(containerColor = DotPrimary, contentColor = Color.White)
+                    ) {
+                        Text("Prendre la main", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                approval.gpmEnabled && !useManualCredentials -> {
+                    Button(
+                        onClick = { onApproveWithGpmBiometrics(null) },
+                        enabled = !isSubmitting,
+                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                    ) {
+                        if (isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                        } else {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Continuer", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                else -> {
+                    Button(
+                        onClick = { onApproveWithNativeAuthBiometrics(username, password) },
+                        enabled = !isSubmitting && username.isNotBlank() && password.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = DotPrimary, contentColor = Color.White)
+                    ) {
+                        if (isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        } else {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Se connecter", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (!isChoice || approval.allowCancel) {
+                OutlinedButton(onClick = onReject, enabled = !isSubmitting) {
+                    Text("Annuler")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun ChoiceOptionCard(
+    label: String,
+    description: String?,
+    highlighted: Boolean,
+    isSubmitting: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (highlighted) RuzuJadeTint else DotSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) RuzuTextHi.copy(alpha = 0.28f) else DotBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !isSubmitting, onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (highlighted) {
+                    Surface(
+                        color = RuzuTextHi,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            "Recommandé",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuJadeOnBadge,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RuzuTextHi
+                )
+                if (!description.isNullOrBlank()) {
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotTextMuted
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (isSubmitting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = DotPrimary
+                )
+            } else {
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = if (highlighted) RuzuJade else DotTextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}

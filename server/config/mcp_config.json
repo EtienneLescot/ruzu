@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "browser": {
+      "command": "playwright-mcp",
+      "args": [
+        "--cdp-endpoint",
+        "http://browser:9223"
+      ]
+    },
+    "cua-driver": {
+      "command": "/home/node/.local/bin/cua-driver",
+      "args": [
+        "mcp",
+        "--socket",
+        "/run/cua/cua-driver.sock"
+      ]
+    },
+    "vault": {
+      "command": "node",
+      "args": [
+        "/app/dist/vault-mcp.js"
+      ]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120" width="420" height="120">
+  <!-- Ruzu Horizontal Lockup — Matsu Dark (#101A12) -->
+  <rect width="420" height="120" rx="20" fill="#101A12" />
+  <g transform="translate(20, 20) scale(0.08)">
+    <rect width="1000" height="1000" rx="224" fill="#B83A24" />
+    <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+    <ellipse cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
+    <circle cx="371" cy="458" r="11.5" fill="#F5F2E9" />
+    <ellipse cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
+    <circle cx="613" cy="458" r="11.5" fill="#F5F2E9" />
+    <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+  </g>
+  <text x="122" y="79" fill="#EEF0E6" font-family="'Zen Kaku Gothic New', system-ui, -apple-system, sans-serif" font-size="56" font-weight="600" letter-spacing="-1.5">ruzu</text>
+</svg>

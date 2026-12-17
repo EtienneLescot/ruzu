@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="200 215 600 545" width="512" height="465">
+  <!-- Ruzu Transparent Mark — Warm Paper Cream (#F5F2E9) for Dark Matsu UI -->
+  <defs>
+    <mask id="ruzu-face-cut">
+      <rect x="0" y="0" width="1000" height="1000" fill="#FFFFFF" />
+      <ellipse cx="379" cy="477" rx="36" ry="40" fill="#000000" />
+      <circle cx="371" cy="458" r="11.5" fill="#FFFFFF" />
+      <ellipse cx="621" cy="477" rx="36" ry="40" fill="#000000" />
+      <circle cx="613" cy="458" r="11.5" fill="#FFFFFF" />
+      <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#000000" stroke-width="20" stroke-linecap="round" />
+    </mask>
+  </defs>
+  <path mask="url(#ruzu-face-cut)" fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+</svg>

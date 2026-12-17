@@ -1,0 +1,1156 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import cors from "cors";
+import cron from "node-cron";
+import express, { type NextFunction, type Request, type Response } from "express";
+import httpProxy from "http-proxy";
+import { WebSocket, WebSocketServer } from "ws";
+import { AcpClient } from "./acp-client.js";
+import type {
+  CdpAtomicCredentialsFn,
+  CdpCheckPostLoginFn,
+  CdpGpmAutofillFn,
+  CdpInjectorFn,
+  CdpOtpInjectorFn,
+  CdpPasswordOnlyFn,
+  CdpSessionInjectorFn,
+  CdpSignupFn,
+  FindTabFn,
+  OpenUrlFn,
+} from "./cdp-injector.js";
+import { HubDatabase, type ImageAttachment, type ToolEventRecord } from "./db.js";
+import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
+import { getPushStatus, sendPushNotification } from "./push.js";
+import { RoutineScheduler } from "./scheduler.js";
+import { normalizeDomain, type SealedVaultEnvelope } from "./vault-crypto.js";
+import { resolveDefaultLoginUrl, VaultManager } from "./vault-manager.js";
+
+export interface HubServerOptions {
+  port?: number;
+  host?: string;
+  dbPath?: string;
+  publicDir?: string;
+  browserTarget?: string;
+  cdpTarget?: string;
+  authMode?: string;
+  token?: string;
+  publicUrl?: string;
+  workspaceDir?: string;
+  systemPromptPath?: string;
+  acpCommand?: string;
+  acpArgs?: string[];
+  vaultFindTab?: FindTabFn;
+  vaultInjectCdp?: CdpInjectorFn;
+  vaultInjectAtomicCredentialsCdp?: CdpAtomicCredentialsFn;
+  vaultInjectPasswordOnlyCdp?: CdpPasswordOnlyFn;
+  vaultInjectOtpCdp?: CdpOtpInjectorFn;
+  vaultInjectOtpAtomicCdp?: CdpOtpInjectorFn;
+  vaultCheckPostLoginCdp?: CdpCheckPostLoginFn;
+  vaultInjectSessionCdp?: CdpSessionInjectorFn;
+  vaultGpmAutofillCdp?: CdpGpmAutofillFn;
+  vaultSignupCdp?: CdpSignupFn;
+  vaultOpenUrl?: OpenUrlFn;
+  vaultApprovalTtlMs?: number;
+  vaultPasswordTokenTtlMs?: number;
+}
+
+export interface HubServerHandle {
+  app: express.Express;
+  server: http.Server;
+  db: HubDatabase;
+  acp: AcpClient;
+  scheduler: RoutineScheduler;
+  vault: VaultManager;
+  port: number;
+  close: () => Promise<void>;
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export async function createHubServer(opts: HubServerOptions = {}): Promise<HubServerHandle> {
+  const port = opts.port ?? Number(process.env.AGY_HUB_PORT || 8787);
+  const host = opts.host ?? (process.env.AGY_HUB_HOST || "0.0.0.0");
+  const dataDir = process.env.DATA_DIR || "/data";
+  const dbPath = opts.dbPath ?? path.join(dataDir, "agy-dots.sqlite");
+  const publicDir =
+    opts.publicDir ??
+    process.env.PUBLIC_DIR ??
+    (fs.existsSync("/app/public")
+      ? "/app/public"
+      : path.resolve(__dirname, "../public"));
+  const browserTarget = opts.browserTarget ?? (process.env.BROWSER_TARGET || "http://browser:3000");
+  const cdpTarget = opts.cdpTarget ?? (process.env.CDP_TARGET || "http://browser:9223");
+  const authMode = opts.authMode ?? (process.env.AGY_DOTS_AUTH_MODE || "tailnet");
+  const authToken = opts.token ?? (process.env.AGY_DOTS_TOKEN || "");
+  const configuredPublicUrl = normalizePublicUrl(opts.publicUrl ?? (process.env.RUZU_PUBLIC_URL || ""));
+  const workspaceDir = opts.workspaceDir ?? (process.env.WORKSPACE_DIR || "/workspace");
+  const systemPromptPath =
+    opts.systemPromptPath ??
+    (fs.existsSync("/app/config/SYSTEM_PROMPT.md")
+      ? "/app/config/SYSTEM_PROMPT.md"
+      : path.resolve(__dirname, "../config/SYSTEM_PROMPT.md"));
+
+  const db = new HubDatabase(dbPath);
+  const acp = new AcpClient(db, {
+    workspaceDir,
+    systemPromptPath,
+    command: opts.acpCommand,
+    args: opts.acpArgs,
+  });
+
+  const wss = new WebSocketServer({ noServer: true });
+  const clients = new Set<WebSocket>();
+
+  function broadcast(event: Record<string, unknown>): void {
+    const raw = JSON.stringify(event);
+    for (const client of clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(raw);
+      }
+    }
+  }
+
+  wss.on("connection", (ws) => {
+    clients.add(ws);
+    ws.on("close", () => clients.delete(ws));
+    ws.send(JSON.stringify({ type: "ready", acpReady: acp.isReady }));
+  });
+
+  const scheduler = new RoutineScheduler(db, acp, (msg, routine) => {
+    broadcast({ type: "routine:done", message: msg, routine });
+  });
+
+  const vault = new VaultManager(db, cdpTarget, broadcast, {
+    findTab: opts.vaultFindTab,
+    injectCdp: opts.vaultInjectCdp,
+    injectAtomicCredentialsCdp: opts.vaultInjectAtomicCredentialsCdp,
+    injectPasswordOnlyCdp: opts.vaultInjectPasswordOnlyCdp,
+    injectOtpCdp: opts.vaultInjectOtpCdp,
+    injectOtpAtomicCdp: opts.vaultInjectOtpAtomicCdp,
+    checkPostLoginCdp: opts.vaultCheckPostLoginCdp,
+    injectSessionCdp: opts.vaultInjectSessionCdp,
+    gpmAutofillCdp: opts.vaultGpmAutofillCdp,
+    signupCdp: opts.vaultSignupCdp,
+    openUrl: opts.vaultOpenUrl,
+    approvalTtlMs: opts.vaultApprovalTtlMs,
+    passwordTokenTtlMs: opts.vaultPasswordTokenTtlMs,
+  });
+
+  const browserProxy = httpProxy.createProxyServer({
+    target: browserTarget,
+    ws: true,
+    changeOrigin: true,
+  });
+
+  browserProxy.on("proxyRes", (proxyRes) => {
+    delete proxyRes.headers["x-frame-options"];
+    if (typeof proxyRes.headers["content-security-policy"] === "string") {
+      proxyRes.headers["content-security-policy"] = proxyRes.headers[
+        "content-security-policy"
+      ].replace(/frame-ancestors[^;]*(;|$)/gi, "frame-ancestors 'self' https://* http://*;");
+    }
+  });
+
+  browserProxy.on("error", (_err, _req, res) => {
+    if (res && "writeHead" in res && !res.headersSent) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Live browser upstream unavailable" }));
+    }
+  });
+
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: "25mb" }));
+
+  function extractRequestToken(req: Request): string {
+    const auth = req.headers.authorization || "";
+    if (auth.startsWith("Bearer ")) {
+      return auth.slice("Bearer ".length).trim();
+    }
+    return typeof req.query.token === "string" ? req.query.token.trim() : "";
+  }
+
+  function isTokenValid(candidate: string): boolean {
+    if (!candidate) return false;
+    if (authToken && candidate === authToken) return true;
+    return Boolean(db.verifyDeviceToken(candidate));
+  }
+
+  function isAuthorized(req: Request): boolean {
+    if (authMode !== "token") return true;
+    if (!authToken && db.listPairedDevices().length === 0) return true;
+    return isTokenValid(extractRequestToken(req));
+  }
+
+  function resolveEffectivePublicUrl(req: Request, requestedUrl?: string): string {
+    const explicit = normalizePublicUrl(requestedUrl || "");
+    if (explicit) return explicit;
+    if (configuredPublicUrl) return configuredPublicUrl;
+    const forwardedProto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0]?.trim();
+    const forwardedHost = (req.headers["x-forwarded-host"] as string | undefined)?.split(",")[0]?.trim();
+    const hostHeader = forwardedHost || req.headers.host || "";
+    if (!hostHeader || /^127\.0\.0\.1(?::\d+)?$|^localhost(?::\d+)?$/i.test(hostHeader)) {
+      return "";
+    }
+    const proto = forwardedProto || (req.secure ? "https" : "https");
+    return normalizePublicUrl(`${proto}://${hostHeader}`);
+  }
+
+  // Simple in-memory rate limit for public /api/pair/exchange (max 15 attempts / 60s per IP)
+  const pairExchangeHits = new Map<string, number[]>();
+  function isPairRateLimited(ip: string): boolean {
+    const now = Date.now();
+    const windowMs = 60_000;
+    const prev = (pairExchangeHits.get(ip) ?? []).filter((ts) => now - ts < windowMs);
+    if (prev.length >= 15) {
+      pairExchangeHits.set(ip, prev);
+      return true;
+    }
+    prev.push(now);
+    pairExchangeHits.set(ip, prev);
+    return false;
+  }
+
+  function requireAuth(req: Request, res: Response, next: NextFunction): void {
+    if (!isAuthorized(req)) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    next();
+  }
+
+  function requireLoopback(req: Request, res: Response, next: NextFunction): void {
+    const remote = req.socket.remoteAddress || "";
+    const allowed =
+      remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+    if (!allowed) {
+      res.status(403).json({ error: "Loopback only" });
+      return;
+    }
+    next();
+  }
+
+  async function probeBrowserReady(): Promise<boolean> {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(`${cdpTarget}/json/version`, { signal: controller.signal });
+      clearTimeout(t);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  app.get("/api/health", async (_req, res) => {
+    const browserReady = await probeBrowserReady();
+    res.json({
+      ok: true,
+      serverName: "Ruzu",
+      acpReady: acp.isReady,
+      browserReady,
+      authMode,
+      sessionId: acp.currentSessionId,
+      push: getPushStatus(),
+    });
+  });
+
+  async function buildBootstrapResponse(req: Request, requestedUrl?: string) {
+    const { token, expiresAt } = db.createPairingBootstrap(5 * 60_000);
+    const publicUrl = resolveEffectivePublicUrl(req, requestedUrl);
+    const pairUri = buildPairUri(publicUrl, token);
+    const [qrTerminal, qrSvg] = await Promise.all([
+      renderQrTerminal(pairUri),
+      renderQrSvg(pairUri),
+    ]);
+    return {
+      ok: true,
+      token,
+      expiresAt,
+      publicUrl,
+      pairUri,
+      qrTerminal,
+      qrSvg,
+    };
+  }
+
+  // Pairing bootstrap: loopback CLI (install.sh / ruzu-pair) or authenticated admin client
+  app.post("/internal/pair/bootstrap", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { publicUrl?: string };
+    try {
+      res.json(await buildBootstrapResponse(req, body.publicUrl));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/pair/bootstrap", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { publicUrl?: string };
+    try {
+      res.json(await buildBootstrapResponse(req, body.publicUrl));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Public 1-scan QR pairing exchange: burns single-use 5-min bootstrapToken -> issues revocable deviceToken + pushE2eKey
+  app.post("/api/pair/exchange", (req, res) => {
+    const remoteIp =
+      ((req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim()) ||
+      req.socket.remoteAddress ||
+      "unknown";
+    if (isPairRateLimited(remoteIp)) {
+      res.status(429).json({ error: "Trop de tentatives d'appairage. Réessaie dans une minute." });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      bootstrapToken?: string;
+      deviceName?: string;
+      platform?: string;
+      devicePubkey?: string;
+    };
+    const bootstrapToken = typeof body.bootstrapToken === "string" ? body.bootstrapToken.trim() : "";
+    if (!bootstrapToken || !db.consumePairingBootstrap(bootstrapToken)) {
+      res.status(401).json({
+        error: "Code d'appairage invalide ou expiré. Génère un nouveau QR code sur ta VM.",
+      });
+      return;
+    }
+
+    const created = db.createPairedDevice({
+      name: body.deviceName,
+      platform: body.platform,
+      pubkey: body.devicePubkey,
+    });
+    res.status(201).json({
+      ok: true,
+      serverName: "Ruzu",
+      authMode,
+      deviceId: created.device.id,
+      deviceName: created.device.name,
+      deviceToken: created.deviceToken,
+      pushE2eKey: created.pushE2eKey,
+    });
+  });
+
+  app.get("/api/pair/devices", requireAuth, (_req, res) => {
+    res.json({ devices: db.listPairedDevices() });
+  });
+
+  app.delete("/api/pair/devices/:id", requireAuth, (req, res) => {
+    const ok = db.revokePairedDevice(req.params.id);
+    if (!ok) {
+      res.status(404).json({ error: "Appareil introuvable" });
+      return;
+    }
+    res.json({ ok: true, devices: db.listPairedDevices() });
+  });
+
+  app.get("/api/browser/tabs", requireAuth, async (_req, res) => {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 2000);
+      const r = await fetch(`${cdpTarget}/json/list`, { signal: controller.signal });
+      clearTimeout(t);
+      if (!r.ok) {
+        res.status(502).json({ tabs: [] });
+        return;
+      }
+      const list = (await r.json()) as Array<{
+        id: string;
+        type: string;
+        title: string;
+        url: string;
+      }>;
+      const tabs = list
+        .filter((item) => item.type === "page" && !item.url.startsWith("devtools://"))
+        .map((item) => ({ id: item.id, title: item.title, url: item.url }));
+      res.json({ tabs });
+    } catch {
+      res.json({ tabs: [] });
+    }
+  });
+
+  app.get("/api/messages", requireAuth, (_req, res) => {
+    res.json({ messages: db.listMessages("main") });
+  });
+
+  app.delete("/api/messages", requireAuth, async (_req, res) => {
+    await acp.resetSession();
+    broadcast({ type: "thread:reset" });
+    res.json({ ok: true });
+  });
+
+  async function runChatTurn(
+    text: string,
+    images?: ImageAttachment[],
+    opts?: { displayText?: string }
+  ): Promise<{
+    userMessage: ReturnType<HubDatabase["addMessage"]>;
+    assistantMessage: ReturnType<HubDatabase["addMessage"]>;
+  }> {
+    const userMessage = db.addMessage({ role: "user", text: opts?.displayText || text, images });
+    const runId = crypto.randomUUID();
+    broadcast({ type: "chat:start", runId, userMessage });
+
+    try {
+      const result = await acp.prompt(
+        { text, images },
+        {
+          onDelta: (delta) => broadcast({ type: "chat:delta", runId, delta }),
+          onThought: (delta) => broadcast({ type: "chat:thought", runId, delta }),
+          onTool: (tool: ToolEventRecord) => broadcast({ type: "chat:tool", runId, tool }),
+        }
+      );
+
+      let browserUrl = result.browserUrl;
+      if (browserUrl === "live") {
+        try {
+          const r = await fetch(`${cdpTarget}/json/list`);
+          if (r.ok) {
+            const list = (await r.json()) as Array<{ type: string; url: string }>;
+            const page = list.find((t) => t.type === "page" && /^https?:/i.test(t.url));
+            if (page) browserUrl = page.url;
+          }
+        } catch {
+          // Keep "live"
+        }
+      }
+
+      const assistantMessage = db.addMessage({
+        role: "assistant",
+        text: result.text || "(Aucune réponse texte)",
+        toolEvents: result.toolEvents,
+        browserUrl,
+        takeoverRequested: result.takeoverRequested,
+      });
+
+      broadcast({ type: "chat:done", runId, message: assistantMessage });
+
+      if (result.takeoverRequested) {
+        void sendPushNotification(db, {
+          title: "Ruzu attend ton action",
+          body: assistantMessage.text,
+          data: { type: "takeover", browserUrl },
+        });
+      }
+
+      return { userMessage, assistantMessage };
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      broadcast({ type: "chat:error", runId, error: errorMsg });
+      throw err;
+    }
+  }
+
+  app.post("/api/messages", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { text?: string; images?: ImageAttachment[] };
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    const images = Array.isArray(body.images) ? body.images : [];
+    if (!text && images.length === 0) {
+      res.status(400).json({ error: "text or images required" });
+      return;
+    }
+    try {
+      const result = await runChatTurn(text || "(Image envoyée)", images);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/cancel", requireAuth, async (_req, res) => {
+    await acp.cancel();
+    res.json({ ok: true });
+  });
+
+  app.post("/api/takeover/done", requireAuth, async (_req, res) => {
+    try {
+      const result = await runChatTurn("C'est bon, j'ai terminé dans le navigateur. Continue.");
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/routines", requireAuth, (_req, res) => {
+    res.json({ routines: db.listRoutines() });
+  });
+
+  app.post("/api/routines", requireAuth, (req, res) => {
+    const body = (req.body || {}) as {
+      name?: string;
+      cron?: string;
+      prompt?: string;
+      enabled?: boolean;
+    };
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const expr = typeof body.cron === "string" ? body.cron.trim() : "";
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!name || !expr || !prompt || !cron.validate(expr)) {
+      res.status(400).json({ error: "Invalid routine (name, valid cron expression, and prompt required)" });
+      return;
+    }
+    const created = db.createRoutine({
+      id: crypto.randomUUID(),
+      name,
+      cron: expr,
+      prompt,
+      enabled: body.enabled ?? true,
+    });
+    scheduler.reload();
+    res.status(201).json({ routine: created });
+  });
+
+  app.patch("/api/routines/:id", requireAuth, (req, res) => {
+    const body = (req.body || {}) as Partial<{
+      name: string;
+      cron: string;
+      prompt: string;
+      enabled: boolean;
+    }>;
+    if (body.cron !== undefined && !cron.validate(body.cron)) {
+      res.status(400).json({ error: "Invalid cron expression" });
+      return;
+    }
+    const updated = db.updateRoutine(req.params.id, body);
+    if (!updated) {
+      res.status(404).json({ error: "Routine not found" });
+      return;
+    }
+    scheduler.reload();
+    res.json({ routine: updated });
+  });
+
+  app.delete("/api/routines/:id", requireAuth, (req, res) => {
+    const ok = db.deleteRoutine(req.params.id);
+    if (!ok) {
+      res.status(404).json({ error: "Routine not found" });
+      return;
+    }
+    scheduler.reload();
+    res.json({ ok: true });
+  });
+
+  app.post("/api/routines/:id/run", requireAuth, async (req, res) => {
+    const msg = await scheduler.runNow(req.params.id);
+    if (!msg) {
+      res.status(404).json({ error: "Routine not found or failed" });
+      return;
+    }
+    res.json({ message: msg });
+  });
+
+  app.post("/api/push-tokens", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { token?: string; platform?: string };
+    if (!body.token || typeof body.token !== "string") {
+      res.status(400).json({ error: "token required" });
+      return;
+    }
+    const platform =
+      body.platform === "android" || body.platform === "ios" ? body.platform : undefined;
+    db.upsertPushToken(body.token.trim(), platform);
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/push-tokens", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { token?: string };
+    if (!body.token || typeof body.token !== "string") {
+      res.status(400).json({ error: "token required" });
+      return;
+    }
+    db.deletePushToken(body.token.trim());
+    res.json({ ok: true });
+  });
+
+  async function probeLiveChromeGpm(): Promise<{
+    signedIn: boolean;
+    syncEnabled: boolean;
+    passwordsSyncEnabled: boolean;
+    accountHint: string | null;
+    mode?: string;
+    cdpReady?: boolean;
+  } | null> {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(`${cdpTarget}/dot-chrome-status`, { signal: controller.signal });
+      clearTimeout(t);
+      if (!res.ok) return null;
+      return (await res.json()) as {
+        signedIn: boolean;
+        syncEnabled: boolean;
+        passwordsSyncEnabled: boolean;
+        accountHint: string | null;
+        mode?: string;
+        cdpReady?: boolean;
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  let googleWatchTimer: NodeJS.Timeout | null = null;
+
+  function startGoogleSignInWatcher() {
+    if (googleWatchTimer) clearInterval(googleWatchTimer);
+    const deadline = Date.now() + 6 * 60_000;
+    googleWatchTimer = setInterval(async () => {
+      if (Date.now() > deadline) {
+        if (googleWatchTimer) clearInterval(googleWatchTimer);
+        googleWatchTimer = null;
+        return;
+      }
+      const live = await probeLiveChromeGpm();
+      if (live?.signedIn && live.mode !== "clean-signin") {
+        if (googleWatchTimer) clearInterval(googleWatchTimer);
+        googleWatchTimer = null;
+        const updated = await resolveLiveGpmConfig();
+        broadcast({ type: "extensions:gpm_updated", gpm: updated });
+      }
+    }, 2500);
+  }
+
+  async function resolveLiveGpmConfig() {
+    const stored = db.getGpmConfig();
+    const live = await probeLiveChromeGpm();
+    if (!live) return stored;
+    // Live Chrome profile is the single source of truth for Google sign-in & password sync,
+    // while `enabled` remains an EXPLICIT user authorization (signing into Google on the web
+    // does NOT automatically authorize Google Password Manager!).
+    const googleConnected = Boolean(live.signedIn);
+    const passwordsSyncEnabled = Boolean(live.passwordsSyncEnabled);
+    const enabled = googleConnected ? stored.enabled : false;
+    const accountHint = googleConnected ? live.accountHint || stored.accountHint : null;
+    if (
+      stored.googleConnected !== googleConnected ||
+      stored.passwordsSyncEnabled !== passwordsSyncEnabled ||
+      stored.enabled !== enabled ||
+      stored.accountHint !== accountHint
+    ) {
+      return db.updateGpmConfig({
+        googleConnected,
+        passwordsSyncEnabled,
+        enabled,
+        accountHint,
+      });
+    }
+    return stored;
+  }
+
+  // Extension: Live Google Password Manager (explicit authorization + Chrome sync state)
+  app.get("/api/extensions/gpm", requireAuth, async (_req, res) => {
+    res.json({ gpm: await resolveLiveGpmConfig() });
+  });
+
+  app.patch("/api/extensions/gpm", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as Partial<{
+      enabled: boolean;
+      googleConnected: boolean;
+      passwordsSyncEnabled: boolean;
+      accountHint: string | null;
+      autoApproveLogins: boolean;
+      allowAccountCreation: boolean;
+    }>;
+    const live = await probeLiveChromeGpm();
+    const patch = { ...body };
+    if (live) {
+      patch.googleConnected = live.signedIn;
+      patch.passwordsSyncEnabled = live.passwordsSyncEnabled;
+      if (!live.signedIn) {
+        patch.enabled = false;
+        patch.accountHint = null;
+      } else if (live.accountHint) {
+        patch.accountHint = live.accountHint;
+      }
+    }
+    const updated = db.updateGpmConfig(patch);
+    broadcast({ type: "extensions:gpm_updated", gpm: updated });
+    res.json({ gpm: updated });
+  });
+
+  // Smart 1-button activation for Google Password Manager:
+  // - Already signed into Google & Chrome passwords synced -> immediately authorizes Dot (200)
+  // - Already signed into Google web, sync not active yet -> authorizes Dot + asks Dot to finish Chrome profile sync (202)
+  // - Not signed into Google yet -> authorizes Dot + asks Dot to sign into Google & activate Chrome sync (202)
+  app.post("/api/extensions/gpm/activate", requireAuth, async (_req, res) => {
+    const live = await probeLiveChromeGpm();
+    const googleConnected = Boolean(live?.signedIn);
+    const passwordsSyncEnabled = Boolean(live?.passwordsSyncEnabled);
+    const accountHint = googleConnected ? live?.accountHint || db.getGpmConfig().accountHint : null;
+
+    const updated = db.updateGpmConfig({
+      enabled: true,
+      googleConnected,
+      passwordsSyncEnabled,
+      accountHint,
+    });
+    broadcast({ type: "extensions:gpm_updated", gpm: updated });
+
+    if (googleConnected && passwordsSyncEnabled) {
+      res.json({ ok: true, mode: "authorized", gpm: updated });
+      return;
+    }
+
+    const mode = googleConnected ? "sync_activation" : "full_login_and_sync";
+    const prompt = googleConnected
+      ? "L'utilisateur vient d'autoriser Google Password Manager dans Ruzu et son compte Google est déjà connecté dans le navigateur. " +
+        "Finalise uniquement la synchronisation du profil Chrome pour activer le gestionnaire de mots de passe : " +
+        "regarde si une bulle/onglet de connexion profil Chrome ('Continuer en tant que...' / 'Activer la synchronisation' / chrome://settings/syncSetup) est ouvert ou ouvre les paramètres de synchro Chrome, " +
+        "et active la synchronisation via cua-driver ou le navigateur (sans jamais montrer le navigateur sauf blocage imprévu). Vérifie ensuite avec gpm_status et confirme en une phrase simple."
+      : "L'utilisateur souhaite activer Google Password Manager dans Ruzu. " +
+        "Connecte-le d'abord à son compte Google (https://accounts.google.com/) en utilisant les modales sécurisées (identifiants + 2FA, sans ouvrir le navigateur), " +
+        "puis finalise l'activation de la synchronisation Chrome ('Continuer en tant que...' / 'Activer la synchronisation') via cua-driver ou le navigateur. " +
+        "Vérifie ensuite avec gpm_status, appelle vault_mark_connected pour google.com et confirme en une phrase simple.";
+
+    res.status(202).json({ ok: true, mode, gpm: updated });
+    void runChatTurn(prompt, undefined, { displayText: "Active Google Password Manager" })
+      .then(async () => {
+        const refreshed = await resolveLiveGpmConfig();
+        broadcast({ type: "extensions:gpm_updated", gpm: refreshed });
+      })
+      .catch((err) => {
+        console.error("[agy-hub] gpm activate turn failed:", err instanceof Error ? err.message : err);
+      });
+  });
+
+  app.post("/api/extensions/gpm/start-google-auth", requireAuth, async (_req, res) => {
+    try {
+      const result = await vault.startGoogleAuthSession();
+      startGoogleSignInWatcher();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/extensions/gpm/finish-google-auth", requireAuth, async (_req, res) => {
+    try {
+      if (googleWatchTimer) {
+        clearInterval(googleWatchTimer);
+        googleWatchTimer = null;
+      }
+      await vault.finishGoogleAuthSession();
+      const gpm = await resolveLiveGpmConfig();
+      broadcast({ type: "extensions:gpm_updated", gpm });
+      res.json({ ok: true, gpm });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Connected sites (100% on-device login + 2FA -> persistent Chrome VM session)
+  app.get("/api/connections", requireAuth, async (_req, res) => {
+    const activeTab = await vault.getActiveWebTabInfo();
+    res.json({
+      sites: db.listConnectedSites(),
+      activeTab,
+    });
+  });
+
+  app.post("/api/connections/start", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; url?: string };
+    const approval = await vault.startPunctualAuthSession(body.domain, body.url);
+    if (!approval) {
+      res.status(400).json({ error: "Indique un site à connecter (ex. amazon.fr ou github.com)." });
+      return;
+    }
+    res.json({ approval });
+  });
+
+  // Agent-driven connection: delegates the entire login + 2FA flow to Dot (agy acp)
+  // so the AI analyzes every screen and invokes atomic blind-tunnel tools without showing a browser.
+  app.post("/api/connections/agent-start", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { domain?: string; url?: string };
+    const cleanDomain = normalizeDomain(body.domain || body.url || "");
+    if (!cleanDomain) {
+      res.status(400).json({ error: "Indique un site à connecter (ex. amazon.fr ou github.com)." });
+      return;
+    }
+    const targetUrl = resolveDefaultLoginUrl(cleanDomain, body.url);
+    const prompt =
+      `Connecte-moi à ${cleanDomain} (${targetUrl}) dans le navigateur en autonomie complète. ` +
+      `Si la page propose plusieurs méthodes de connexion (ex. Google, Apple, email/mot de passe), utilise ask_user_choice pour me laisser choisir en 1 tap. ` +
+      `Sinon gère chaque étape (cookies, email, mot de passe, 2FA) avec tes outils dédiés sans jamais me montrer le navigateur sauf CAPTCHA, puis appelle vault_mark_connected.`;
+
+    res.status(202).json({ ok: true, mode: "agent", domain: cleanDomain, targetUrl });
+    void runChatTurn(prompt, undefined, { displayText: `Connecte-moi à ${cleanDomain}` }).catch((err) => {
+      console.error("[agy-hub] agent-start turn failed:", err instanceof Error ? err.message : err);
+    });
+  });
+
+  app.delete("/api/connections/:domain", requireAuth, async (req, res) => {
+    const domain = decodeURIComponent(req.params.domain || "").trim();
+    if (!domain) {
+      res.status(400).json({ error: "Domaine manquant." });
+      return;
+    }
+    const result = await vault.disconnectSite(domain);
+    res.json({ ok: true, removedCookies: result.removedCookies, sites: db.listConnectedSites() });
+  });
+
+  app.post("/api/vault/punctual/start", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; url?: string };
+    const approval = await vault.startPunctualAuthSession(body.domain, body.url);
+    if (!approval) {
+      res.status(400).json({ error: "Indique un site à connecter (ex. amazon.fr ou github.com)." });
+      return;
+    }
+    res.json({ approval });
+  });
+
+  app.get("/api/vault/approvals", requireAuth, (_req, res) => {
+    res.json({ approvals: vault.listPendingApprovals() });
+  });
+
+  app.post("/api/vault/approvals/:id/approve-gpm", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { email?: string };
+    const outcome = await vault.approveWithGpm(req.params.id, { email: body.email });
+    if (!outcome.ok) {
+      res.status(outcome.needsMobileAuth ? 409 : 400).json({
+        ok: false,
+        needsMobileAuth: Boolean(outcome.needsMobileAuth),
+        error: outcome.error || "Impossible d'utiliser Google Password Manager automatiquement.",
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      fieldsFilled: outcome.result?.fieldsFilled ?? [],
+      submitted: outcome.result?.submitted ?? false,
+    });
+  });
+
+  app.post("/api/vault/approvals/:id/fulfill", requireAuth, async (req, res) => {
+    const envelope = (req.body || {}) as SealedVaultEnvelope;
+    if (!envelope.ivB64 || !envelope.ciphertextB64 || !envelope.approvedDomain) {
+      res.status(400).json({ error: "Incomplete encrypted vault envelope" });
+      return;
+    }
+    const outcome = await vault.fulfillApproval(req.params.id, envelope);
+    if (!outcome.ok && outcome.nextStep !== "2fa_code" && outcome.nextStep !== "2fa_push") {
+      res.status(400).json({
+        ok: false,
+        nextStep: outcome.nextStep ?? "error",
+        promptHint: outcome.promptHint,
+        nextApproval: outcome.nextApproval,
+        error: outcome.error || "Injection failed",
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      nextStep: outcome.nextStep ?? "done",
+      promptHint: outcome.promptHint,
+      nextApproval: outcome.nextApproval,
+      fieldsFilled: outcome.result?.fieldsFilled ?? [],
+      submitted: outcome.result?.submitted ?? false,
+    });
+  });
+
+  app.get("/api/vault/approvals/:id/status", requireAuth, async (req, res) => {
+    const status = await vault.checkPushApproval(req.params.id);
+    res.json(status);
+  });
+
+  app.post("/api/vault/approvals/:id/confirm-push", requireAuth, (req, res) => {
+    const ok = vault.confirmPushApproval(req.params.id);
+    if (!ok) {
+      res.status(404).json({ error: "Approval not found or already resolved" });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post("/api/vault/approvals/:id/choose", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { choiceId?: string };
+    if (!body.choiceId || typeof body.choiceId !== "string") {
+      res.status(400).json({ error: "choiceId required" });
+      return;
+    }
+    const outcome = vault.submitChoice(req.params.id, body.choiceId);
+    if (!outcome.ok) {
+      res.status(404).json({ error: "Choice approval not found or invalid option" });
+      return;
+    }
+    res.json({ ok: true, selectedLabel: outcome.selectedLabel });
+  });
+
+  app.post("/api/vault/approvals/:id/reject", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { reason?: string };
+    const ok = vault.rejectApproval(req.params.id, body.reason);
+    if (!ok) {
+      res.status(404).json({ error: "Approval not found or already resolved" });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // Loopback-only internal endpoints consumed by dot-gpm-vault MCP server (zero plaintext ever returned)
+  app.get("/internal/extensions/gpm", requireLoopback, async (_req, res) => {
+    const [gpm, live] = await Promise.all([resolveLiveGpmConfig(), probeLiveChromeGpm()]);
+    const googleSignedIn = Boolean(live?.signedIn ?? gpm.googleConnected);
+    const passwordsSyncEnabled = Boolean(live?.passwordsSyncEnabled ?? gpm.passwordsSyncEnabled);
+    const gpmAuthorized = Boolean(gpm.enabled);
+    const gpmReady = gpmAuthorized && googleSignedIn && passwordsSyncEnabled;
+    res.json({
+      mobileAuthReady: true,
+      googleSignedIn,
+      gpmAuthorized,
+      gpmReady,
+      connectedSites: db.listConnectedSites().map((s) => s.domain),
+      gpm,
+      chromeSync: live
+        ? {
+            signedIn: live.signedIn,
+            syncEnabled: live.syncEnabled,
+            passwordsSyncEnabled: live.passwordsSyncEnabled,
+          }
+        : null,
+      note: gpmReady
+        ? "Google Password Manager est actif et autorisé : propose 'Continuer avec Google Password Manager' en option principale, et les autres méthodes (Google Sign-In, Apple, Saisir mes identifiants) en options secondaires repliables."
+        : "Google Password Manager n'est pas encore actif/autorisé : propose directement les méthodes du site (Google Sign-In si présent, Saisir mes identifiants, etc.) sans prétendre que GPM Chrome est prêt.",
+    });
+  });
+
+  app.post("/internal/vault/ask-choice", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as {
+      title?: string;
+      message?: string;
+      options?: Array<{ id: string; label: string; description?: string; secondary?: boolean }>;
+      secondaryLabel?: string;
+      allowCancel?: boolean;
+    };
+    const result = await vault.requestChoice({
+      title: body.title || "",
+      message: body.message,
+      options: Array.isArray(body.options) ? body.options : [],
+      secondaryLabel: body.secondaryLabel,
+      allowCancel: body.allowCancel,
+    });
+    res.json(result);
+  });
+
+  app.post("/internal/vault/request-credentials", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; reason?: string; submit?: boolean; tryGpmFirst?: boolean };
+    if (!body.domain || typeof body.domain !== "string") {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const result = await vault.requestCredentials({
+      domain: body.domain,
+      reason: body.reason,
+      submit: body.submit,
+      tryGpmFirst: body.tryGpmFirst,
+    });
+    res.json(result);
+  });
+
+  app.post("/internal/vault/inject-password", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; credentialToken?: string; submit?: boolean };
+    if (!body.domain || !body.credentialToken) {
+      res.status(400).json({ ok: false, error: "domain and credentialToken required" });
+      return;
+    }
+    const result = await vault.injectPendingPassword({
+      domain: body.domain,
+      credentialToken: body.credentialToken,
+      submit: body.submit,
+    });
+    res.json(result);
+  });
+
+  app.post("/internal/vault/request-otp", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; prompt?: string; digits?: number; submit?: boolean };
+    if (!body.domain || typeof body.domain !== "string") {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const result = await vault.requestOtp({
+      domain: body.domain,
+      prompt: body.prompt,
+      digits: body.digits,
+      submit: body.submit,
+    });
+    res.json(result);
+  });
+
+  app.post("/internal/vault/request-push", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; prompt?: string; matchCode?: string };
+    if (!body.domain || typeof body.domain !== "string") {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const result = await vault.requestPushApproval({
+      domain: body.domain,
+      prompt: body.prompt,
+      matchCode: body.matchCode,
+    });
+    res.json(result);
+  });
+
+  app.post("/internal/vault/mark-connected", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; url?: string };
+    if (!body.domain || typeof body.domain !== "string") {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const result = await vault.markConnected(body.domain, body.url);
+    res.json(result);
+  });
+
+  app.post("/internal/vault/login", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; reason?: string };
+    if (!body.domain || typeof body.domain !== "string") {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const result = await vault.requestLogin({
+      domain: body.domain,
+      reason: body.reason,
+    });
+    res.json(result);
+  });
+
+  app.post("/internal/vault/signup", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { domain?: string; email?: string; reason?: string };
+    if (!body.domain || typeof body.domain !== "string") {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const result = await vault.requestSignup({
+      domain: body.domain,
+      email: body.email,
+      reason: body.reason,
+    });
+    res.json(result);
+  });
+
+  // Live Browser reverse proxy (Selkies / KasmVNC)
+  app.use((req, res, next) => {
+    if (req.path === "/live-browser") {
+      res.redirect(302, "/live-browser/");
+      return;
+    }
+    if (req.path.startsWith("/live-browser/")) {
+      if (!isAuthorized(req)) {
+        res.status(401).send("Unauthorized");
+        return;
+      }
+      req.url = req.url.replace(/^\/live-browser/, "") || "/";
+      browserProxy.web(req, res);
+      return;
+    }
+    next();
+  });
+
+  // Static native landing page + APK download + SPA fallback
+  if (fs.existsSync(publicDir)) {
+    app.use(
+      "/downloads",
+      express.static(path.join(publicDir, "downloads"), {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".apk")) {
+            res.setHeader("Content-Type", "application/vnd.android.package-archive");
+          }
+        },
+      })
+    );
+    app.use(express.static(publicDir));
+    app.get("*", (req, res, next) => {
+      if (req.path.startsWith("/api/") || req.path.startsWith("/live-browser")) {
+        next();
+        return;
+      }
+      const indexFile = path.join(publicDir, "index.html");
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+        return;
+      }
+      next();
+    });
+  }
+
+  const server = http.createServer(app);
+
+  server.on("upgrade", (req, socket, head) => {
+    const urlPath = (req.url || "").split("?")[0];
+    if (urlPath === "/ws") {
+      if (authMode === "token" && (authToken || db.listPairedDevices().length > 0)) {
+        const u = new URL(req.url || "/", "http://127.0.0.1");
+        const qTok = u.searchParams.get("token") || "";
+        const auth = req.headers.authorization || "";
+        const bearerTok = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
+        if (!isTokenValid(qTok) && !isTokenValid(bearerTok)) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+      return;
+    }
+    if (urlPath.startsWith("/live-browser")) {
+      req.url = (req.url || "/").replace(/^\/live-browser/, "") || "/";
+      browserProxy.ws(req, socket, head);
+      return;
+    }
+    socket.destroy();
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(port, host, () => resolve());
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr ? addr.port : port;
+  scheduler.start();
+
+  // Warm up ACP in background so healthz is fast
+  if (process.env.AGY_SKIP_WARMUP !== "1") {
+    void acp.ensureReady().catch((err) => {
+      console.error("[agy-hub] ACP warmup deferred:", err instanceof Error ? err.message : err);
+    });
+  }
+
+  return {
+    app,
+    server,
+    db,
+    acp,
+    scheduler,
+    vault,
+    port: actualPort,
+    close: async () => {
+      if (googleWatchTimer) {
+        clearInterval(googleWatchTimer);
+        googleWatchTimer = null;
+      }
+      vault.close();
+      scheduler.stop();
+      acp.close();
+      wss.close();
+      browserProxy.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+    },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  createHubServer()
+    .then((hub) => {
+      console.log(`[agy-hub] listening on port ${hub.port}`);
+    })
+    .catch((err) => {
+      console.error("[agy-hub] fatal:", err);
+      process.exit(1);
+    });
+}

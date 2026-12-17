@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ruzu · Ta VM personnelle</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --shell: #0c140e;
+      --page: #101a12;
+      --surface: #18241b;
+      --raised: #202e23;
+      --line: rgba(236, 240, 228, 0.09);
+      --line-strong: rgba(236, 240, 228, 0.16);
+      --ink: #eef0e6;
+      --ink-muted: #acb5a6;
+      --seal: #b83a24;
+      --accent: #f26e52;
+      --accent-soft: rgba(242, 110, 82, 0.14);
+      --positive: #a8c69c;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--page);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 28px 16px 56px;
+    }
+    .container { width: 100%; max-width: 680px; display: flex; flex-direction: column; gap: 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 18px; padding: 22px 24px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    h1 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; color: var(--ink); }
+    .subtitle { margin: 4px 0 0; color: var(--ink-muted); font-size: 0.92rem; }
+    .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+    .pill {
+      background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
+      padding: 10px 12px; display: flex; align-items: center; gap: 10px; font-size: 0.88rem;
+    }
+    .indicator { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-muted); flex-shrink: 0; }
+    .indicator.ok { background: var(--positive); }
+    .indicator.warn { background: var(--accent); }
+    .indicator.err { background: var(--err); }
+    .card h2 { margin: 0; font-size: 1.08rem; color: var(--ink); }
+    .card p { margin: 0; color: var(--ink-muted); font-size: 0.9rem; line-height: 1.5; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 11px 18px; border-radius: 12px; font-weight: 600; font-size: 0.92rem;
+      text-decoration: none; border: 1px solid transparent; cursor: pointer;
+    }
+    .btn-primary { background: var(--ink); color: var(--page); }
+    .btn-primary:hover { opacity: 0.92; }
+    .btn-seal { background: var(--seal); color: #ffffff; }
+    .btn-seal:hover { opacity: 0.92; }
+    .btn-primary.disabled, .btn-seal.disabled { opacity: 0.45; pointer-events: none; }
+    .btn-secondary { background: var(--raised); color: var(--ink); border-color: var(--line-strong); }
+    .qr-box {
+      display: none; flex-direction: column; align-items: center; gap: 12px; padding: 18px;
+      border-radius: 16px; background: var(--raised); border: 1px solid var(--line-strong);
+    }
+    .qr-box.visible { display: flex; }
+    .qr-frame {
+      background: #ffffff; padding: 12px; border-radius: 12px;
+      width: 210px; height: 210px; display: flex; align-items: center; justify-content: center;
+    }
+    .qr-frame svg { width: 100%; height: 100%; }
+    code {
+      background: var(--shell); padding: 2px 6px; border-radius: 6px;
+      font-size: 0.84em; color: var(--positive); word-break: break-all;
+    }
+    ol { margin: 0; padding-left: 20px; color: var(--ink-muted); font-size: 0.88rem; line-height: 1.6; }
+    .meta { font-size: 0.8rem; color: var(--ink-muted); }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <div class="brand">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="44" height="44" aria-hidden="true">
+          <rect width="1000" height="1000" rx="224" fill="#B83A24" />
+          <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+          <ellipse cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
+          <circle cx="371" cy="458" r="11.5" fill="#F5F2E9" />
+          <ellipse cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
+          <circle cx="613" cy="458" r="11.5" fill="#F5F2E9" />
+          <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+        </svg>
+        <div>
+          <h1>ruzu · Ta VM personnelle</h1>
+          <p class="subtitle">Assistant autonome souverain · <code>ruzu.me</code></p>
+        </div>
+      </div>
+
+      <div class="status-grid">
+        <div class="pill"><span class="indicator" id="dot-acp"></span><span id="txt-acp">Assistant : vérification…</span></div>
+        <div class="pill"><span class="indicator" id="dot-browser"></span><span id="txt-browser">Navigateur : vérification…</span></div>
+        <div class="pill"><span class="indicator" id="dot-push"></span><span id="txt-push">Push : vérification…</span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>1 · Connecter ton téléphone (QR Code 1-Scan)</h2>
+      <p>Génère un code d’appairage à usage unique (valable 5 min) puis scanne-le depuis l’app mobile <strong>Ruzu</strong>.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="btn-qr">Afficher le QR code d’appairage</button>
+      </div>
+      <div class="qr-box" id="qr-box">
+        <div class="qr-frame" id="qr-frame"></div>
+        <div class="meta" id="qr-meta">Expire dans 5 minutes · Usage unique</div>
+        <code id="qr-uri"></code>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2 · Application Android (Kotlin + Jetpack Compose)</h2>
+      <p id="apk-status">Vérification de l’APK natif Ruzu…</p>
+      <div class="actions">
+        <a class="btn btn-seal disabled" id="btn-apk" href="/downloads/ruzu-android.apk" download>Télécharger Ruzu Android (.apk)</a>
+        <a class="btn btn-secondary" href="/live-browser/">Ouvrir le navigateur</a>
+      </div>
+      <ol>
+        <li>Télécharge <code>ruzu-android.apk</code> sur ton téléphone Android.</li>
+        <li>Ouvre l’app <strong>Ruzu</strong> et appuie sur <strong>Scanner le QR code</strong> ci-dessus.</li>
+      </ol>
+      <div class="meta" id="apk-meta"></div>
+    </section>
+  </main>
+
+  <script>
+    function setPill(dotId, txtId, state, label) {
+      document.getElementById(dotId).className = "indicator " + state;
+      document.getElementById(txtId).textContent = label;
+    }
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const h = await res.json();
+        setPill("dot-acp", "txt-acp", h.acpReady ? "ok" : "warn", h.acpReady ? "Ruzu : prêt" : "Ruzu : démarrage…");
+        setPill("dot-browser", "txt-browser", h.browserReady ? "ok" : "err", h.browserReady ? "Navigateur : prêt" : "Navigateur : hors ligne");
+        const pushParts = [];
+        if (h.push?.apnsConfigured) pushParts.push("APNs");
+        if (h.push?.fcmConfigured) pushParts.push("FCM");
+        setPill("dot-push", "txt-push", pushParts.length ? "ok" : "warn", pushParts.length ? "Push : " + pushParts.join(" + ") : "Push : local WebSocket");
+      } catch {
+        setPill("dot-acp", "txt-acp", "err", "VM hors ligne");
+        setPill("dot-browser", "txt-browser", "err", "Navigateur : inconnu");
+        setPill("dot-push", "txt-push", "err", "Push : inconnu");
+      }
+    }
+    document.getElementById("btn-qr").addEventListener("click", async () => {
+      const box = document.getElementById("qr-box");
+      const frame = document.getElementById("qr-frame");
+      const uriEl = document.getElementById("qr-uri");
+      const metaEl = document.getElementById("qr-meta");
+      try {
+        const res = await fetch("/api/pair/bootstrap", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ publicUrl: window.location.origin })
+        });
+        if (!res.ok) throw new Error("Utilise `sudo ruzu-pair` dans ton terminal SSH.");
+        const data = await res.json();
+        frame.innerHTML = data.qrSvg;
+        uriEl.textContent = data.pairUri;
+        metaEl.textContent = "Code usage unique · Expire dans 5 minutes";
+        box.classList.add("visible");
+      } catch (err) {
+        metaEl.textContent = err.message;
+        frame.innerHTML = "";
+        uriEl.textContent = "";
+        box.classList.add("visible");
+      }
+    });
+    async function checkApk() {
+      const btn = document.getElementById("btn-apk");
+      const status = document.getElementById("apk-status");
+      const meta = document.getElementById("apk-meta");
+      for (const candidate of ["/downloads/ruzu-android.apk", "/downloads/dot-android.apk"]) {
+        try {
+          const res = await fetch(candidate, { method: "HEAD", cache: "no-store" });
+          if (res.ok) {
+            btn.href = candidate;
+            btn.classList.remove("disabled");
+            const len = Number(res.headers.get("content-length") || 0);
+            const mb = len > 0 ? (len / (1024 * 1024)).toFixed(1) + " Mo" : "prêt";
+            status.textContent = "APK natif Ruzu (Kotlin + Jetpack Compose) prêt à installer (" + mb + ").";
+            const modified = res.headers.get("last-modified");
+            meta.textContent = modified ? "Compilé le : " + modified : "";
+            return;
+          }
+        } catch {}
+      }
+      status.textContent = "APK pas encore généré dans /downloads/ruzu-android.apk.";
+    }
+    refreshHealth();
+    checkApk();
+  </script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+name = "ruzu-push-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-17"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+
+[vars]
+APNS_BUNDLE_ID = "me.ruzu.app"
+
+routes = [
+  { pattern = "push.ruzu.me", custom_domain = true }
+]

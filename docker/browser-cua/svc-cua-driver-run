@@ -1,0 +1,42 @@
+#!/usr/bin/with-contenv bash
+set -euo pipefail
+
+# Wait up to 30s for the container's X11 socket to become ready
+DETECTED_DISPLAY=""
+for _ in $(seq 1 30); do
+  for sock in /tmp/.X11-unix/X*; do
+    if [ -S "$sock" ]; then
+      DETECTED_DISPLAY=":$(basename "$sock" | sed 's/^X//')"
+      break 2
+    fi
+  done
+  sleep 1
+done
+
+if [ -z "$DETECTED_DISPLAY" ]; then
+  DETECTED_DISPLAY="${DISPLAY:-:1}"
+fi
+
+# Wait briefly for session D-Bus and Xauthority if present
+for _ in $(seq 1 10); do
+  [ -S /config/.XDG/bus ] && [ -f /config/.XDG/Xauthority ] && break
+  sleep 0.5
+done
+
+mkdir -p /run/cua
+chown abc:abc /run/cua
+chmod 0755 /run/cua
+rm -f /run/cua/cua-driver.sock /run/cua/cua-driver.pid
+
+exec s6-setuidgid abc env \
+  DISPLAY="$DETECTED_DISPLAY" \
+  XAUTHORITY=/config/.XDG/Xauthority \
+  HOME=/config \
+  XDG_RUNTIME_DIR=/config/.XDG \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/config/.XDG/bus \
+  CUA_DRIVER_RS_HOME=/opt/cua-driver \
+  /usr/local/bin/cua-driver serve \
+  --socket /run/cua/cua-driver.sock \
+  --pid-file /run/cua/cua-driver.pid \
+  --permission-mode unrestricted \
+  --dangerously-bypass-approvals

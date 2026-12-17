@@ -1,0 +1,10 @@
+# Copie ce fichier en terraform.tfvars puis lance : terraform init && terraform apply
+hcloud_token        = "REPLACE_WITH_HETZNER_API_TOKEN"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+repo_url            = "https://github.com/EtienneLescot/ruzu.git"
+server_name         = "ruzu-vm"
+server_type         = "cx33" # 4 vCPU x86 / 8 Go RAM (ou "cpx32" si cx33 en rupture)
+location            = "fsn1"
+https_mode          = "sslip" # "sslip" | "tailscale" | "domain"
+custom_domain       = ""
+timezone            = "Europe/Paris"

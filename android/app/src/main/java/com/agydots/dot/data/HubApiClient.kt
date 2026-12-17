@@ -1,0 +1,384 @@
+package com.agydots.dot.data
+
+import com.agydots.dot.vault.ActivateGpmResponse
+import com.agydots.dot.vault.ConnectedSiteRecord
+import com.agydots.dot.vault.ConnectionsResponse
+import com.agydots.dot.vault.DisconnectSiteResponse
+import com.agydots.dot.vault.GpmExtensionConfig
+import com.agydots.dot.vault.GpmExtensionPatchRequest
+import com.agydots.dot.vault.GpmExtensionResponse
+import com.agydots.dot.vault.SingleApprovalResponse
+import com.agydots.dot.vault.StartAgentConnectionResponse
+import com.agydots.dot.vault.StartConnectionRequest
+import com.agydots.dot.vault.StartGoogleAuthResponse
+import com.agydots.dot.vault.VaultApprovalRequest
+import com.agydots.dot.vault.VaultApprovalStatusResponse
+import com.agydots.dot.vault.VaultApprovalsResponse
+import com.agydots.dot.vault.VaultApproveGpmOutcome
+import com.agydots.dot.vault.VaultApproveGpmRequest
+import com.agydots.dot.vault.VaultChooseRequest
+import com.agydots.dot.vault.VaultFulfillRequest
+import com.agydots.dot.vault.VaultFulfillResponse
+import com.agydots.dot.vault.VaultRejectRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+class HubApiClient {
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    var config: HubConfig = HubConfig(HubConfigStore.DEFAULT_SERVER_URL, "")
+
+    suspend fun getHealth(): HealthResponse = executeJson(requestBuilder("/api/health").get().build())
+
+    suspend fun exchangePairing(
+        serverUrl: String,
+        bootstrapToken: String,
+        deviceName: String,
+        devicePubkey: String? = null
+    ): PairExchangeResponse {
+        val base = normalizeBaseUrl(serverUrl)
+        val body = hubJson.encodeToString(
+            PairExchangeRequest(
+                bootstrapToken = bootstrapToken.trim(),
+                deviceName = deviceName.trim().ifEmpty { "Android" },
+                platform = "android",
+                devicePubkey = devicePubkey
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        val req = Request.Builder()
+            .url("$base/api/pair/exchange")
+            .post(body)
+            .build()
+        return executeJson(req)
+    }
+
+    suspend fun getMessages(): List<ChatMessage> {
+        val resp: MessagesResponse = executeJson(requestBuilder("/api/messages").get().build())
+        return resp.messages
+    }
+
+    suspend fun resetThread() {
+        executeEmpty(requestBuilder("/api/messages").delete().build())
+    }
+
+    suspend fun sendMessage(text: String, images: List<ImageAttachment>): SendMessageResponse {
+        val body = hubJson.encodeToString(SendMessageRequest(text = text, images = images))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/messages").post(body).build())
+    }
+
+    suspend fun cancelRun() {
+        executeEmpty(requestBuilder("/api/cancel").post("{}".toRequestBody(JSON_MEDIA_TYPE)).build())
+    }
+
+    suspend fun notifyTakeoverDone(): SendMessageResponse {
+        return executeJson(
+            requestBuilder("/api/takeover/done").post("{}".toRequestBody(JSON_MEDIA_TYPE)).build()
+        )
+    }
+
+    suspend fun getBrowserTabs(): List<BrowserTab> {
+        val resp: BrowserTabsResponse = executeJson(requestBuilder("/api/browser/tabs").get().build())
+        return resp.tabs
+    }
+
+    suspend fun listRoutines(): List<RoutineRecord> {
+        val resp: RoutinesResponse = executeJson(requestBuilder("/api/routines").get().build())
+        return resp.routines
+    }
+
+    suspend fun createRoutine(name: String, cron: String, prompt: String): RoutineRecord {
+        val body = hubJson.encodeToString(CreateRoutineRequest(name = name, cron = cron, prompt = prompt))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val resp: RoutineSingleResponse = executeJson(requestBuilder("/api/routines").post(body).build())
+        return resp.routine
+    }
+
+    suspend fun toggleRoutine(id: String, enabled: Boolean): RoutineRecord {
+        val body = hubJson.encodeToString(UpdateRoutineRequest(enabled = enabled))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val resp: RoutineSingleResponse = executeJson(requestBuilder("/api/routines/$id").patch(body).build())
+        return resp.routine
+    }
+
+    suspend fun deleteRoutine(id: String) {
+        executeEmpty(requestBuilder("/api/routines/$id").delete().build())
+    }
+
+    suspend fun runRoutineNow(id: String) {
+        executeEmpty(
+            requestBuilder("/api/routines/$id/run").post("{}".toRequestBody(JSON_MEDIA_TYPE)).build()
+        )
+    }
+
+    suspend fun registerPushToken(token: String) {
+        val body = hubJson.encodeToString(PushTokenRequest(token = token, platform = "android"))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        executeEmpty(requestBuilder("/api/push-tokens").post(body).build())
+    }
+
+    suspend fun getGpmExtension(): GpmExtensionConfig {
+        val resp: GpmExtensionResponse = executeJson(requestBuilder("/api/extensions/gpm").get().build())
+        return resp.gpm
+    }
+
+    suspend fun updateGpmExtension(patch: GpmExtensionPatchRequest): GpmExtensionConfig {
+        val body = hubJson.encodeToString(patch).toRequestBody(JSON_MEDIA_TYPE)
+        val resp: GpmExtensionResponse = executeJson(requestBuilder("/api/extensions/gpm").patch(body).build())
+        return resp.gpm
+    }
+
+    suspend fun activateGpmExtension(): ActivateGpmResponse {
+        return executeJson(
+            requestBuilder("/api/extensions/gpm/activate")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun startGoogleAuth(): StartGoogleAuthResponse {
+        return executeJson(
+            requestBuilder("/api/extensions/gpm/start-google-auth")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun finishGoogleAuth(): GpmExtensionConfig {
+        val resp: GpmExtensionResponse = executeJson(
+            requestBuilder("/api/extensions/gpm/finish-google-auth")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+        return resp.gpm
+    }
+
+    suspend fun getConnections(): ConnectionsResponse {
+        return executeJson(requestBuilder("/api/connections").get().build())
+    }
+
+    suspend fun startAgentSiteConnection(domain: String, url: String? = null): StartAgentConnectionResponse {
+        val body = hubJson.encodeToString(
+            StartConnectionRequest(
+                domain = domain.trim().ifEmpty { null },
+                url = url?.trim()?.ifEmpty { null }
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(
+            requestBuilder("/api/connections/agent-start").post(body).build()
+        )
+    }
+
+    suspend fun startSiteConnection(domain: String? = null, url: String? = null): VaultApprovalRequest {
+        val body = hubJson.encodeToString(
+            StartConnectionRequest(
+                domain = domain?.trim()?.ifEmpty { null },
+                url = url?.trim()?.ifEmpty { null }
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        val resp: SingleApprovalResponse = executeJson(
+            requestBuilder("/api/connections/start").post(body).build()
+        )
+        return resp.approval
+    }
+
+    suspend fun disconnectSite(domain: String): List<ConnectedSiteRecord> {
+        val encoded = encodeQueryComponent(domain.trim())
+        val resp: DisconnectSiteResponse = executeJson(
+            requestBuilder("/api/connections/$encoded").delete().build()
+        )
+        return resp.sites
+    }
+
+    suspend fun startPunctualAuth(domain: String? = null): VaultApprovalRequest {
+        val jsonBody = if (domain.isNullOrBlank()) "{}" else """{"domain":"${domain.trim()}"}"""
+        val resp: SingleApprovalResponse = executeJson(
+            requestBuilder("/api/vault/punctual/start")
+                .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+        return resp.approval
+    }
+
+    suspend fun getPendingVaultApprovals(): List<VaultApprovalRequest> {
+        val resp: VaultApprovalsResponse = executeJson(requestBuilder("/api/vault/approvals").get().build())
+        return resp.approvals
+    }
+
+    suspend fun approveVaultWithGpm(approvalId: String, email: String? = null): VaultApproveGpmOutcome =
+        withContext(Dispatchers.IO) {
+            val body = hubJson.encodeToString(VaultApproveGpmRequest(email = email))
+                .toRequestBody(JSON_MEDIA_TYPE)
+            val request = requestBuilder("/api/vault/approvals/$approvalId/approve-gpm").post(body).build()
+            httpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    VaultApproveGpmOutcome(ok = true)
+                } else {
+                    runCatching { hubJson.decodeFromString<VaultApproveGpmOutcome>(raw) }
+                        .getOrElse {
+                            VaultApproveGpmOutcome(
+                                ok = false,
+                                needsMobileAuth = response.code == 409,
+                                error = extractError(response.code, raw)
+                            )
+                        }
+                }
+            }
+        }
+
+    suspend fun fulfillVaultApproval(
+        approvalId: String,
+        envelope: VaultFulfillRequest
+    ): VaultFulfillResponse = withContext(Dispatchers.IO) {
+        val body = hubJson.encodeToString(envelope).toRequestBody(JSON_MEDIA_TYPE)
+        val request = requestBuilder("/api/vault/approvals/$approvalId/fulfill").post(body).build()
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val parsed = runCatching { hubJson.decodeFromString<VaultFulfillResponse>(raw) }.getOrNull()
+            if (response.isSuccessful) {
+                parsed ?: VaultFulfillResponse(ok = true, nextStep = "done")
+            } else {
+                parsed ?: VaultFulfillResponse(
+                    ok = false,
+                    nextStep = "error",
+                    error = extractError(response.code, raw)
+                )
+            }
+        }
+    }
+
+    suspend fun checkVaultApprovalStatus(approvalId: String): VaultApprovalStatusResponse {
+        return executeJson(requestBuilder("/api/vault/approvals/$approvalId/status").get().build())
+    }
+
+    suspend fun confirmPushApproval(approvalId: String) {
+        executeEmpty(
+            requestBuilder("/api/vault/approvals/$approvalId/confirm-push")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun submitChoiceApproval(approvalId: String, choiceId: String) {
+        val body = hubJson.encodeToString(VaultChooseRequest(choiceId = choiceId))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        executeEmpty(
+            requestBuilder("/api/vault/approvals/$approvalId/choose")
+                .post(body)
+                .build()
+        )
+    }
+
+    suspend fun rejectVaultApproval(approvalId: String, reason: String? = null) {
+        val body = hubJson.encodeToString(VaultRejectRequest(reason = reason))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        executeEmpty(requestBuilder("/api/vault/approvals/$approvalId/reject").post(body).build())
+    }
+
+    fun buildLiveBrowserUrl(): String {
+        val base = normalizeBaseUrl(config.serverUrl)
+        val token = config.authToken.trim()
+        return if (token.isNotEmpty()) {
+            "$base/live-browser/?token=${encodeQueryComponent(token)}"
+        } else {
+            "$base/live-browser/"
+        }
+    }
+
+    fun buildLiveBrowserHeaders(): Map<String, String> {
+        val token = config.authToken.trim()
+        return if (token.isNotEmpty()) mapOf("Authorization" to "Bearer $token") else emptyMap()
+    }
+
+    private fun requestBuilder(path: String): Request.Builder {
+        val base = normalizeBaseUrl(config.serverUrl)
+        val builder = Request.Builder().url("$base$path")
+        val token = config.authToken.trim()
+        if (token.isNotEmpty()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        return builder
+    }
+
+    private suspend inline fun <reified T> executeJson(request: Request): T =
+        withContext(Dispatchers.IO) {
+            httpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IOException(extractError(response.code, raw))
+                }
+                hubJson.decodeFromString<T>(raw)
+            }
+        }
+
+    private suspend fun executeEmpty(request: Request) = withContext(Dispatchers.IO) {
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val raw = response.body?.string().orEmpty()
+                throw IOException(extractError(response.code, raw))
+            }
+        }
+    }
+
+    private fun extractError(code: Int, raw: String): String {
+        if (code == 401) return "Authentification requise (vérifie le token dans Réglages)"
+        val parsedMsg = runCatching {
+            val obj = hubJson.parseToJsonElement(raw)
+            if (obj is kotlinx.serialization.json.JsonObject) {
+                obj["error"]?.let { el ->
+                    if (el is kotlinx.serialization.json.JsonPrimitive) el.content else null
+                }
+            } else null
+        }.getOrNull()
+        if (!parsedMsg.isNullOrBlank()) return parsedMsg
+        val snippet = raw.take(160).trim()
+        return if (snippet.isNotEmpty()) snippet else "Erreur de connexion ($code)"
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun normalizeBaseUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+
+        fun deriveWsUrl(serverUrl: String, token: String): String {
+            val base = normalizeBaseUrl(serverUrl)
+            val wsBase = when {
+                base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
+                base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
+                else -> "wss://$base"
+            }
+            val cleanToken = token.trim()
+            return if (cleanToken.isNotEmpty()) {
+                "$wsBase/ws?token=${encodeQueryComponent(cleanToken)}"
+            } else {
+                "$wsBase/ws"
+            }
+        }
+
+        private fun encodeQueryComponent(value: String): String {
+            return URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        }
+    }
+}

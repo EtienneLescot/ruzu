@@ -1,0 +1,35 @@
+# Production overlay for Ruzu VM deployments.
+# Usage with Caddy (sslip.io or custom domain):
+#   docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml --profile caddy up -d --build
+# Usage with Tailscale Serve (zero public ports):
+#   docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml up -d --build
+
+services:
+  agy-hub:
+    environment:
+      AGY_DOTS_AUTH_MODE: ${AGY_DOTS_AUTH_MODE:-token}
+      RUZU_PUBLIC_URL: ${RUZU_PUBLIC_URL:-}
+      RUZU_PUSH_RELAY_URL: ${RUZU_PUSH_RELAY_URL:-https://push.ruzu.me}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-me.ruzu.app}
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - dot_net
+    depends_on:
+      agy-hub:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:

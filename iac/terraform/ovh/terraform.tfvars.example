@@ -1,0 +1,10 @@
+# Source d'abord ton openrc.sh OVHcloud Public Cloud, puis : terraform init && terraform apply
+region              = "GRA11"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+repo_url            = "https://github.com/EtienneLescot/ruzu.git"
+server_name         = "ruzu-vm"
+flavor_name         = "d2-8"
+image_name          = "Ubuntu 24.04"
+https_mode          = "sslip" # "sslip" | "tailscale" | "domain"
+custom_domain       = ""
+timezone            = "Europe/Paris"

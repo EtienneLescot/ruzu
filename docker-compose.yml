@@ -1,0 +1,107 @@
+services:
+  browser:
+    build:
+      context: .
+      dockerfile: docker/browser-cua/Dockerfile
+    image: agy-dots-browser:local
+    restart: unless-stopped
+    shm_size: "1gb"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: ${TZ:-Europe/Paris}
+      LANG: fr_FR.UTF-8
+      LANGUAGE: fr_FR:fr
+      PIXELFLUX_WAYLAND: "false"
+      CHROME_CLI: "--remote-debugging-port=9222 --remote-allow-origins=*"
+      PASSWORD: ${KASMVNC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${KASMVNC_PORT:-3001}:3000"
+    volumes:
+      - browser_profile:/config
+      - cua_socket:/run/cua
+    networks:
+      - dot_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000/ >/dev/null && test -S /run/cua/cua-driver.sock || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+
+  cdp-proxy:
+    image: nginx:alpine
+    restart: unless-stopped
+    network_mode: "service:browser"
+    volumes:
+      - ./docker/cdp-proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      browser:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9223/dot-chrome-status >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  agy-hub:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: agy-dots-hub:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AGY_HUB_PORT:-8787}:8787"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOME: /home/node
+      GEMINI_FORCE_FILE_STORAGE: "true"
+      DATA_DIR: /data
+      WORKSPACE_DIR: /workspace
+      PUBLIC_DIR: /app/public
+      BROWSER_TARGET: http://browser:3000
+      CDP_TARGET: http://browser:9223
+      AGY_HUB_PORT: "8787"
+      AGY_DOTS_AUTH_MODE: ${AGY_DOTS_AUTH_MODE:-tailnet}
+      AGY_DOTS_TOKEN: ${AGY_DOTS_TOKEN:-}
+      RUZU_PUBLIC_URL: ${RUZU_PUBLIC_URL:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-me.ruzu.app}
+      APNS_KEY_PATH: ${APNS_KEY_PATH:-}
+      APNS_PRIVATE_KEY_P8: ${APNS_PRIVATE_KEY_P8:-}
+      APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
+      FCM_SERVICE_ACCOUNT_PATH: ${FCM_SERVICE_ACCOUNT_PATH:-}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+    volumes:
+      - agy_state:/home/node/.gemini
+      - hub_data:/data
+      - agent_workspace:/workspace
+      - cua_socket:/run/cua
+    networks:
+      - dot_net
+    depends_on:
+      browser:
+        condition: service_healthy
+      cdp-proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8787/api/health >/dev/null || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+volumes:
+  agy_state:
+  hub_data:
+  browser_profile:
+  agent_workspace:
+  cua_socket:
+
+networks:
+  dot_net:
+    driver: bridge

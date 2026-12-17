@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1000"
+    android:viewportHeight="1000">
+    <!-- Official Ruzu Mascot inside Android Adaptive Icon 66dp safe zone -->
+    <group
+        android:pivotX="500"
+        android:pivotY="500"
+        android:scaleX="0.76"
+        android:scaleY="0.76">
+        <path
+            android:fillColor="#F5F2E9"
+            android:pathData="M474,250 C492,234 508,234 526,250 C580,292 688,374 742,434 C765,460 776,485 776,518 C776,628 672,738 500,738 C328,738 224,628 224,518 C224,485 235,460 258,434 C312,374 420,292 474,250 Z" />
+        <!-- Left eye -->
+        <path
+            android:fillColor="#B83A24"
+            android:pathData="M379,437 A36,40 0 1,0 379,517 A36,40 0 1,0 379,437 Z" />
+        <path
+            android:fillColor="#F5F2E9"
+            android:pathData="M371,446.5 A11.5,11.5 0 1,0 371,469.5 A11.5,11.5 0 1,0 371,446.5 Z" />
+        <!-- Right eye -->
+        <path
+            android:fillColor="#B83A24"
+            android:pathData="M621,437 A36,40 0 1,0 621,517 A36,40 0 1,0 621,437 Z" />
+        <path
+            android:fillColor="#F5F2E9"
+            android:pathData="M613,446.5 A11.5,11.5 0 1,0 613,469.5 A11.5,11.5 0 1,0 613,446.5 Z" />
+        <!-- Smile -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#B83A24"
+            android:strokeWidth="20"
+            android:strokeLineCap="round"
+            android:pathData="M454,522 C472,547 528,547 546,522" />
+    </group>
+</vector>

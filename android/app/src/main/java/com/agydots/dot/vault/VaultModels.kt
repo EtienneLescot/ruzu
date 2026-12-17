@@ -1,0 +1,233 @@
+package com.agydots.dot.vault
+
+import kotlinx.serialization.Serializable
+import java.net.URI
+
+@Serializable
+data class GpmExtensionConfig(
+    val enabled: Boolean = false,
+    val googleConnected: Boolean = false,
+    val passwordsSyncEnabled: Boolean = false,
+    val accountHint: String? = null,
+    val autoApproveLogins: Boolean = false,
+    val allowAccountCreation: Boolean = true,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class ActivateGpmResponse(
+    val ok: Boolean = true,
+    val mode: String = "",
+    val gpm: GpmExtensionConfig = GpmExtensionConfig()
+)
+
+@Serializable
+data class GpmExtensionResponse(
+    val gpm: GpmExtensionConfig = GpmExtensionConfig()
+)
+
+@Serializable
+data class ConnectedSiteRecord(
+    val domain: String,
+    val lastUrl: String = "",
+    val connectedAt: Long = 0L
+)
+
+@Serializable
+data class ActiveTabInfo(
+    val domain: String,
+    val url: String
+)
+
+@Serializable
+data class ConnectionsResponse(
+    val sites: List<ConnectedSiteRecord> = emptyList(),
+    val activeTab: ActiveTabInfo? = null
+)
+
+@Serializable
+data class StartConnectionRequest(
+    val domain: String? = null,
+    val url: String? = null
+)
+
+@Serializable
+data class DisconnectSiteResponse(
+    val ok: Boolean = true,
+    val removedCookies: Int = 0,
+    val sites: List<ConnectedSiteRecord> = emptyList()
+)
+
+@Serializable
+data class GpmExtensionPatchRequest(
+    val enabled: Boolean? = null,
+    val googleConnected: Boolean? = null,
+    val accountHint: String? = null,
+    val autoApproveLogins: Boolean? = null,
+    val allowAccountCreation: Boolean? = null
+)
+
+@Serializable
+data class StartAgentConnectionResponse(
+    val ok: Boolean = true,
+    val mode: String = "agent",
+    val domain: String = "",
+    val targetUrl: String = ""
+)
+
+@Serializable
+data class VaultChoiceOption(
+    val id: String,
+    val label: String,
+    val description: String? = null,
+    val secondary: Boolean = false
+)
+
+@Serializable
+data class VaultChooseRequest(
+    val choiceId: String
+)
+
+@Serializable
+data class VaultApprovalRequest(
+    val id: String,
+    val kind: String = "login",
+    val domain: String,
+    val tabUrl: String = "",
+    val title: String? = null,
+    val reason: String = "",
+    val promptHint: String? = null,
+    val matchCode: String? = null,
+    val digits: Int? = null,
+    val choices: List<VaultChoiceOption>? = null,
+    val secondaryLabel: String? = null,
+    val allowCancel: Boolean = true,
+    val suggestedEmail: String? = null,
+    val gpmEnabled: Boolean = false,
+    val hubPublicKeySpkiB64: String,
+    val hubPublicKeyRawB64: String = "",
+    val createdAt: Long = 0L,
+    val expiresAt: Long = 0L
+)
+
+@Serializable
+data class StartGoogleAuthResponse(
+    val approval: VaultApprovalRequest,
+    val tabUrl: String = ""
+)
+
+@Serializable
+data class SingleApprovalResponse(
+    val approval: VaultApprovalRequest
+)
+
+@Serializable
+data class VaultApprovalsResponse(
+    val approvals: List<VaultApprovalRequest> = emptyList()
+)
+
+@Serializable
+data class VaultApproveGpmRequest(
+    val email: String? = null
+)
+
+@Serializable
+data class VaultApproveGpmOutcome(
+    val ok: Boolean = false,
+    val needsMobileAuth: Boolean = false,
+    val error: String? = null
+)
+
+@Serializable
+data class VaultFulfillRequest(
+    val clientPublicKeySpkiB64: String,
+    val ivB64: String,
+    val ciphertextB64: String,
+    val approvedDomain: String
+)
+
+@Serializable
+data class VaultRejectRequest(
+    val reason: String? = null
+)
+
+@Serializable
+data class SessionCookieEntry(
+    val name: String,
+    val value: String,
+    val domain: String? = null,
+    val path: String? = null,
+    val secure: Boolean? = null,
+    val httpOnly: Boolean? = null,
+    val sameSite: String? = null,
+    val url: String? = null
+)
+
+data class CapturedMobileSession(
+    val sessionUrl: String,
+    val cookies: List<SessionCookieEntry>,
+    val localStorage: Map<String, String> = emptyMap(),
+    val sessionStorage: Map<String, String> = emptyMap()
+)
+
+@Serializable
+data class VaultFulfillResponse(
+    val ok: Boolean = false,
+    val nextStep: String = "done",
+    val promptHint: String? = null,
+    val nextApproval: VaultApprovalRequest? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class VaultApprovalStatusResponse(
+    val ok: Boolean = false,
+    val nextStep: String = "2fa_push",
+    val promptHint: String? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class VaultSecretPayload(
+    val username: String = "",
+    val password: String = "",
+    val totpSecret: String? = null,
+    val mode: String? = null,
+    val otpCode: String? = null,
+    val sessionUrl: String? = null,
+    val cookies: List<SessionCookieEntry>? = null,
+    val localStorage: Map<String, String>? = null,
+    val sessionStorage: Map<String, String>? = null
+)
+
+fun normalizeVaultDomain(raw: String): String {
+    val trimmed = raw.trim().lowercase()
+    if (trimmed.isEmpty()) return ""
+    return runCatching {
+        val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        val host = URI(withScheme).host?.lowercase().orEmpty()
+        if (host.isNotEmpty()) host.removePrefix("www.") else ""
+    }.getOrDefault("").ifEmpty {
+        trimmed
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore(':')
+            .removePrefix("www.")
+    }
+}
+
+fun maskVaultUsername(username: String): String {
+    val clean = username.trim()
+    if (clean.isEmpty()) return ""
+    val atIdx = clean.indexOf('@')
+    if (atIdx > 0) {
+        val local = clean.substring(0, atIdx)
+        val domain = clean.substring(atIdx)
+        val prefix = local.take(if (local.length <= 2) 1 else 2)
+        return "$prefix***$domain"
+    }
+    return if (clean.length <= 2) "${clean.first()}***" else "${clean.take(2)}***"
+}

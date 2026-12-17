@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="512" height="512">
+  <!-- Ruzu Variant — Happy / Smiling Closed Eyes (^ ^) -->
+  <rect width="1000" height="1000" rx="224" fill="#B83A24" />
+  <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+  <path d="M 346 486 C 360 454 398 454 412 486" fill="none" stroke="#B83A24" stroke-width="22" stroke-linecap="round" />
+  <path d="M 588 486 C 602 454 640 454 654 486" fill="none" stroke="#B83A24" stroke-width="22" stroke-linecap="round" />
+  <path d="M 454 524 C 472 550 528 550 546 524" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+</svg>

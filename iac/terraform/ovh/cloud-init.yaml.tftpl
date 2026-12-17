@@ -1,0 +1,20 @@
+#cloud-config
+package_update: true
+packages:
+  - git
+  - curl
+  - jq
+  - ca-certificates
+
+runcmd:
+  - |
+    set -euo pipefail
+    if [ ! -d /opt/ruzu/.git ]; then
+      git clone "${repo_url}" /opt/ruzu
+    fi
+    cd /opt/ruzu
+    RUZU_NONINTERACTIVE=1 \
+    RUZU_HTTPS_MODE="${https_mode}" \
+    RUZU_CUSTOM_DOMAIN="${custom_domain}" \
+    TZ="${timezone}" \
+    bash /opt/ruzu/iac/install.sh

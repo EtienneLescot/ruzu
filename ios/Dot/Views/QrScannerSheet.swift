@@ -1,0 +1,152 @@
+import AVFoundation
+import SwiftUI
+
+struct QrScannerSheet: View {
+    let onCodeScanned: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var cameraError: String?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                RuzuTheme.shell.ignoresSafeArea()
+
+                if let cameraError {
+                    VStack(spacing: 14) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 44))
+                            .foregroundStyle(RuzuTheme.jade)
+                        Text(cameraError)
+                            .font(.subheadline)
+                            .foregroundStyle(RuzuTheme.textMuted)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28)
+                    }
+                } else {
+                    QrCameraRepresentable(
+                        onCodeScanned: { code in
+                            dismiss()
+                            onCodeScanned(code)
+                        },
+                        onError: { err in
+                            cameraError = err
+                        }
+                    )
+                    .ignoresSafeArea()
+
+                    VStack {
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 22)
+                            .stroke(RuzuTheme.jade, lineWidth: 2.5)
+                            .frame(width: 240, height: 240)
+                            .shadow(color: RuzuTheme.celadon.opacity(0.45), radius: 14)
+                        Spacer()
+                        Text("Vise le QR code affiché par ta VM Ruzu")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(.black.opacity(0.65))
+                            .clipShape(Capsule())
+                            .padding(.bottom, 32)
+                    }
+                }
+            }
+            .navigationTitle("Scanner le QR code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Fermer") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct QrCameraRepresentable: UIViewControllerRepresentable {
+    let onCodeScanned: (String) -> Void
+    let onError: (String) -> Void
+
+    func makeUIViewController(context: Context) -> QrScannerViewController {
+        let vc = QrScannerViewController()
+        vc.onCodeScanned = onCodeScanned
+        vc.onError = onError
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: QrScannerViewController, context: Context) {}
+}
+
+private final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onCodeScanned: ((String) -> Void)?
+    var onError: ((String) -> Void)?
+
+    private let captureSession = AVCaptureSession()
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var didEmit = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        guard let videoCaptureDevice = AVCaptureDevice.default(for: .video) else {
+            onError?("Caméra indisponible sur cet appareil. Utilise « Entrer l'URL de ma VM ».")
+            return
+        }
+        guard let videoInput = try? AVCaptureDeviceInput(device: videoCaptureDevice),
+              captureSession.canAddInput(videoInput) else {
+            onError?("Autorise l'accès à la caméra dans Réglages pour scanner le QR code.")
+            return
+        }
+        captureSession.addInput(videoInput)
+
+        let metadataOutput = AVCaptureMetadataOutput()
+        guard captureSession.canAddOutput(metadataOutput) else {
+            onError?("Scanner QR indisponible.")
+            return
+        }
+        captureSession.addOutput(metadataOutput)
+        metadataOutput.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+        metadataOutput.metadataObjectTypes = [.qr]
+
+        let preview = AVCaptureVideoPreviewLayer(session: captureSession)
+        preview.frame = view.layer.bounds
+        preview.videoGravity = .resizeAspectFill
+        view.layer.addSublayer(preview)
+        previewLayer = preview
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.captureSession.startRunning()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.layer.bounds
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if captureSession.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.captureSession.stopRunning()
+            }
+        }
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        guard !didEmit,
+              let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+              let raw = obj.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return
+        }
+        didEmit = true
+        captureSession.stopRunning()
+        onCodeScanned?(raw)
+    }
+}

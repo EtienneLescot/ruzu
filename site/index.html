@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ruzu — Ton assistant personnel autonome et souverain</title>
+  <meta name="description" content="Ruzu est ton assistant personnel autonome, souverain sur ta propre VM, avec des apps mobiles 100 % natives sur Android et iOS." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    /* Aligned 1:1 with https://rusuban.dev/site.css — Paper by day, Matsu by night, one vermilion seal */
+    :root {
+      color-scheme: light;
+      --page: #fbfbfa;
+      --shell: #f4f4f2;
+      --surface: #ffffff;
+      --surface-raised: #f1f1ef;
+      --ink: #1b1a18;
+      --ink-muted: #57554f;
+      --ink-faint: #6b6963;
+      --on-ink: #ffffff;
+      --seal: #b83a24;
+      --accent: #b83a24;
+      --accent-soft: #fbe9e5;
+      --positive: #237a4b;
+      --line: rgba(27, 26, 24, 0.09);
+      --line-strong: rgba(27, 26, 24, 0.16);
+      --font-display: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
+      --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --page: #101a12;
+        --shell: #0c140e;
+        --surface: #18241b;
+        --surface-raised: #202e23;
+        --ink: #eef0e6;
+        --ink-muted: #acb5a6;
+        --ink-faint: #8f9a89;
+        --on-ink: #101a12;
+        --seal: #b83a24;
+        --accent: #f26e52;
+        --accent-soft: rgba(242, 110, 82, 0.14);
+        --positive: #a8c69c;
+        --line: rgba(236, 240, 228, 0.09);
+        --line-strong: rgba(236, 240, 228, 0.16);
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #101a12;
+      --shell: #0c140e;
+      --surface: #18241b;
+      --surface-raised: #202e23;
+      --ink: #eef0e6;
+      --ink-muted: #acb5a6;
+      --ink-faint: #8f9a89;
+      --on-ink: #101a12;
+      --seal: #b83a24;
+      --accent: #f26e52;
+      --accent-soft: rgba(242, 110, 82, 0.14);
+      --positive: #a8c69c;
+      --line: rgba(236, 240, 228, 0.09);
+      --line-strong: rgba(236, 240, 228, 0.16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--page);
+      color: var(--ink);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 24px 20px 72px; }
+    nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 48px; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; font-family: var(--font-display); font-weight: 500; font-size: 1.2rem; letter-spacing: -0.02em; }
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 0.9rem; color: var(--ink-muted); }
+    .nav-links a:hover { color: var(--ink); }
+    .theme-btn {
+      width: 34px; height: 34px; border-radius: 10px;
+      border: 1px solid var(--line-strong); background: transparent;
+      color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .hero { padding: 12px 0 44px; max-width: 720px; }
+    .kicker { font-size: 0.9rem; color: var(--ink-muted); margin: 0 0 14px; }
+    h1 {
+      font-family: var(--font-display); font-weight: 500;
+      margin: 0 0 16px; font-size: clamp(2.1rem, 5vw, 3.2rem);
+      letter-spacing: -0.03em; line-height: 1.1;
+    }
+    h1 span { color: var(--ink-faint); }
+    .lead { margin: 0 0 28px; color: var(--ink-muted); font-size: 1.05rem; max-width: 600px; }
+    .cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 12px 20px; border-radius: 12px; font-weight: 500; font-size: 0.95rem;
+    }
+    .btn-primary { background: var(--ink); color: var(--on-ink); }
+    .btn-primary:hover { opacity: 0.9; }
+    .btn-secondary {
+      background: var(--surface); color: var(--ink);
+      border: 1px solid var(--line-strong); font-family: var(--font-mono); font-size: 0.85rem;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 28px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px;
+    }
+    .card-tag {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 500;
+      padding: 3px 9px; border-radius: 999px; margin-bottom: 12px;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .card h3 { font-family: var(--font-display); margin: 0 0 8px; font-size: 1.05rem; font-weight: 500; }
+    .card p { margin: 0; color: var(--ink-muted); font-size: 0.92rem; }
+    .dot-ok { width: 8px; height: 8px; border-radius: 50%; background: var(--positive); display: inline-block; }
+    footer {
+      margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+      font-size: 0.85rem; color: var(--ink-muted);
+    }
+    footer a:hover { color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="/">
+        <img src="/favicon.svg" width="32" height="32" alt="Ruzu" style="border-radius:7px;" />
+        <span>Ruzu</span>
+      </a>
+      <div class="nav-links">
+        <a href="https://github.com/EtienneLescot/ruzu">Déployer ma VM</a>
+        <a href="/privacy/">Confidentialité</a>
+        <a href="/support/">Support</a>
+        <button class="theme-btn" id="theme-toggle" aria-label="Changer de thème" title="Matsu / Paper">◐</button>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <p class="kicker">Assistant personnel souverain · Famille Rusuban (留守番)</p>
+      <h1>Garde ta maison numérique <span>pendant que tu vis.</span></h1>
+      <p class="lead">
+        Déploie ta propre VM en 3 clics, installe l’application native Android ou iOS, scanne ton QR code — c’est prêt. Tes sessions, tes fichiers et tes mots de passe restent exclusivement chez toi.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/EtienneLescot/ruzu#d%C3%A9ployer-ta-vm-en-quelques-clics">Déployer ma VM (3 min)</a>
+        <span class="btn btn-secondary">sudo ruzu-pair</span>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <span class="card-tag">1 · Souverain</span>
+        <h3>3 clics chez ton hébergeur</h3>
+        <p>Colle le bloc Cloud-Init chez Hetzner, OVH ou Scaleway. Certificat HTTPS automatique sans acheter de domaine.</p>
+      </div>
+      <div class="card">
+        <span class="card-tag">2 · Zéro friction</span>
+        <h3>Connexions en 1 tap</h3>
+        <p>Google Password Manager et tunnel biométrique chiffré de bout en bout — l’IA ne voit jamais tes mots de passe.</p>
+      </div>
+      <div class="card">
+        <span class="card-tag"><span class="dot-ok"></span> 3 · Contrôle total</span>
+        <h3>Zéro cloud central</h3>
+        <p>Aucune base centrale ne stocke ton historique. Révoque un téléphone perdu en une seule commande.</p>
+      </div>
+    </section>
+
+    <footer>
+      <span>© 2026 Ruzu (<code>ruzu.me</code>)</span>
+      <span>
+        <a href="/privacy/">Politique de confidentialité</a> ·
+        <a href="/support/">Support</a> ·
+        <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>
+      </span>
+    </footer>
+  </div>
+  <script>
+    const root = document.documentElement;
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+      const dark = root.getAttribute("data-theme") === "dark" ||
+        (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+      root.setAttribute("data-theme", dark ? "light" : "dark");
+    });
+  </script>
+</body>
+</html>

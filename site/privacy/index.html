@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Politique de confidentialité — Ruzu (ruzu.me)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101a12;
+      --card: #18241b;
+      --line: rgba(236, 240, 228, 0.09);
+      --jade: #f26e52;
+      --text-hi: #eef0e6;
+      --text-1: #eef0e6;
+      --text-3: #acb5a6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text-1);
+      line-height: 1.65;
+    }
+    .wrap { max-width: 740px; margin: 0 auto; padding: 36px 20px 72px; }
+    a { color: var(--jade); text-decoration: none; }
+    h1 { color: var(--text-hi); font-size: 1.9rem; margin: 0 0 8px; }
+    h2 { color: var(--text-hi); font-size: 1.15rem; margin: 28px 0 8px; }
+    p, li { color: var(--text-3); font-size: 0.95rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin: 18px 0; }
+    .meta { font-size: 0.85rem; color: var(--text-3); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <p><a href="/">← Retour à ruzu.me</a></p>
+    <h1>Politique de confidentialité — Ruzu</h1>
+    <p class="meta">Dernière mise à jour : 16 décembre 2026 · Application <code>me.ruzu.app</code> (Android &amp; iOS)</p>
+
+    <div class="card">
+      <p style="margin:0;color:#e4e4e7;">
+        <strong>En résumé :</strong> Ruzu est un client mobile auto-hébergé (<em>Bring Your Own Server</em>). L’éditeur de Ruzu n’exploite aucun serveur central stockant vos conversations, vos fichiers, vos cookies ou vos mots de passe. Toutes vos données transitent directement entre votre téléphone et votre propre VM.
+      </p>
+    </div>
+
+    <h2>1. Données collectées par l’éditeur</h2>
+    <p>L’application mobile Ruzu ne collecte aucune donnée analytique, aucun identifiant publicitaire, aucun traceur tiers et ne vend aucune donnée personnelle.</p>
+
+    <h2>2. Connexion à votre serveur personnel (VM)</h2>
+    <ul>
+      <li>L’adresse HTTPS de votre serveur et votre jeton d’appareil révocable sont stockés exclusivement en local sur votre téléphone, chiffrés via <strong>Android Keystore</strong> ou <strong>iOS Keychain</strong>.</li>
+      <li>Les messages, images jointes et commandes vocales transcrites sont envoyés uniquement à l’URL de votre propre serveur configurée par vos soins.</li>
+      <li>En mode <em>« Essayer la démo »</em>, les échanges restent locaux sur l’appareil à des fins de démonstration.</li>
+    </ul>
+
+    <h2>3. Coffres-forts &amp; identifiants (Zero-Knowledge)</h2>
+    <p>Lorsque vous saisissez un identifiant ou un code de vérification à la demande de votre assistant, celui-ci est chiffré de bout en bout (ECDH P-256 + AES-256-GCM) après validation biométrique (empreinte / Face ID) et injecté directement dans votre navigateur privé sur votre VM, sans stockage en clair ni transmission à des tiers.</p>
+
+    <h2>4. Permissions système demandées</h2>
+    <ul>
+      <li><strong>Caméra :</strong> utilisée uniquement pour scanner le QR code d’appairage (<code>ruzu://pair</code>) de votre serveur. Aucune image caméra n’est enregistrée ni transmise.</li>
+      <li><strong>Microphone / Reconnaissance vocale :</strong> utilisé uniquement lorsque vous activez explicitement la dictée vocale.</li>
+      <li><strong>Photos :</strong> accès limité aux images que vous sélectionnez manuellement pour les joindre à un message.</li>
+      <li><strong>Biométrie (Empreinte / Face ID) :</strong> utilisée localement par le système d’exploitation pour confirmer les actions de connexion sensibles.</li>
+      <li><strong>Notifications :</strong> utilisées pour vous prévenir lorsqu’une validation ou une routine est terminée.</li>
+    </ul>
+
+    <h2>5. Suppression des données &amp; Contact</h2>
+    <p>Vous pouvez effacer toute configuration locale en désinstallant l’application ou en cliquant sur <em>Réglages → Changer de VM / Nouveau fil</em>, et révoquer un appareil à tout moment sur votre propre VM.</p>
+    <p>Contact confidentialité : <a href="mailto:privacy@ruzu.me">privacy@ruzu.me</a> · Support : <a href="/support/">ruzu.me/support</a>.</p>
+  </div>
+</body>
+</html>

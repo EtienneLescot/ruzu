@@ -1,0 +1,13 @@
+{
+  "BrowserSignin": 1,
+  "SyncDisabled": false,
+  "PasswordManagerEnabled": true,
+  "PasswordManagerPasskeysEnabled": true,
+  "AutofillAddressEnabled": true,
+  "AutofillCreditCardEnabled": false,
+  "URLBlocklist": [
+    "chrome://password-manager/*",
+    "chrome://settings/passwords*",
+    "https://passwords.google.com/*"
+  ]
+}
