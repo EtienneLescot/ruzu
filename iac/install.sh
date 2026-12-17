@@ -24,12 +24,12 @@ fi
 
 log "Installation de Ruzu dans ${RUZU_DIR}…"
 
-# 1. Base packages & Docker
+# 1. Base packages, host security & Docker
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=l
 export NEEDRESTART_SUSPEND=1
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates jq gnupg ufw openssl >/dev/null
+apt-get install -y -qq curl ca-certificates jq gnupg ufw openssl fail2ban unattended-upgrades >/dev/null
 
 if ! command -v docker >/dev/null 2>&1; then
   log "Installation de Docker Engine + Compose…"
@@ -141,7 +141,7 @@ if [[ "${RUZU_HTTPS_MODE}" == "sslip" || "${RUZU_HTTPS_MODE}" == "domain" ]]; th
   sed "s|\${RUZU_DOMAIN}|${RUZU_DOMAIN}|g" "${RUZU_DIR}/iac/Caddyfile.tmpl" > "${RUZU_DIR}/iac/Caddyfile"
 fi
 
-# 5. Firewall (UFW)
+# 5. Firewall (UFW), Fail2Ban, automatic security updates & SSH key-only hardening
 log "Configuration du pare-feu UFW…"
 ufw allow OpenSSH >/dev/null 2>&1 || ufw allow 22/tcp >/dev/null 2>&1 || true
 if [[ "${RUZU_HTTPS_MODE}" == "sslip" || "${RUZU_HTTPS_MODE}" == "domain" ]]; then
@@ -150,6 +150,47 @@ if [[ "${RUZU_HTTPS_MODE}" == "sslip" || "${RUZU_HTTPS_MODE}" == "domain" ]]; th
   ufw allow 443/udp >/dev/null 2>&1 || true
 fi
 ufw --force enable >/dev/null 2>&1 || true
+
+log "Activation de Fail2Ban (SSH) et des mises à jour de sécurité automatiques…"
+cat > /etc/fail2ban/jail.d/ruzu-sshd.local <<'EOF'
+[sshd]
+enabled = true
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+EOF
+systemctl enable --now fail2ban >/dev/null 2>&1 || true
+systemctl reload-or-restart fail2ban >/dev/null 2>&1 || true
+
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
+
+# Disable SSH password login automatically ONLY if an SSH public key is already authorized
+HAS_SSH_KEY=0
+for auth_file in /root/.ssh/authorized_keys /home/ubuntu/.ssh/authorized_keys /home/debian/.ssh/authorized_keys; do
+  if [[ -s "${auth_file}" ]] && grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-)' "${auth_file}"; then
+    HAS_SSH_KEY=1
+    break
+  fi
+done
+if [[ "${HAS_SSH_KEY}" == "1" ]]; then
+  mkdir -p /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/99-ruzu-hardening.conf <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+  if sshd -t >/dev/null 2>&1; then
+    systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
+    log "SSH durci : authentification par clé uniquement activée."
+  else
+    rm -f /etc/ssh/sshd_config.d/99-ruzu-hardening.conf
+  fi
+fi
 
 # 6. Install handy CLI shortcuts (/usr/local/bin/ruzu-pair and /usr/local/bin/ruzu-auth)
 cat > /usr/local/bin/ruzu-pair <<EOF

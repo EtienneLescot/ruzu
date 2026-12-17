@@ -164,27 +164,123 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
 
   const app = express();
   app.disable("x-powered-by");
-  app.use(cors());
+
+  // Restrict CORS: native iOS/Android clients do not need wildcard CORS.
+  // Allow explicit RUZU_ALLOWED_ORIGINS (comma-separated) only when configured.
+  const allowedOrigins = new Set(
+    (process.env.RUZU_ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  if (allowedOrigins.size > 0) {
+    app.use(
+      cors({
+        origin: (origin, cb) => {
+          if (!origin || allowedOrigins.has(origin)) cb(null, true);
+          else cb(null, false);
+        },
+      })
+    );
+  }
   app.use(express.json({ limit: "25mb" }));
 
-  function extractRequestToken(req: Request): string {
+  const liveBrowserCookieKey = crypto.randomBytes(32);
+
+  function paramStr(value: string | string[] | undefined): string {
+    return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+  }
+
+  function timingSafeEquals(a: string, b: string): boolean {
+    const da = crypto.createHash("sha256").update(a, "utf8").digest();
+    const dbDigest = crypto.createHash("sha256").update(b, "utf8").digest();
+    return crypto.timingSafeEqual(da, dbDigest);
+  }
+
+  function mintLiveBrowserCookie(ttlMs = 3600_000): string {
+    const expHex = (Date.now() + ttlMs).toString(16);
+    const macHex = crypto
+      .createHmac("sha256", liveBrowserCookieKey)
+      .update(expHex, "utf8")
+      .digest("hex");
+    return `${expHex}.${macHex}`;
+  }
+
+  function verifyLiveBrowserCookie(cookieHeader: string | undefined): boolean {
+    if (!cookieHeader) return false;
+    const match = cookieHeader.match(/(?:^|;\s*)ruzu_lb_session=([0-9a-f]+)\.([0-9a-f]{64})(?:;|$)/i);
+    if (!match) return false;
+    const [, expHex, macHex] = match;
+    const exp = Number.parseInt(expHex, 16);
+    if (!Number.isFinite(exp) || Date.now() >= exp) return false;
+    const expected = crypto
+      .createHmac("sha256", liveBrowserCookieKey)
+      .update(expHex, "utf8")
+      .digest("hex");
+    return timingSafeEquals(macHex.toLowerCase(), expected);
+  }
+
+  function extractTokenFromIncoming(req: http.IncomingMessage): string {
     const auth = req.headers.authorization || "";
     if (auth.startsWith("Bearer ")) {
       return auth.slice("Bearer ".length).trim();
     }
-    return typeof req.query.token === "string" ? req.query.token.trim() : "";
+    try {
+      const u = new URL(req.url || "/", "http://127.0.0.1");
+      return (u.searchParams.get("token") || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  function stripTokenQuery(rawUrl: string): string {
+    try {
+      const u = new URL(rawUrl, "http://127.0.0.1");
+      if (!u.searchParams.has("token")) return rawUrl;
+      u.searchParams.delete("token");
+      const qs = u.searchParams.toString();
+      return `${u.pathname}${qs ? `?${qs}` : ""}`;
+    } catch {
+      return rawUrl;
+    }
+  }
+
+  function isLoopbackAddress(remote: string | undefined): boolean {
+    return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  }
+
+  function getClientIp(req: http.IncomingMessage): string {
+    const remote = req.socket.remoteAddress || "unknown";
+    const xff = req.headers["x-forwarded-for"];
+    // Trust X-Forwarded-For only when behind our local Caddy/reverse proxy (loopback / private docker net)
+    if (
+      typeof xff === "string" &&
+      (isLoopbackAddress(remote) || remote.startsWith("::ffff:172.") || remote.startsWith("172."))
+    ) {
+      const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+    return remote;
   }
 
   function isTokenValid(candidate: string): boolean {
     if (!candidate) return false;
-    if (authToken && candidate === authToken) return true;
+    if (authToken && timingSafeEquals(candidate, authToken)) return true;
     return Boolean(db.verifyDeviceToken(candidate));
   }
 
   function isAuthorized(req: Request): boolean {
     if (authMode !== "token") return true;
     if (!authToken && db.listPairedDevices().length === 0) return true;
-    return isTokenValid(extractRequestToken(req));
+    return isTokenValid(extractTokenFromIncoming(req));
+  }
+
+  function isLiveBrowserAuthorized(req: http.IncomingMessage): { ok: boolean; viaToken: boolean } {
+    if (authMode !== "token") return { ok: true, viaToken: false };
+    if (!authToken && db.listPairedDevices().length === 0) return { ok: true, viaToken: false };
+    if (isTokenValid(extractTokenFromIncoming(req))) return { ok: true, viaToken: true };
+    if (verifyLiveBrowserCookie(req.headers.cookie)) return { ok: true, viaToken: false };
+    return { ok: false, viaToken: false };
   }
 
   function resolveEffectivePublicUrl(req: Request, requestedUrl?: string): string {
@@ -201,23 +297,45 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     return normalizePublicUrl(`${proto}://${hostHeader}`);
   }
 
-  // Simple in-memory rate limit for public /api/pair/exchange (max 15 attempts / 60s per IP)
+  // Memory-bounded rate limiters for pairing exchange (15/min) and auth failures (30/min)
+  const MAX_RATE_BUCKETS = 2048;
   const pairExchangeHits = new Map<string, number[]>();
-  function isPairRateLimited(ip: string): boolean {
+  const authFailureHits = new Map<string, number[]>();
+
+  function recordRateHit(map: Map<string, number[]>, key: string, maxHits: number, windowMs = 60_000): boolean {
     const now = Date.now();
-    const windowMs = 60_000;
-    const prev = (pairExchangeHits.get(ip) ?? []).filter((ts) => now - ts < windowMs);
-    if (prev.length >= 15) {
-      pairExchangeHits.set(ip, prev);
+    const prev = (map.get(key) ?? []).filter((ts) => now - ts < windowMs);
+    if (prev.length >= maxHits) {
+      map.set(key, prev);
       return true;
     }
     prev.push(now);
-    pairExchangeHits.set(ip, prev);
+    if (!map.has(key) && map.size >= MAX_RATE_BUCKETS) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
+    map.set(key, prev);
     return false;
   }
 
+  function isPairRateLimited(ip: string): boolean {
+    return recordRateHit(pairExchangeHits, ip, 15, 60_000);
+  }
+
+  function isAuthBlocked(ip: string): boolean {
+    const now = Date.now();
+    const prev = (authFailureHits.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+    return prev.length >= 30;
+  }
+
   function requireAuth(req: Request, res: Response, next: NextFunction): void {
+    const ip = getClientIp(req);
+    if (isAuthBlocked(ip)) {
+      res.status(429).json({ error: "Too many failed authentication attempts" });
+      return;
+    }
     if (!isAuthorized(req)) {
+      recordRateHit(authFailureHits, ip, 30, 60_000);
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
@@ -225,10 +343,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   }
 
   function requireLoopback(req: Request, res: Response, next: NextFunction): void {
-    const remote = req.socket.remoteAddress || "";
-    const allowed =
-      remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-    if (!allowed) {
+    if (!isLoopbackAddress(req.socket.remoteAddress)) {
       res.status(403).json({ error: "Loopback only" });
       return;
     }
@@ -247,7 +362,15 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   }
 
-  app.get("/api/health", async (_req, res) => {
+  app.get("/api/health", async (req, res) => {
+    const privileged = isLoopbackAddress(req.socket.remoteAddress) || isAuthorized(req);
+    if (!privileged) {
+      res.json({
+        ok: true,
+        serverName: "Ruzu",
+      });
+      return;
+    }
     const browserReady = await probeBrowserReady();
     res.json({
       ok: true,
@@ -300,10 +423,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
 
   // Public 1-scan QR pairing exchange: burns single-use 5-min bootstrapToken -> issues revocable deviceToken + pushE2eKey
   app.post("/api/pair/exchange", (req, res) => {
-    const remoteIp =
-      ((req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim()) ||
-      req.socket.remoteAddress ||
-      "unknown";
+    const remoteIp = getClientIp(req);
     if (isPairRateLimited(remoteIp)) {
       res.status(429).json({ error: "Trop de tentatives d'appairage. Réessaie dans une minute." });
       return;
@@ -344,7 +464,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.delete("/api/pair/devices/:id", requireAuth, (req, res) => {
-    const ok = db.revokePairedDevice(req.params.id);
+    const ok = db.revokePairedDevice(paramStr(req.params.id));
     if (!ok) {
       res.status(404).json({ error: "Appareil introuvable" });
       return;
@@ -519,7 +639,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       res.status(400).json({ error: "Invalid cron expression" });
       return;
     }
-    const updated = db.updateRoutine(req.params.id, body);
+    const updated = db.updateRoutine(paramStr(req.params.id), body);
     if (!updated) {
       res.status(404).json({ error: "Routine not found" });
       return;
@@ -529,7 +649,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.delete("/api/routines/:id", requireAuth, (req, res) => {
-    const ok = db.deleteRoutine(req.params.id);
+    const ok = db.deleteRoutine(paramStr(req.params.id));
     if (!ok) {
       res.status(404).json({ error: "Routine not found" });
       return;
@@ -539,7 +659,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.post("/api/routines/:id/run", requireAuth, async (req, res) => {
-    const msg = await scheduler.runNow(req.params.id);
+    const msg = await scheduler.runNow(paramStr(req.params.id));
     if (!msg) {
       res.status(404).json({ error: "Routine not found or failed" });
       return;
@@ -786,7 +906,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.delete("/api/connections/:domain", requireAuth, async (req, res) => {
-    const domain = decodeURIComponent(req.params.domain || "").trim();
+    const domain = decodeURIComponent(paramStr(req.params.domain)).trim();
     if (!domain) {
       res.status(400).json({ error: "Domaine manquant." });
       return;
@@ -811,7 +931,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
 
   app.post("/api/vault/approvals/:id/approve-gpm", requireAuth, async (req, res) => {
     const body = (req.body || {}) as { email?: string };
-    const outcome = await vault.approveWithGpm(req.params.id, { email: body.email });
+    const outcome = await vault.approveWithGpm(paramStr(req.params.id), { email: body.email });
     if (!outcome.ok) {
       res.status(outcome.needsMobileAuth ? 409 : 400).json({
         ok: false,
@@ -833,7 +953,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       res.status(400).json({ error: "Incomplete encrypted vault envelope" });
       return;
     }
-    const outcome = await vault.fulfillApproval(req.params.id, envelope);
+    const outcome = await vault.fulfillApproval(paramStr(req.params.id), envelope);
     if (!outcome.ok && outcome.nextStep !== "2fa_code" && outcome.nextStep !== "2fa_push") {
       res.status(400).json({
         ok: false,
@@ -855,12 +975,12 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.get("/api/vault/approvals/:id/status", requireAuth, async (req, res) => {
-    const status = await vault.checkPushApproval(req.params.id);
+    const status = await vault.checkPushApproval(paramStr(req.params.id));
     res.json(status);
   });
 
   app.post("/api/vault/approvals/:id/confirm-push", requireAuth, (req, res) => {
-    const ok = vault.confirmPushApproval(req.params.id);
+    const ok = vault.confirmPushApproval(paramStr(req.params.id));
     if (!ok) {
       res.status(404).json({ error: "Approval not found or already resolved" });
       return;
@@ -874,7 +994,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       res.status(400).json({ error: "choiceId required" });
       return;
     }
-    const outcome = vault.submitChoice(req.params.id, body.choiceId);
+    const outcome = vault.submitChoice(paramStr(req.params.id), body.choiceId);
     if (!outcome.ok) {
       res.status(404).json({ error: "Choice approval not found or invalid option" });
       return;
@@ -884,7 +1004,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
 
   app.post("/api/vault/approvals/:id/reject", requireAuth, (req, res) => {
     const body = (req.body || {}) as { reason?: string };
-    const ok = vault.rejectApproval(req.params.id, body.reason);
+    const ok = vault.rejectApproval(paramStr(req.params.id), body.reason);
     if (!ok) {
       res.status(404).json({ error: "Approval not found or already resolved" });
       return;
@@ -1032,18 +1152,40 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json(result);
   });
 
-  // Live Browser reverse proxy (Selkies / KasmVNC)
+  // Live Browser reverse proxy (Selkies / KasmVNC) — strict auth + signed HttpOnly session cookie
   app.use((req, res, next) => {
     if (req.path === "/live-browser") {
-      res.redirect(302, "/live-browser/");
+      const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+      res.redirect(302, `/live-browser/${qs}`);
       return;
     }
     if (req.path.startsWith("/live-browser/")) {
-      if (!isAuthorized(req)) {
+      const ip = getClientIp(req);
+      if (isAuthBlocked(ip)) {
+        res.status(429).send("Too many requests");
+        return;
+      }
+      const authResult = isLiveBrowserAuthorized(req);
+      if (!authResult.ok) {
+        recordRateHit(authFailureHits, ip, 30, 60_000);
         res.status(401).send("Unauthorized");
         return;
       }
-      req.url = req.url.replace(/^\/live-browser/, "") || "/";
+      if (authResult.viaToken) {
+        const isHttps =
+          req.secure ||
+          (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0]?.trim() === "https";
+        const cookieParts = [
+          `ruzu_lb_session=${mintLiveBrowserCookie()}`,
+          "HttpOnly",
+          "SameSite=Lax",
+          "Path=/live-browser",
+          "Max-Age=3600",
+        ];
+        if (isHttps) cookieParts.push("Secure");
+        res.setHeader("Set-Cookie", cookieParts.join("; "));
+      }
+      req.url = stripTokenQuery(req.url.replace(/^\/live-browser/, "") || "/");
       browserProxy.web(req, res);
       return;
     }
@@ -1099,7 +1241,19 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     if (urlPath.startsWith("/live-browser")) {
-      req.url = (req.url || "/").replace(/^\/live-browser/, "") || "/";
+      const ip = getClientIp(req);
+      if (isAuthBlocked(ip)) {
+        socket.write("HTTP/1.1 429 Too Many Requests\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (!isLiveBrowserAuthorized(req).ok) {
+        recordRateHit(authFailureHits, ip, 30, 60_000);
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      req.url = stripTokenQuery((req.url || "/").replace(/^\/live-browser/, "") || "/");
       browserProxy.ws(req, socket, head);
       return;
     }

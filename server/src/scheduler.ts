@@ -54,7 +54,7 @@ export class RoutineScheduler {
       });
       this.onRoutineMessage(saved, updated);
       await sendPushNotification(this.db, {
-        title: `Dot · ${routine.name}`,
+        title: `Ruzu · ${routine.name}`,
         body: saved.text,
         data: { routineId: routine.id, takeover: res.takeoverRequested },
       });

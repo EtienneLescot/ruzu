@@ -182,4 +182,48 @@ rl.on("line", (line) => {
       else process.env.RUZU_PUSH_RELAY_URL = prev;
     }
   });
+
+  it("blocks unauthenticated HTTP & WebSocket access to /live-browser and omits wildcard CORS", async () => {
+    const base = `http://127.0.0.1:${hub.port}`;
+
+    // 1. No wildcard CORS header or X-Powered-By header
+    const healthRes = await fetch(`${base}/api/health`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get("access-control-allow-origin")).toBeNull();
+    expect(healthRes.headers.get("x-powered-by")).toBeNull();
+
+    // 2. Unauthenticated HTTP /live-browser/ rejected with 401
+    const unauthHttp = await fetch(`${base}/live-browser/`);
+    expect(unauthHttp.status).toBe(401);
+
+    // 3. Forged ruzu_lb_session cookie rejected with 401
+    const forgedHttp = await fetch(`${base}/live-browser/`, {
+      headers: { Cookie: "ruzu_lb_session=ffffffffffff.0000000000000000000000000000000000000000000000000000000000000000" },
+    });
+    expect(forgedHttp.status).toBe(401);
+
+    // 4. Unauthenticated WebSocket upgrade to /live-browser/ rejected with 401
+    const unauthWsStatus = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${hub.port}/live-browser/websockify`);
+      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on("open", () => {
+        ws.close();
+        resolve(200);
+      });
+      ws.on("error", () => {
+        // unexpected-response fires before error on HTTP 401
+      });
+    });
+    expect(unauthWsStatus).toBe(401);
+
+    // 5. Authenticated HTTP /live-browser/ mints HttpOnly SameSite=Lax signed cookie
+    const authHttp = await fetch(`${base}/live-browser/?token=static-admin-secret`);
+    const setCookie = authHttp.headers.get("set-cookie") || "";
+    expect(setCookie).toContain("ruzu_lb_session=");
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Lax");
+    expect(setCookie).toContain("Path=/live-browser");
+  });
 });
