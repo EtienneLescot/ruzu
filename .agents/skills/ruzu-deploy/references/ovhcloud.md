@@ -1,36 +1,39 @@
-# Playbook Fournisseur — OVHcloud
+# Provider Playbook — OVHcloud
 
-OVHcloud propose deux gammes distinctes pour Ruzu : **VPS classique** (le moins cher, forfait mensuel sans engagement) et **Public Cloud** (API OpenStack + Cloud-Init + facturation à l’heure).
+OVHcloud offers two distinct paths for Ruzu: **Classic VPS** (lowest monthly price, month-to-month option) and **Public Cloud** (OpenStack API + Cloud-Init + hourly billing).
 
 ---
 
-## 1. Option A · OVHcloud VPS classique *(recommandé pour le prix)*
+## 1. Option A · OVHcloud Classic VPS *(Best Monthly Value)*
 
-- **Modèle cible :** **`VPS-2`** (`4 vCores x86 · 8 Go RAM · 75 Go SSD NVMe · trafic illimité`, ~8,49 € HT/mois sans engagement ou ~7,21 € HT sur 12 mois).
-- **OS obligatoire :** **Ubuntu 24.04** *(gratuit)*. **Refuser Windows Server** (+8 €/mois et incompatible conteneurs Linux natifs).
-- **Point de vigilance stock :** les datacenters français (`Gravelines`, `Roubaix`, `Strasbourg`) peuvent être temporairement en rupture sous Linux ; vérifier la dispo en direct dans le configurateur et prévenir l’utilisateur avant de sélectionner une autre localisation (ex. `Singapour` ou `VPS-3`).
-- **Pas de Cloud-Init natif** sur les VPS classiques : le déploiement se fait en SSH après livraison.
+- **Target plan:** **`VPS-2`** (`4 vCores x86 · 8 GB RAM · 75 GB NVMe SSD · unlimited traffic`, ~€8.49 excl. VAT / month with no commitment, or ~€7.21 excl. VAT on 12-month commitment).
+- **Required OS:** **Ubuntu 24.04 / 26.04 LTS** *(free)*. **Never pick Windows Server** (+€8/mo license fee and incompatible with lightweight native Linux containers).
+- **Live stock warning:** French datacenters (`Gravelines`, `Roubaix`, `Strasbourg`) can be temporarily out of stock for Linux images; always check live availability in the configurator and confirm any alternative region (e.g. `Singapore` or `VPS-3`) with the user before ordering.
+- **No native Cloud-Init** on Classic VPS: deployment runs over SSH right after delivery.
 
-### Récupérer l’accès SSH après commande
-1. OVH envoie un email de livraison (`Bienvenue / Livraison de votre VPS`) contenant :
-   - **IPv4 publique** (ex. `51.xx.xx.xx`)
-   - **Utilisateur :** `ubuntu` (Ubuntu 24.04) ou `debian` (Debian 12)
-   - **Mot de passe temporaire** *(ou visible/réinitialisable dans l’espace client OVH → Bare Metal Cloud → VPS → onglet Accueil / KVM)*.
-2. **Dès la 1re connexion SSH, installer la clé publique locale** (`~/.ssh/id_ed25519.pub`) dans `~/.ssh/authorized_keys` (sans jamais logguer le mot de passe en clair) :
-   - Sur Linux/macOS/WSL : `ssh-copy-id -i ~/.ssh/id_ed25519.pub ubuntu@<VM_IP>`
-   - Sur Windows PowerShell :
-     ```powershell
-     Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh ubuntu@<VM_IP> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+### Retrieve SSH Access & Install Your Local Key
+1. OVH emails the delivery details (also visible in **OVHcloud Control Panel → Bare Metal Cloud → VPS**):
+   - **Public IPv4** (e.g. `207.11.160.24`)
+   - **SSH user:** `ubuntu` (Ubuntu) or `debian` (Debian)
+   - **Temporary password** (sent by email; KVM console is also available in the VPS `...` menu)
+2. **Immediately install the user's local SSH public key** (`~/.ssh/id_ed25519.pub`) using the real IP (never log or echo the password):
+   - Linux/macOS/WSL:
+     ```bash
+     ssh-copy-id -i ~/.ssh/id_ed25519.pub ubuntu@<REAL_VM_IP>
      ```
-3. Vérifier la connexion sans mot de passe :
+   - Windows PowerShell:
+     ```powershell
+     Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh ubuntu@<REAL_VM_IP> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+     ```
+3. Verify passwordless key login and hardware:
    ```bash
-   ssh -o BatchMode=yes ubuntu@<VM_IP> "uname -m && free -h"
+   ssh -o BatchMode=yes ubuntu@<REAL_VM_IP> "uname -m && cat /etc/os-release | grep PRETTY_NAME && free -h"
    ```
-   Confirmer `x86_64` et ~8 Go RAM.
+   Confirm `x86_64` and ~8 GB RAM.
 
-### Installer Ruzu sur le VPS OVH
+### Install Ruzu on the OVH VPS
 ```bash
-ssh ubuntu@<VM_IP> '
+ssh ubuntu@<REAL_VM_IP> '
   set -euo pipefail
   sudo apt-get update -qq && sudo apt-get install -y -qq git curl ca-certificates
   [ -d /opt/ruzu/.git ] || sudo git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu
@@ -38,30 +41,29 @@ ssh ubuntu@<VM_IP> '
   sudo RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE=sslip TZ=Europe/Paris bash /opt/ruzu/iac/install.sh
 '
 ```
-*(Note pare-feu OVH : par défaut le Firewall Network OVH est désactivé sur un VPS neuf, donc UFW géré par `install.sh` suffit. Si l’utilisateur a activé le pare-feu réseau OVH dans le Manager, rappeler d’ouvrir TCP `80`, TCP `443`, UDP `443` et TCP `22`.)*
+*(Firewall note: OVH's Network Firewall is off by default on new VPS instances, so UFW configured by `install.sh` handles ports cleanly. If the user manually enabled OVH Network Firewall, ensure TCP `22`, `80`, `443` and UDP `443` are allowed.)*
 
-### Durcissement recommandé après vérif SSH par clé
-Une fois `ssh -o BatchMode=yes ubuntu@<VM_IP> true` validé :
+### Optional SSH Hardening (After Key Login Is Confirmed)
 ```bash
-ssh ubuntu@<VM_IP> "sudo sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sudo rm -f /etc/ssh/sshd_config.d/*cloud-init*.conf && sudo systemctl reload ssh"
+ssh ubuntu@<REAL_VM_IP> "sudo sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sudo rm -f /etc/ssh/sshd_config.d/*cloud-init*.conf && sudo systemctl reload ssh"
 ```
 
 ---
 
 ## 2. Option B · OVHcloud Public Cloud (`GRA11` / `SBG5`)
 
-Utile si l’utilisateur veut **Cloud-Init + Terraform + facturation à l’heure** avec une IP française.
+Best if the user wants **Cloud-Init + Terraform + hourly billing** with a French IP.
 
-- **Flavor recommandé :** `d2-8` (`4 vCPU x86 · 8 Go RAM`, ~0,036 €/h ou ~20 € HT/mois) — vérifier le prix en direct avant création.
-- **Image :** `Ubuntu 24.04`
-- **Authentification CLI / Terraform :**
-  1. L’utilisateur télécharge `openrc.sh` depuis OVH Manager → Public Cloud → **Users & Roles** → *Télécharger le fichier RC OpenStack* (région `GRA11` ou `SBG5`).
-  2. Charger les variables : `source openrc.sh`
-  3. Vérifier si `openstack` CLI est installé (`openstack flavor list` / `openstack image list`), ou utiliser directement le module Terraform prêt dans [`iac/terraform/ovh/`](../../../../iac/terraform/ovh/) :
+- **Recommended flavor:** `d2-8` (`4 vCPU x86 · 8 GB RAM`, verify live hourly/monthly price before creating).
+- **Image:** `Ubuntu 24.04`
+- **CLI / Terraform auth:**
+  1. Download `openrc.sh` from OVH Manager → Public Cloud → **Users & Roles** → *Download OpenStack RC file* (`GRA11` or `SBG5`).
+  2. Load credentials: `source openrc.sh`
+  3. Inspect flavors with `openstack flavor list` or deploy directly with [`iac/terraform/ovh/`](../../../../iac/terraform/ovh/):
      ```bash
      cd iac/terraform/ovh
      cp terraform.tfvars.example terraform.tfvars
      terraform init && terraform plan
-     # Montrer le plan + prix à l'utilisateur avant terraform apply
+     # Show plan + live price to the user before terraform apply
      ```
-- Ensuite, suivre l’**Étape 5** du `SKILL.md` (`cloud-init status --wait`, `docker compose ps`, `curl https://<ip-tirets>.sslip.io/api/health`, `sudo ruzu-auth`, `sudo ruzu-pair`).
+- Then execute **Step 5** of `SKILL.md` (`cloud-init status --wait`, `docker compose ps`, `curl https://<dashed-ip>.sslip.io/api/health`, `sudo ruzu-auth`, `sudo ruzu-pair`).

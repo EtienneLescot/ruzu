@@ -4,58 +4,58 @@
 
 # ruzu
 
-**Ton assistant personnel autonome — souverain sur ta propre VM.**  
-*Zéro friction sur mobile, zéro mot de passe partagé, propulsé par ton propre abonnement Gemini.*
+**Your sovereign, autonomous personal assistant — running on your own VM.**  
+*Zero friction on mobile, zero shared passwords, powered by your own Gemini subscription.*
 
-[![Site](https://img.shields.io/badge/web-ruzu.me-B83A24?style=flat-square)](https://ruzu.me)
+[![Website](https://img.shields.io/badge/web-ruzu.me-B83A24?style=flat-square)](https://ruzu.me)
 [![Android](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-18241B?style=flat-square&logo=android&logoColor=A8C69C)](android/)
 [![iOS](https://img.shields.io/badge/iOS-Swift%20%2B%20SwiftUI-18241B?style=flat-square&logo=apple&logoColor=EEF0E6)](ios/)
 [![Self-Hosted](https://img.shields.io/badge/HTTPS-Auto%20TLS%20(sslip.io%20%7C%20Tailscale)-18241B?style=flat-square)](iac/)
 
 <br />
 
-<img src="docs/images/ruzu-mobile-showcase.jpg" alt="Ruzu — Écrans mobiles natifs (Onboarding QR, Fil, Modale 1-Tap Recommandé, Coffres & Connexions)" width="100%" />
+<img src="docs/images/ruzu-mobile-showcase.jpg" alt="Ruzu — Native mobile screens (QR Onboarding, 1-Tap Login Choice, Vaults & Connected Sites)" width="100%" />
 
 </div>
 
 ---
 
-## Comment ça marche (3 minutes chrono)
+## How It Works (3 Minutes End-to-End)
 
-| Étape | Ce que tu fais | Temps |
+| Step | What you do | Time |
 | :---: | :--- | :---: |
-| **1** | **Tu crées ta VM** (Hetzner, OVH, Scaleway ou VPS Ubuntu) en collant le bloc Cloud-Init ci-dessous | ~2 min |
-| **2** | **Tu télécharges l’app mobile Ruzu** (Google Play / App Store) | 15 s |
-| **3** | **Tu scannes le QR code** affiché par ta VM (`sudo ruzu-pair`) → **C’est prêt.** | 10 s |
+| **1** | **Deploy your VM** — paste 1 prompt into your AI agent (or 3 clicks on any Ubuntu `x86_64` VPS) | ~3 min |
+| **2** | **Install the native Ruzu mobile app** (Android / iOS) | 15 s |
+| **3** | **Scan the one-time QR code** printed by your VM (`sudo ruzu-pair`) → **Done.** | 10 s |
 
-- **Zéro nom de domaine à acheter :** HTTPS Let’s Encrypt automatique sur `https://<ton-ip>.sslip.io` (ou privé sans port ouvert via Tailscale).
-- **Zéro friction :** Ruzu navigue pour toi, gère les connexions en 1 tap avec **Google Password Manager**, et ne te demande jamais d’ouvrir un navigateur (sauf CAPTCHA ou 3D Secure).
-- **100 % souverain :** tes sessions, ton historique et tes coffres restent exclusivement sur **ta** VM.
+- **No domain to buy:** Automatic Let's Encrypt HTTPS on `https://<your-ip>.sslip.io` (or zero open ports via Tailscale Serve).
+- **Zero friction:** Ruzu browses in the background, handles 1-tap logins via **Google Password Manager** or biometric E2EE handoff, and never makes you open a browser unless a CAPTCHA or 3D Secure check appears.
+- **100% sovereign:** Your browser sessions, history, and vaults live strictly on **your** VM.
 
 ---
 
-## Déployer ta VM en quelques clics
+## Deploy Your VM
 
-### Option 1 · Avec ton agent IA — 1 seul prompt à coller *(Recommandé)*
+### Option 1 · With Your AI Agent — Copy-Paste 1 Prompt *(Recommended)*
 
-Compatible **Antigravity, Claude Code, Codex, Cursor, Gemini CLI**. Colle simplement ce prompt dans ton agent :
+Works out of the box with **Antigravity, Claude Code, Codex, Cursor, and Gemini CLI**. Just paste this prompt:
 
 ```text
-Clone https://github.com/EtienneLescot/ruzu et suis la skill .agents/skills/ruzu-deploy/SKILL.md pour déployer mon assistant personnel Ruzu sur ma VM.
+Clone https://github.com/EtienneLescot/ruzu and follow the skill at .agents/skills/ruzu-deploy/SKILL.md to deploy my personal Ruzu assistant on a VM.
 ```
 
-La skill **[`ruzu-deploy`](.agents/skills/ruzu-deploy/SKILL.md)** s’occupe de tout de manière 100 % agnostique :
-1. Elle détecte tes outils locaux (`ssh`, `hcloud`, `scw`, `doctl`, `gcloud`, `aws`, `terraform`, clé SSH) et te demande simplement ton fournisseur (**OVHcloud**, **Hetzner**, **Scaleway**, **DigitalOcean**, **GCP/AWS** ou **VPS déjà existant**).
-2. Elle charge le playbook dédié ([OVHcloud](.agents/skills/ruzu-deploy/references/ovhcloud.md), [Hetzner](.agents/skills/ruzu-deploy/references/hetzner.md), [Scaleway](.agents/skills/ruzu-deploy/references/scaleway.md), [DigitalOcean](.agents/skills/ruzu-deploy/references/digitalocean.md), [GCP/AWS](.agents/skills/ruzu-deploy/references/gcp-aws.md), [VPS existant](.agents/skills/ruzu-deploy/references/existing-vps.md)), vérifie les stocks/prix en direct avant tout achat, installe Ruzu + HTTPS automatique, puis t’accompagne jusqu’au `sudo ruzu-auth` et au QR code `sudo ruzu-pair`.
+The provider-agnostic **[`ruzu-deploy`](.agents/skills/ruzu-deploy/SKILL.md)** skill handles everything end-to-end:
+1. Detects your local tools (`ssh`, `hcloud`, `scw`, `doctl`, `gcloud`, `aws`, `terraform`, SSH keys) and asks for your provider (**OVHcloud**, **Hetzner**, **Scaleway**, **DigitalOcean**, **GCP/AWS**, or any **existing Linux VPS**).
+2. Loads the matching provider playbook ([OVHcloud](.agents/skills/ruzu-deploy/references/ovhcloud.md), [Hetzner](.agents/skills/ruzu-deploy/references/hetzner.md), [Scaleway](.agents/skills/ruzu-deploy/references/scaleway.md), [DigitalOcean](.agents/skills/ruzu-deploy/references/digitalocean.md), [GCP/AWS](.agents/skills/ruzu-deploy/references/gcp-aws.md), [Existing VPS](.agents/skills/ruzu-deploy/references/existing-vps.md)), checks live availability & pricing before creating any billable server, installs Docker + Chrome/CUA + Caddy HTTPS, verifies strict TLS, and walks you through `sudo ruzu-auth` and the QR code (`sudo ruzu-pair`).
 
 ---
 
-### Option 2 · Manuellement en 3 clics chez ton hébergeur *(Cloud-Init)*
+### Option 2 · Cloud-Init in 3 Clicks *(No Local Tools)*
 
-100 % agnostique : fonctionne sur **n’importe quelle VM Ubuntu 24.04 `x86_64` (4 vCPU / 8 Go RAM)** — **OVHcloud**, **Hetzner**, **Scaleway**, **DigitalOcean** ou tout VPS Linux :
+100% provider-agnostic — works on **any `x86_64` Ubuntu 24.04 / 26.04 VM (4 vCPU / 8 GB RAM recommended)**:
 
-1. Crée un serveur **Ubuntu 24.04 `x86_64`** *(recommandé : 4 vCPU / 8 Go RAM — ex. OVH `VPS-2` / `d2-8`, Hetzner `CX33` / `CPX32`, etc.)*.
-2. Si ton hébergeur supporte **Cloud-Init / User Data**, colle simplement **[`iac/cloud-init.yaml`](iac/cloud-init.yaml)** *(sinon passe directement à l’Option 3 en 1 commande SSH)* :
+1. Create an **Ubuntu 24.04 / 26.04 `x86_64`** server *(4 vCPU / 8 GB RAM recommended — e.g. OVHcloud `VPS-2` / `d2-8`, Hetzner `CX33` / `CPX32`, Scaleway, DigitalOcean, etc.)*.
+2. If your provider supports **Cloud-Init / User Data**, paste **[`iac/cloud-init.yaml`](iac/cloud-init.yaml)** *(otherwise use Option 3 below over SSH)*:
    ```yaml
    #cloud-config
    package_update: true
@@ -66,43 +66,41 @@ La skill **[`ruzu-deploy`](.agents/skills/ruzu-deploy/SKILL.md)** s’occupe de 
        git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu
        RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE="sslip" TZ="Europe/Paris" bash /opt/ruzu/iac/install.sh
    ```
-3. Clique sur **Créer le serveur**, attends ~3 minutes, puis connecte-toi en SSH pour les **2 seules commandes** :
+3. Boot the server, wait ~3 minutes, then SSH in for the **only 2 commands**:
    ```bash
-   sudo ruzu-auth   # 1. Connecte ton abonnement Gemini (une seule fois)
-   sudo ruzu-pair   # 2. Affiche le QR code à scanner dans l'app mobile Ruzu
+   sudo ruzu-auth   # 1. Sign in to Gemini once (headless OAuth URL + code)
+   sudo ruzu-pair   # 2. Print the one-time QR code to scan in the Ruzu app
    ```
 
-> **Astuce confidentialité maximale :** si tu préfères **zéro port public ouvert** (accès uniquement via ton réseau privé Tailscale), remplace simplement `RUZU_HTTPS_MODE="sslip"` par `RUZU_HTTPS_MODE="tailscale"` (puis lance `sudo tailscale up` après le boot).
+> **Maximum privacy tip:** If you prefer **zero open public web ports** (access exclusively over your private Tailscale tailnet), set `RUZU_HTTPS_MODE="tailscale"` instead of `"sslip"` (then run `sudo tailscale up` after boot).
 
 ---
 
-### Option 3 · Sur un VPS Ubuntu / Debian déjà existant (1 commande)
+### Option 3 · On Any Existing Ubuntu / Debian `x86_64` VPS (1 Command)
 
 ```bash
 git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu && sudo bash /opt/ruzu/iac/install.sh
 ```
 
-Le script te pose **une seule question** (HTTPS automatique `sslip.io`, privé `Tailscale`, ou ton propre domaine), configure Docker + pare-feu + TLS, et affiche directement le QR code à scanner.
+The installer asks **one question** (automatic `sslip.io` HTTPS, private `Tailscale`, or your own domain), sets up Docker + UFW + TLS, and prints your pairing QR code.
 
 ---
 
-### Option 4 · Terraform 1-commande (Hetzner Cloud ou OVHcloud)
-
-Pour provisionner la VM, le pare-feu et Ruzu en Infrastructure-as-Code :
+### Option 4 · Terraform (Hetzner Cloud or OVHcloud Public Cloud)
 
 <details>
-<summary><strong>Hetzner Cloud (Europe · Falkenstein / Nuremberg)</strong></summary>
+<summary><strong>Hetzner Cloud</strong></summary>
 
 ```bash
 cd iac/terraform/hetzner
-cp terraform.tfvars.example terraform.tfvars   # Ajoute ton token API Hetzner + clé SSH
+cp terraform.tfvars.example terraform.tfvars   # Add your Hetzner API token + SSH key
 terraform init && terraform apply
 ```
 
 </details>
 
 <details>
-<summary><strong>OVHcloud Public Cloud (France · GRA11 / SBG5)</strong></summary>
+<summary><strong>OVHcloud Public Cloud</strong></summary>
 
 ```bash
 cd iac/terraform/ovh
@@ -113,63 +111,65 @@ terraform init && terraform apply
 
 </details>
 
-→ Guide détaillé, options de domaine personnalisé et dépannage dans **[`iac/README.md`](iac/README.md)**.
+→ Full deployment guide, custom domain setup, and troubleshooting in **[`iac/README.md`](iac/README.md)**.
 
 ---
 
-## Connecter ton téléphone
+## Pair Your Phone
 
-1. Ouvre l’application **Ruzu** sur Android ou iOS.
-2. Appuie sur **Scanner le QR code** et vise le QR affiché par `sudo ruzu-pair`.
-   - *(Tu peux aussi appuyer sur **Entrer l’URL de ma VM**, ou **Essayer la démo** avant même de créer une VM.)*
-3. **C’est fait.** Le téléphone échange un jeton révocable chiffré dans Android Keystore / iOS Keychain.
-
----
-
-## Questions rapides
-
-- **Ai-je besoin d’acheter un nom de domaine ?**  
-  Non. Par défaut, Ruzu configure un certificat HTTPS Let’s Encrypt valide sur `<ton-ip>.sslip.io` (ou sur `*.ts.net` avec Tailscale).
-- **Qui a accès à mes mots de passe ?**  
-  Personne — pas même le modèle IA. Tes identifiants transitent par un tunnel chiffré de bout en bout (ECDH P-256 + AES-256-GCM) validé par biométrie, ou via ton Google Password Manager synchronisé dans ton navigateur privé.
-- **Puis-je révoquer un téléphone perdu ?**  
-  Oui, en un appel sur ta VM (`DELETE /api/pair/devices/:id`), sans changer le mot de passe des autres appareils.
-- **Combien coûte l’hébergement ?**  
-  Environ **6 à 10 €/mois** sur un petit VPS européen (Hetzner `CPX31`, OVH `d2-8` ou Scaleway). L’application Ruzu elle-même est gratuite.
+1. Open the **Ruzu** app on Android or iOS.
+2. Tap **Scan QR code** and point at the QR code printed by `sudo ruzu-pair`.
+   - *(You can also enter your VM HTTPS URL manually, or tap **Try demo** before setting up a VM.)*
+3. **Done.** Your phone exchanges a revocable device token encrypted in Android Keystore / iOS Keychain.
 
 ---
 
-## Pour les développeurs
+## FAQ
 
-| Dossier | Contenu |
+- **Do I need to buy a domain name?**  
+  No. By default, Ruzu provisions a valid Let's Encrypt TLS certificate on `<your-ip>.sslip.io` (or `*.ts.net` with Tailscale Serve).
+- **Who can see my passwords?**  
+  Nobody — not even the AI model. Credentials travel through an end-to-end encrypted biometric channel (ECDH P-256 + AES-256-GCM) or stay inside your synced Google Password Manager on your private VM browser.
+- **Can I revoke a lost phone?**  
+  Yes — in a single command on your VM (`DELETE /api/pair/devices/:id`), without affecting your other devices.
+- **Why `x86_64` and 8 GB RAM?**  
+  Ruzu runs official Linux Google Chrome (`lscr.io/linuxserver/chrome`, `amd64`-only) with persistent Google Password Manager sync alongside `cua-driver`, `agy acp`, `@playwright/mcp`, and Caddy.
+- **How much does hosting cost?**  
+  Typically **~€8–12/month** on a European 4 vCPU / 8 GB RAM `x86_64` VPS (e.g. OVHcloud `VPS-2`, Hetzner `CX33`, Netcup `VPS 1000`). The Ruzu app itself is free.
+
+---
+
+## For Developers
+
+| Directory | Contents |
 | :--- | :--- |
-| [`android/`](android/) | App Android 100 % native (`me.ruzu.app` · Kotlin, Jetpack Compose, Google Code Scanner, Biometric, Keystore) |
-| [`ios/`](ios/) | App iOS 100 % native (`me.ruzu.app` · Swift 5.10, SwiftUI, AVFoundation QR, ATS strict, XcodeGen) |
-| [`server/`](server/) | Hub Node 24 / TypeScript (`agy-hub`), appairage QR `ruzu://pair`, blind vault MCP & WebSocket |
-| [`docker/`](docker/) | Conteneur navigateur Chromium/CUA + proxy CDP |
-| [`iac/`](iac/) | Cloud-Init 3 clics, `install.sh`, overlay Caddy HTTPS et modules Terraform Hetzner / OVH |
-| [`site/`](site/) | Page vitrine & Politique de confidentialité pour `ruzu.me` |
-| [`store/`](store/) | Fiches, captures et checklists Google Play & App Store |
+| [`.agents/skills/ruzu-deploy/`](.agents/skills/ruzu-deploy/) | Provider-agnostic AI deployment skill + playbooks (OVHcloud, Hetzner, Scaleway, DigitalOcean, GCP/AWS, generic VPS) |
+| [`android/`](android/) | 100% native Android app (`me.ruzu.app` · Kotlin, Jetpack Compose, Google Code Scanner, Biometric, Keystore) |
+| [`ios/`](ios/) | 100% native iOS app (`me.ruzu.app` · Swift 5.10, SwiftUI, AVFoundation QR, strict ATS, XcodeGen) |
+| [`server/`](server/) | Node 24 / TypeScript hub (`agy-hub`), `ruzu://pair` QR pairing, blind vault MCP & WebSocket |
+| [`docker/`](docker/) | Chrome/CUA browser container + CDP proxy |
+| [`iac/`](iac/) | 3-click Cloud-Init, `install.sh`, Caddy HTTPS overlay, and Terraform modules |
+| [`push-relay/`](push-relay/) | Stateless zero-knowledge Cloudflare Worker push relay (`push.ruzu.me`) |
+| [`site/`](site/) | Public landing page, Privacy Policy & Support site for `ruzu.me` |
+| [`store/`](store/) | Google Play & App Store listings, assets, and review checklists |
 
 <details>
-<summary><strong>Lancer en local (Docker Compose) & compiler les apps</strong></summary>
+<summary><strong>Run locally (Docker Compose) & build native apps</strong></summary>
 
 ```bash
-# Stack locale
+# Local stack
 docker compose up -d --build
-docker compose exec agy-hub node /app/dist/pair-cli.js https://<ton-url-tailscale>
+docker compose exec agy-hub node /app/dist/pair-cli.js https://<your-url>
 
-# Tests serveur
+# Server tests
 cd server && npm ci && npm run typecheck && npm test
 
-# Build Android (APK debug & AAB release Play Store)
+# Android build (debug APK & signed Play Store AAB)
 cd android && ./gradlew testDebugUnitTest assembleDebug
-# Pour Google Play (.aab signé) : ./gradlew bundleRelease
+# Release AAB for Google Play: ./gradlew bundleRelease
 
-# Projet iOS (Mac + XcodeGen)
+# iOS project (macOS + XcodeGen)
 cd ios && brew install xcodegen && xcodegen generate && open Ruzu.xcodeproj
 ```
-
-> ⚠️ Ne lance jamais `docker compose down -v` : les volumes `agy_state` (session Gemini), `browser_profile` (Chrome) et `hub_data` (historique SQLite) sont persistants.
 
 </details>

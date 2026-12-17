@@ -1,17 +1,17 @@
-# Playbook Fournisseurs — Google Cloud (GCP) & AWS
+# Provider Playbook — Google Cloud (GCP) & AWS
 
-À utiliser si l’utilisateur préfère héberger Ruzu dans son compte GCP ou AWS existant (ex. crédits cloud ou entreprise). **Toujours confirmer le coût mensuel estimé avant création** (les VM x86 8 Go sur GCP/AWS coûtent généralement 30–60 €/mois hors crédits).
+Use this playbook when the user wants Ruzu on their existing GCP or AWS account (e.g., cloud credits or enterprise billing). **Always confirm the estimated monthly cost before creating** (8 GB `x86_64` VMs on GCP/AWS typically run €30–60/month without credits).
 
 ---
 
 ## 1. Google Cloud Platform (`gcloud` CLI)
 
-- **Machine recommandée :** `e2-standard-2` (`2 vCPU x86 / 8 Go RAM`) ou `e2-standard-4` (`4 vCPU x86 / 16 Go RAM`), disque `60GB` `pd-balanced`, zone `europe-west9-a` (Paris) ou `europe-west1-b` (Belgique).
-- **Auth & projet :**
+- **Recommended machine:** `e2-standard-2` (`2 vCPU x86 / 8 GB RAM`) or `e2-standard-4` (`4 vCPU x86 / 16 GB RAM`), `60GB` `pd-balanced` disk, zone `europe-west9-a` (Paris) or `europe-west1-b` (Belgium).
+- **Auth & project discovery:**
   ```bash
   gcloud projects list --limit=10 --format="table(projectId,name)"
   ```
-- **Pare-feu (ports 80/443 TCP + 443 UDP) :**
+- **Firewall rule (TCP 80/443 + UDP 443):**
   ```bash
   gcloud compute firewall-rules create ruzu-web \
     --project=<PROJECT_ID> \
@@ -19,7 +19,7 @@
     --target-tags=ruzu-vm \
     --quiet
   ```
-- **Création VM Ubuntu 24.04 avec Cloud-Init :**
+- **Create Ubuntu 24.04 `x86_64` VM with Cloud-Init:**
   ```bash
   gcloud compute instances create ruzu-vm \
     --project=<PROJECT_ID> \
@@ -32,14 +32,14 @@
     --metadata-from-file=user-data=iac/cloud-init.yaml \
     --quiet
   ```
-- **Connexion & Vérif :** `gcloud compute ssh ruzu-vm --zone=europe-west9-a --project=<PROJECT_ID>` puis suivre l’**Étape 5** du `SKILL.md`.
+- **Connect & verify:** `gcloud compute ssh ruzu-vm --zone=europe-west9-a --project=<PROJECT_ID>`, then execute **Step 5** of `SKILL.md`.
 
 ---
 
 ## 2. Amazon Web Services (`aws` CLI)
 
-- **Instance recommandée :** `t3.large` (`2 vCPU x86 / 8 Go RAM`) ou `t3.xlarge` (`4 vCPU x86 / 16 Go RAM`), volume EBS `60 Go gp3`, région `eu-west-3` (Paris).
-- **Vérifier auth :** `aws sts get-caller-identity`
-- **Security Group :** ouvrir inbound TCP `22`, TCP `80`, TCP `443`, UDP `443`.
-- **Création EC2 Ubuntu 24.04 x86_64 :** récupérer l’AMI officielle Canonical Ubuntu 24.04 (`099720109477`) via `aws ec2 describe-images`, puis lancer `aws ec2 run-instances --instance-type t3.large --user-data file://iac/cloud-init.yaml ...` avec un disque racine de 60 Go.
-- **Connexion & Vérif :** `ssh ubuntu@<PUBLIC_IP>` puis suivre l’**Étape 5** du `SKILL.md`.
+- **Recommended instance:** `t3.large` (`2 vCPU x86 / 8 GB RAM`) or `t3.xlarge` (`4 vCPU x86 / 16 GB RAM`), `60 GB gp3` EBS root volume, region `eu-west-3` (Paris).
+- **Verify auth:** `aws sts get-caller-identity`
+- **Security Group:** allow inbound TCP `22`, TCP `80`, TCP `443`, UDP `443`.
+- **Launch EC2 Ubuntu 24.04 `x86_64`:** resolve Canonical's official Ubuntu 24.04 AMI (`owner 099720109477`) via `aws ec2 describe-images`, then run `aws ec2 run-instances --instance-type t3.large --user-data file://iac/cloud-init.yaml ...` with a 60 GB root disk.
+- **Connect & verify:** `ssh ubuntu@<PUBLIC_IP>`, then execute **Step 5** of `SKILL.md`.

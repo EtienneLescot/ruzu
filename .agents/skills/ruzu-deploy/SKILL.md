@@ -2,119 +2,121 @@
 name: ruzu-deploy
 description: >-
   End-to-end, provider-agnostic deployment skill for Ruzu (ruzu.me). Guides any
-  coding agent to provision or connect to an x86_64 Ubuntu 24.04 VM (OVHcloud,
-  Hetzner, Scaleway, DigitalOcean, GCP/AWS, or any existing Linux VPS), install
-  the Docker + Chrome/CUA + Caddy HTTPS stack, verify live strict TLS, connect
-  Gemini (`sudo ruzu-auth`), and emit the one-time mobile QR code (`sudo ruzu-pair`).
+  coding agent to provision or connect to an x86_64 Ubuntu 24.04/26.04 VM
+  (OVHcloud, Hetzner, Scaleway, DigitalOcean, GCP/AWS, or any existing Linux
+  VPS), install the Docker + Chrome/CUA + Caddy HTTPS stack, verify live strict
+  TLS, sign in to Gemini (`sudo ruzu-auth`), and print the one-time mobile QR
+  code (`sudo ruzu-pair`).
 ---
 
-# Ruzu — Skill de déploiement VM sans friction (`ruzu-deploy`)
+# Ruzu — Zero-Friction VM Deployment Skill (`ruzu-deploy`)
 
-Tu déploies **Ruzu** (`https://ruzu.me`), un assistant personnel autonome 100 % auto-hébergé.
-Ton objectif : amener l’utilisateur **de zéro jusqu’au scan du QR code dans son app mobile Ruzu**, avec le moins de friction possible, quel que soit son hébergeur.
-
----
-
-## 0. Prérequis techniques non négociables (tous fournisseurs)
-
-- **Architecture CPU : `x86_64` (`amd64`) OBLIGATOIRE.** Ne jamais choisir ARM64 (`CAX`, `Ampere`, `t4g`, etc.) : l’image `lscr.io/linuxserver/chrome` (vrai Google Chrome Linux + synchro Google Password Manager) est exclusivement `amd64`.
-- **OS : Ubuntu 24.04 LTS** (ou Debian 12). **Jamais Windows Server** (conteneurs Linux natifs + surcoût licence).
-- **Taille recommandée : 4 vCPU / 8 Go RAM / ≥ 60–80 Go NVMe SSD.** *(4 Go RAM est juste pendant le build Docker initial et la navigation multi-onglets Chrome.)*
-- **Ports réseau entrants :**
-  - Mode `sslip` *(défaut — HTTPS automatique Let's Encrypt sans nom de domaine)* ou `domain` : TCP `22`, `80`, `443` + UDP `443`.
-  - Mode `tailscale` *(zéro port web public)* : TCP `22` uniquement.
+You are deploying **Ruzu** (`https://ruzu.me`), a 100% self-hosted autonomous personal assistant.
+Your goal is to take the user **from zero to scanning the one-time pairing QR code in the Ruzu mobile app**, with minimal friction, regardless of which cloud or VPS provider they choose.
 
 ---
 
-## 1. Étape 1 — Diagnostic local silencieux (avant de poser des questions)
+## 0. Non-Negotiable Hardware & OS Requirements (All Providers)
 
-Vérifie en une commande quels outils et clés SSH existent déjà sur la machine de l’utilisateur :
-
-- **Clé SSH publique :** `~/.ssh/id_ed25519.pub` (ou `~/.ssh/id_rsa.pub`). Si absente, tu proposeras d’en générer une (`ssh-keygen -t ed25519`).
-- **CLI disponibles :** `ssh`, `terraform`, `hcloud` (Hetzner), `ovhcloud` / `openstack` (OVH), `scw` (Scaleway), `doctl` (DigitalOcean), `gcloud` (GCP), `aws` (AWS).
-
-Ne jamais afficher le contenu des clés privées ni des tokens.
-
----
-
-## 2. Étape 2 — Question unique d’orientation
-
-Si l’utilisateur ne l’a pas déjà précisé dans son prompt, pose **une seule question courte** :
-
-1. **As-tu déjà une VM Linux prête** *(IP + accès SSH)*, **ou veux-tu qu’on en crée une** ?
-2. **Chez quel fournisseur ?** (`OVHcloud`, `Hetzner`, `Scaleway`, `DigitalOcean`, `GCP / AWS`, ou `Autre VPS déjà existant`)
-3. *(Optionnel, défaut recommandé : `sslip`)* Mode HTTPS : automatique gratuit `<ip>.sslip.io` *(défaut)*, privé `Tailscale`, ou ton propre domaine ?
+- **CPU architecture: `x86_64` (`amd64`) MANDATORY.** Never select ARM64 (`CAX`, `Ampere`, `t4g`, etc.): `lscr.io/linuxserver/chrome` (official Linux Google Chrome with Google Password Manager sync) is `amd64`-only.
+- **OS: Ubuntu 24.04 / 26.04 LTS** or **Debian 12**. **Never select Windows Server** (adds licensing cost and lacks lightweight native Linux Docker/socket support).
+- **Recommended size: 4 vCPU / 8 GB RAM / ≥ 60–80 GB NVMe SSD.** *(4 GB RAM is tight during initial Docker builds and multi-tab Chrome browsing.)*
+- **Inbound network ports:**
+  - `sslip` *(default — automatic Let's Encrypt HTTPS with zero domain needed)* or `domain` mode: TCP `22`, `80`, `443` + UDP `443`.
+  - `tailscale` mode *(zero public web ports)*: TCP `22` only.
 
 ---
 
-## 3. Étape 3 — Charger le playbook du fournisseur choisi
+## 1. Step 1 — Silent Local Discovery (Before Asking Anything)
 
-Lis **uniquement** la référence correspondant au choix de l’utilisateur avant d’agir :
+Run a single quick local check to see what tools and SSH keys already exist:
 
-| Fournisseur / Scénario | Playbook à lire |
+- **Public SSH key:** `~/.ssh/id_ed25519.pub` (or `~/.ssh/id_rsa.pub`). If missing, offer to generate one (`ssh-keygen -t ed25519`).
+- **Installed CLIs:** `ssh`, `terraform`, `hcloud` (Hetzner), `ovhcloud` / `openstack` (OVH), `scw` (Scaleway), `doctl` (DigitalOcean), `gcloud` (GCP), `aws` (AWS).
+
+Never print private keys, passwords, or API tokens.
+
+---
+
+## 2. Step 2 — One Short Routing Question
+
+If the user has not already told you, ask **one concise question**:
+
+1. **Do you already have a Linux VM ready** *(IP + SSH access)*, **or should we provision a new one?**
+2. **Which provider?** (`OVHcloud`, `Hetzner`, `Scaleway`, `DigitalOcean`, `GCP / AWS`, or `Existing VPS`)
+3. *(Optional, default recommended: `sslip`)* HTTPS mode: automatic zero-domain `<ip>.sslip.io` *(default)*, private `Tailscale`, or your own domain?
+
+---
+
+## 3. Step 3 — Read the Matching Provider Playbook
+
+Read **only** the reference matching the user's provider before acting:
+
+| Provider / Scenario | Playbook |
 | :--- | :--- |
-| **OVHcloud** (VPS classique `VPS-2`/`VPS-3` ou Public Cloud `d2-8`) | [references/ovhcloud.md](references/ovhcloud.md) |
-| **Hetzner Cloud** (`hcloud` CLI, Terraform ou Console Cloud-Init) | [references/hetzner.md](references/hetzner.md) |
-| **Scaleway** (`scw` CLI ou Console Cloud-Init) | [references/scaleway.md](references/scaleway.md) |
-| **DigitalOcean** (`doctl` CLI ou Console Cloud-Init) | [references/digitalocean.md](references/digitalocean.md) |
+| **OVHcloud** (Classic VPS `VPS-2`/`VPS-3` or Public Cloud `d2-8`) | [references/ovhcloud.md](references/ovhcloud.md) |
+| **Hetzner Cloud** (`hcloud` CLI, Terraform, or Console Cloud-Init) | [references/hetzner.md](references/hetzner.md) |
+| **Scaleway** (`scw` CLI or Console Cloud-Init) | [references/scaleway.md](references/scaleway.md) |
+| **DigitalOcean** (`doctl` CLI or Console Cloud-Init) | [references/digitalocean.md](references/digitalocean.md) |
 | **Google Cloud / AWS** (`gcloud` / `aws` CLI) | [references/gcp-aws.md](references/gcp-aws.md) |
-| **VPS déjà existant / autre hébergeur** (Netcup, Contabo, serveur perso…) | [references/existing-vps.md](references/existing-vps.md) |
+| **Any existing VPS / other provider** (Netcup, Contabo, bare metal…) | [references/existing-vps.md](references/existing-vps.md) |
 
 ---
 
-## 4. Étape 4 — Règles d’or pendant le provisionnement
+## 4. Step 4 — Golden Rules During Provisioning
 
-1. **Vérifier le stock et le prix EN DIRECT avant toute création facturable.** Les gammes d’entrée x86 8 Go (ex. Hetzner `cx33`, OVH `VPS-2` France Linux) peuvent être temporairement en rupture. Ne jamais supposer qu’un vieux SKU existe encore ni cliquer sur un bouton de paiement sans accord explicite de l’utilisateur.
-2. **Utiliser la voie la moins coûteuse en friction :**
-   - VM déjà livrée → SSH direct + `iac/install.sh` (voir [references/existing-vps.md](references/existing-vps.md)).
-   - CLI cloud déjà authentifiée → provisionnement direct avec `iac/cloud-init.yaml` + clé SSH locale.
-   - Sinon → proposer au choix la CLI/token API, Terraform (`iac/terraform/`), ou le copier-coller de `iac/cloud-init.yaml` dans la console web.
-3. **Ne jamais contourner** un login, un 2FA, un CAPTCHA ou une page de paiement : demander à l’utilisateur de valider cette étape lui-même.
+1. **Always check live stock and exact live pricing before creating any billable VM.** Budget EU `x86_64` 8 GB SKUs (such as Hetzner `cx33` or OVHcloud France `VPS-2` Linux) can be temporarily out of stock. Never assume a legacy SKU exists and never click Buy/Pay without explicit user approval.
+2. **Always prefer the lowest-friction path:**
+   - VM already exists → direct SSH + `iac/install.sh` ([references/existing-vps.md](references/existing-vps.md)).
+   - Provider CLI already authenticated → direct creation with `iac/cloud-init.yaml` + local SSH public key.
+   - Otherwise → offer API token / CLI, Terraform (`iac/terraform/`), or pasting `iac/cloud-init.yaml` in the provider console.
+3. **Never give copy-paste commands with raw placeholders like `<VM_IP>` when you can fill in the real IP!** Once you know the VM's IP, print exact ready-to-run commands.
+4. **Never bypass** logins, 2FA, CAPTCHAs, or payment screens; pause cleanly and ask the user to complete those steps directly.
 
 ---
 
-## 5. Étape 5 — Vérification obligatoire de bout en bout (ne pas s’arrêter avant !)
+## 5. Step 5 — Mandatory End-to-End Verification (Do Not Stop Early!)
 
-Une fois l’installation lancée (via `cloud-init.yaml` ou `iac/install.sh`), exécute **toutes** ces vérifications :
+Once installation completes (via `cloud-init.yaml` or `iac/install.sh`), run **all** checks below:
 
-1. **Si Cloud-Init a été utilisé :** attendre la fin propre :
+1. **If Cloud-Init was used**, wait for clean completion:
    ```bash
    ssh <user>@<VM_IP> "cloud-init status --wait"
    ```
-   *(En cas d’erreur, inspecter `sudo tail -n 100 /var/log/cloud-init-output.log` et corriger.)*
-2. **Vérifier les 4 conteneurs Docker :**
+   *(On failure, inspect `sudo tail -n 100 /var/log/cloud-init-output.log` and fix.)*
+2. **Verify all 4 containers are up and healthy:**
    ```bash
    ssh <user>@<VM_IP> "cd /opt/ruzu && sudo docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml --profile caddy ps"
    ```
-   Attendu : `browser` (`healthy`), `cdp-proxy` (`healthy`), `agy-hub` (`healthy`), `caddy` (`Up` en mode `sslip`/`domain`).
-3. **Vérifier le HTTPS public en TLS strict (jamais `curl -k`) :**
+   Expected: `browser` (`healthy`), `cdp-proxy` (`healthy`), `agy-hub` (`healthy`), `caddy` (`Up` in `sslip`/`domain` mode).
+3. **Verify public HTTPS with strict TLS (never `curl -k`):**
    ```bash
-   curl -fsS "https://<IP_TIRETS>.sslip.io/api/health"
+   curl -fsS "https://<DASHED_IP>.sslip.io/api/health"
    ```
-   *(Attendre 15–30 s si Caddy émet encore le certificat Let's Encrypt au premier démarrage. Si timeout, vérifier le pare-feu cloud + UFW sur TCP 80/443.)*
-   Attendu : JSON contenant `"ok":true`.
-4. **Vérifier la connexion Gemini (`agy`) :**
+   *(Wait 15–30 s if Caddy is still issuing the first Let's Encrypt certificate. On timeout, check both cloud firewall and UFW on TCP 80/443.)*
+   Response must include `"ok":true`.
+4. **Check Gemini (`agy`) authentication:**
    ```bash
    ssh <user>@<VM_IP> "sudo ruzu-auth --status"
    ```
-   - Si non connecté (code de sortie ≠ 0), donner la commande exacte à l’utilisateur (ou la lancer en session interactive) :
+   - If non-zero exit, guide the user to run the one-time headless OAuth command:
      ```bash
      ssh -t <user>@<VM_IP> "sudo ruzu-auth"
      ```
-     Cela exécute `agy login --no-browser`, affiche l’URL Google OAuth à ouvrir sur PC/téléphone, demande le code d’autorisation, puis redémarre automatiquement `agy-hub`.
-5. **Générer le QR code d’appairage mobile :**
+     This runs `agy login --no-browser`, prints a Google OAuth URL, accepts the pasted code, and automatically restarts `agy-hub`.
+5. **Generate the one-time mobile pairing QR code:**
    ```bash
    ssh <user>@<VM_IP> "sudo ruzu-pair"
    ```
-   Afficher à l’utilisateur :
-   - Le **QR code** (ou le lien `ruzu://pair?...` valable 5 min, usage unique)
-   - L’**URL HTTPS** de sa VM (`https://<ip-tirets>.sslip.io`)
-   - L’instruction : *« Ouvre l’app Ruzu sur ton téléphone → Scanner le QR code. »*
+   Show the user:
+   - The terminal **QR code** and `ruzu://pair?...` URI (single-use, valid 5 min)
+   - Their VM's **HTTPS URL** (`https://<dashed-ip>.sslip.io`)
+   - Clear instruction: *"Open the Ruzu mobile app → Scan QR code."*
 
 ---
 
-## 6. Sécurité & Hygiène
+## 6. Security & Hygiene
 
-- Ne **jamais** exécuter `docker compose down -v` (supprime le profil Chrome, l’auth Gemini et la base SQLite).
-- Ne **jamais** afficher, logguer ou committer `.env`, `AGY_DOTS_TOKEN`, tokens API cloud ou mots de passe initiaux de VPS.
-- Si la VM a été livrée avec un mot de passe SSH initial (ex. OVH VPS), **installer la clé publique SSH locale (`~/.ssh/id_ed25519.pub`) dès la première connexion** et proposer de désactiver `PasswordAuthentication` dans `/etc/ssh/sshd_config` une fois la connexion par clé vérifiée.
+- **Never** run `docker compose down -v` (wipes persistent Chrome profile, Gemini auth, and SQLite history).
+- **Never** print, log, or commit `.env`, `AGY_DOTS_TOKEN`, cloud API tokens, or temporary VPS passwords.
+- If the VPS was delivered with an initial SSH password (e.g., OVHcloud classic VPS), **install the user's local SSH public key (`~/.ssh/id_ed25519.pub`) immediately on first login** and offer to disable `PasswordAuthentication` in `/etc/ssh/sshd_config` once key-only login is verified.

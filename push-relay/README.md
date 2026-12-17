@@ -1,25 +1,25 @@
 # Ruzu Zero-Knowledge Push Relay (`push.ruzu.me`)
 
-Micro-relais stateless (~0 €/mois sur Cloudflare Workers Free Tier) permettant aux VM auto-hébergées des utilisateurs de réveiller l’app iOS/Android sans jamais exposer tes clés privées APNs (`.p8`) ou FCM dans l’IaC public.
+Stateless Cloudflare Worker micro-relay (~€0/month on Cloudflare Workers Free Tier) allowing self-hosted Ruzu VMs to wake the native iOS/Android apps without ever shipping private APNs (`.p8`) or FCM credentials in the public IaC repository.
 
-- **Zéro base de données, zéro log, zéro texte en clair :** les VM chiffrent `{ title, body, data }` localement en AES-256-GCM avec la clé `pushE2eKey` échangée au QR Pairing.
+- **Zero database, zero payload logging, zero plaintext access:** VMs encrypt `{ title, body, data }` locally with AES-256-GCM using the per-device `pushE2eKey` exchanged during QR pairing (`ruzu://pair`).
 
-## Déploiement en 3 commandes
+## Deploy & Configure Secrets
 
 ```bash
 cd push-relay
 npx wrangler login
 
-# Secrets APNs (Apple Developer)
+# APNs secrets (Apple Developer)
 npx wrangler secret put APNS_KEY_ID
 npx wrangler secret put APNS_TEAM_ID
 npx wrangler secret put APNS_PRIVATE_KEY_P8
 
-# Secret FCM (Firebase Service Account JSON)
+# FCM secret (Firebase Service Account JSON)
 npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON
 
-# Déployer sur Cloudflare Workers
+# Deploy to Cloudflare Workers (bound to push.ruzu.me in wrangler.toml)
 npx wrangler deploy
 ```
 
-Puis décommente `routes = [{ pattern = "push.ruzu.me", custom_domain = true }]` dans `wrangler.toml` et relance `npx wrangler deploy`.
+Health check endpoint: `GET https://push.ruzu.me/health`.

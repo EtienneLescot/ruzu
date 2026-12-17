@@ -1,19 +1,19 @@
 #cloud-config
 # =============================================================================
-# Ruzu (ruzu.me) — Installation automatique en 3 clics (Cloud-Init)
+# Ruzu (ruzu.me) — 3-Click Automatic VM Setup (Cloud-Init)
 # =============================================================================
-# Colle ce fichier dans le champ "Cloud-Init / User Data" lors de la création
-# d'une VM Ubuntu 24.04 (4 vCPU / 8 Go RAM) chez Hetzner, OVH, Scaleway ou
-# DigitalOcean.
+# Paste this file into the "Cloud-Init / User Data" field when creating an
+# x86_64 Ubuntu 24.04/26.04 VM (4 vCPU / 8 GB RAM) on Hetzner, OVHcloud,
+# Scaleway, DigitalOcean, GCP, AWS, or any cloud provider.
 #
-# En ~3 minutes, ta VM configure automatiquement :
-#   • Docker + navigateur privé + serveur Ruzu
-#   • HTTPS Let's Encrypt automatique (<ton-ip>.sslip.io) — zéro domaine à acheter
-#   • Pare-feu UFW (ports 22, 80, 443) + jeton 256 bits unique
+# In ~3 minutes, your VM automatically configures:
+#   - Docker Engine + private Chrome/CUA browser + Ruzu hub
+#   - Automatic Let's Encrypt HTTPS (<ip-dashed>.sslip.io) — no domain needed
+#   - UFW firewall (ports 22, 80, 443) + unique 256-bit admin token
 #
-# Il ne te restera que 2 commandes SSH :
-#   1. sudo ruzu-auth   (connecte ton compte Gemini)
-#   2. sudo ruzu-pair   (affiche le QR code à scanner dans l'app Ruzu)
+# Then SSH in for the only 2 commands:
+#   1. sudo ruzu-auth   (sign in to Gemini once, headless OAuth)
+#   2. sudo ruzu-pair   (print the one-time QR code for the Ruzu mobile app)
 # =============================================================================
 
 package_update: true
