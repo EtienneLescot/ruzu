@@ -63,12 +63,15 @@ import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.RuzuAccent
+import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuJade
 import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeOnBadge
 import com.agydots.dot.ui.theme.RuzuJadeTint
 import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.vault.VaultApprovalRequest
+import com.agydots.dot.vault.VaultPreviewField
 
 @Composable
 fun VaultApprovalDialog(
@@ -87,6 +90,7 @@ fun VaultApprovalDialog(
 ) {
     val isSignup = approval.kind == "signup"
     val isChoice = approval.kind == "choice" || step == "choice"
+    val isSentinel = isChoice && (approval.domain == "sentinel" || !approval.previewFields.isNullOrEmpty())
     val showGpmPrimary = (approval.kind == "login" && approval.gpmEnabled && step == "credentials" && feedbackMessage.isNullOrBlank())
 
     var useManualCredentials by remember(approval.domain, approval.kind) {
@@ -110,13 +114,18 @@ fun VaultApprovalDialog(
         icon = {
             Icon(
                 when {
+                    isSentinel -> Icons.Rounded.Security
                     isChoice -> Icons.Rounded.TouchApp
                     isSignup -> Icons.Rounded.PersonAdd
                     step == "2fa_code" || step == "2fa_push" -> Icons.Rounded.Security
                     else -> Icons.Rounded.Lock
                 },
                 contentDescription = null,
-                tint = if (isChoice) DotPrimary else DotEmerald,
+                tint = when {
+                    isSentinel -> RuzuAccent
+                    isChoice -> DotPrimary
+                    else -> DotEmerald
+                },
                 modifier = Modifier.size(30.dp)
             )
         },
@@ -159,6 +168,7 @@ fun VaultApprovalDialog(
 
                 when {
                     isChoice -> {
+                        val previewFields = approval.previewFields.orEmpty()
                         val options = approval.choices.orEmpty()
                         val primaryOptions = options.filter { !it.secondary }.ifEmpty { options }
                         val secondaryOptions = if (primaryOptions.size < options.size) {
@@ -168,46 +178,51 @@ fun VaultApprovalDialog(
                         }
                         var showSecondary by remember(approval.id) { mutableStateOf(false) }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            primaryOptions.forEachIndexed { idx, opt ->
-                                ChoiceOptionCard(
-                                    label = opt.label,
-                                    description = opt.description,
-                                    highlighted = idx == 0,
-                                    isSubmitting = isSubmitting,
-                                    onClick = { onSelectChoice(opt.id) }
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (previewFields.isNotEmpty()) {
+                                SentinelPreviewCard(fields = previewFields)
                             }
-
-                            if (secondaryOptions.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { showSecondary = !showSecondary },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        approval.secondaryLabel?.takeIf { it.isNotBlank() }
-                                            ?: "Autres moyens de se connecter",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = DotTextMuted
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        if (showSecondary) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                        contentDescription = null,
-                                        tint = DotTextMuted,
-                                        modifier = Modifier.size(18.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                primaryOptions.forEachIndexed { idx, opt ->
+                                    ChoiceOptionCard(
+                                        label = opt.label,
+                                        description = opt.description,
+                                        highlighted = idx == 0,
+                                        isSubmitting = isSubmitting,
+                                        onClick = { onSelectChoice(opt.id) }
                                     )
                                 }
-                                if (showSecondary) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        secondaryOptions.forEach { opt ->
-                                            ChoiceOptionCard(
-                                                label = opt.label,
-                                                description = opt.description,
-                                                highlighted = false,
-                                                isSubmitting = isSubmitting,
-                                                onClick = { onSelectChoice(opt.id) }
-                                            )
+
+                                if (secondaryOptions.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { showSecondary = !showSecondary },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            approval.secondaryLabel?.takeIf { it.isNotBlank() }
+                                                ?: "Autres moyens de se connecter",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = DotTextMuted
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            if (showSecondary) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = DotTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (showSecondary) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            secondaryOptions.forEach { opt ->
+                                                ChoiceOptionCard(
+                                                    label = opt.label,
+                                                    description = opt.description,
+                                                    highlighted = false,
+                                                    isSubmitting = isSubmitting,
+                                                    onClick = { onSelectChoice(opt.id) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -463,6 +478,52 @@ fun VaultApprovalDialog(
             }
         }
     )
+}
+
+@Composable
+private fun SentinelPreviewCard(fields: List<VaultPreviewField>) {
+    Surface(
+        color = DotSurfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, RuzuAccent.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = RuzuAccentSoft,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    "Vérification Sentinel",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RuzuAccent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+            fields.forEach { field ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        field.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DotTextMuted
+                    )
+                    Text(
+                        field.value,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RuzuTextHi,
+                        maxLines = 5
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

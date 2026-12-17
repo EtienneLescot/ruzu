@@ -3,6 +3,7 @@ package com.agydots.dot
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -143,13 +144,31 @@ class MainActivity : FragmentActivity() {
                     )
                 }
 
+                LaunchedEffect(state.pendingOAuthLaunchUrl) {
+                    val launchUrl = state.pendingOAuthLaunchUrl
+                    if (!launchUrl.isNullOrBlank()) {
+                        viewModel.consumePendingOAuthLaunchUrl()
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(launchUrl)))
+                        }
+                    }
+                }
+
                 if (state.isExtensionsOpen) {
                     ExtensionsSheet(
+                        serverUrl = state.config.serverUrl,
+                        connectors = state.connectors,
+                        emailPresets = state.emailPresets,
+                        isBusyConnector = state.isBusyConnector,
                         gpmConfig = state.gpmConfig,
                         isActivatingGpm = state.isConnectingGoogle,
                         connectedSites = state.connectedSites,
                         statusMessage = state.extensionStatusMessage,
                         onDismiss = { viewModel.setExtensionsOpen(false) },
+                        onStartGoogleOAuth = viewModel::startGoogleConnector,
+                        onConfigureEmailImap = viewModel::configureEmailImap,
+                        onUpdateConnector = viewModel::updateConnector,
+                        onDisconnectConnector = viewModel::disconnectConnector,
                         onActivateGpm = viewModel::activateGooglePasswordManager,
                         onToggleGpmAuthorized = viewModel::setGpmAuthorized,
                         onDisconnectSite = viewModel::disconnectSite
@@ -283,7 +302,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val data = intent?.data
         val dataUri = intent?.dataString
+        if (data != null && data.scheme.equals("ruzu", ignoreCase = true) && data.host.equals("oauth-callback", ignoreCase = true)) {
+            viewModel.handleOAuthCallbackUri(data)
+            return
+        }
         if (!dataUri.isNullOrBlank() && dataUri.startsWith("ruzu://", ignoreCase = true)) {
             viewModel.pairFromQrPayload(dataUri)
             return

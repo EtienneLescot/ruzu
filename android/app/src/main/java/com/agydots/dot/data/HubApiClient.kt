@@ -3,7 +3,14 @@ package com.agydots.dot.data
 import com.agydots.dot.vault.ActivateGpmResponse
 import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectionsResponse
+import com.agydots.dot.vault.ConnectorMutationResponse
+import com.agydots.dot.vault.ConnectorPatchRequest
+import com.agydots.dot.vault.ConnectorsListResponse
 import com.agydots.dot.vault.DisconnectSiteResponse
+import com.agydots.dot.vault.EmailImapConfigRequest
+import com.agydots.dot.vault.GoogleOAuthExchangeRequest
+import com.agydots.dot.vault.GoogleOAuthStartRequest
+import com.agydots.dot.vault.GoogleOAuthStartResponse
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.GpmExtensionPatchRequest
 import com.agydots.dot.vault.GpmExtensionResponse
@@ -288,6 +295,53 @@ class HubApiClient {
         val body = hubJson.encodeToString(VaultRejectRequest(reason = reason))
             .toRequestBody(JSON_MEDIA_TYPE)
         executeEmpty(requestBuilder("/api/vault/approvals/$approvalId/reject").post(body).build())
+    }
+
+    // ---- Agent-Agnostic Native Connectors ----
+
+    suspend fun getConnectors(): ConnectorsListResponse {
+        return executeJson(requestBuilder("/api/connectors").get().build())
+    }
+
+    suspend fun patchConnector(
+        id: String,
+        enabled: Boolean? = null,
+        autonomy: String? = null
+    ): ConnectorMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(ConnectorPatchRequest(enabled = enabled, autonomy = autonomy))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/$encoded").patch(body).build())
+    }
+
+    suspend fun disconnectConnector(id: String): ConnectorMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(requestBuilder("/api/connectors/$encoded").delete().build())
+    }
+
+    suspend fun startGoogleConnectorOAuth(
+        clientId: String? = null,
+        clientSecret: String? = null
+    ): GoogleOAuthStartResponse {
+        val body = hubJson.encodeToString(
+            GoogleOAuthStartRequest(
+                clientId = clientId?.trim()?.ifEmpty { null },
+                clientSecret = clientSecret?.trim()?.ifEmpty { null }
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/google/start").post(body).build())
+    }
+
+    suspend fun exchangeGoogleConnectorOAuth(state: String, code: String): ConnectorMutationResponse {
+        val body = hubJson.encodeToString(
+            GoogleOAuthExchangeRequest(state = state.trim(), code = code.trim())
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/google/exchange").post(body).build())
+    }
+
+    suspend fun configureEmailImap(request: EmailImapConfigRequest): ConnectorMutationResponse {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/email/configure").post(body).build())
     }
 
     fun buildLiveBrowserUrl(): String {

@@ -1,8 +1,10 @@
 node_modules/
 dist/
 .env
+.connector.key
 *.sqlite*
 *.log
+*.aab
 android/.gradle/
 android/app/build/
 android/build/

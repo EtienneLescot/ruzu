@@ -104,6 +104,28 @@ export class AcpClient {
     return this.opts.args || ["acp", "--sandbox", "--dangerously-skip-permissions"];
   }
 
+  /**
+   * Standard ACP `mcpServers` list so any ACP-compliant agent (Claude Code, Codex, OpenCode,
+   * Gemini CLI, etc.) automatically receives Ruzu's browser, CUA, vault, and connectors MCPs
+   * without agent-specific config files. For `agy`, `~/.gemini/config/mcp_config.json` already
+   * registers them unless RUZU_ACP_PASS_MCP_SERVERS=true is set.
+   */
+  private getAcpMcpServers(): Array<{ name: string; command: string; args: string[]; env: Array<{ name: string; value: string }> }> {
+    const forcePass = process.env.RUZU_ACP_PASS_MCP_SERVERS === "true";
+    const isAgy = /(?:^|[/\\])agy(?:\.exe)?$/i.test(this.command);
+    if (isAgy && !forcePass) {
+      return [];
+    }
+    const cdpTarget = process.env.CDP_TARGET || "http://browser:9223";
+    const hubPort = process.env.AGY_HUB_PORT || "8787";
+    return [
+      { name: "browser", command: "playwright-mcp", args: ["--cdp-endpoint", cdpTarget], env: [] },
+      { name: "cua-driver", command: "/home/node/.local/bin/cua-driver", args: ["mcp", "--socket", "/run/cua/cua-driver.sock"], env: [] },
+      { name: "vault", command: "node", args: ["/app/dist/vault-mcp.js"], env: [{ name: "AGY_HUB_PORT", value: hubPort }] },
+      { name: "connectors", command: "node", args: ["/app/dist/connectors-mcp.js"], env: [{ name: "AGY_HUB_PORT", value: hubPort }] },
+    ];
+  }
+
   private readSystemPrompt(): string {
     if (!this.opts.systemPromptPath || !fs.existsSync(this.opts.systemPromptPath)) {
       return "";
@@ -271,12 +293,13 @@ export class AcpClient {
     await this.sendRequest("initialize", { protocolVersion: 1, clientCapabilities: {} }, 30_000);
     this.initialized = true;
 
+    const mcpServers = this.getAcpMcpServers();
     const savedId = this.acpSessionId || this.db.getAcpSessionId("main");
     if (savedId) {
       try {
         await this.sendRequest(
           "session/load",
-          { sessionId: savedId, cwd: this.opts.workspaceDir, mcpServers: [] },
+          { sessionId: savedId, cwd: this.opts.workspaceDir, mcpServers },
           30_000
         );
         this.acpSessionId = savedId;
@@ -289,7 +312,7 @@ export class AcpClient {
 
     const created = await this.sendRequest<{ sessionId?: string }>(
       "session/new",
-      { cwd: this.opts.workspaceDir, mcpServers: [] },
+      { cwd: this.opts.workspaceDir, mcpServers },
       30_000
     );
     if (!created?.sessionId) {

@@ -89,6 +89,12 @@ data class VaultChooseRequest(
 )
 
 @Serializable
+data class VaultPreviewField(
+    val label: String,
+    val value: String
+)
+
+@Serializable
 data class VaultApprovalRequest(
     val id: String,
     val kind: String = "login",
@@ -100,6 +106,7 @@ data class VaultApprovalRequest(
     val matchCode: String? = null,
     val digits: Int? = null,
     val choices: List<VaultChoiceOption>? = null,
+    val previewFields: List<VaultPreviewField>? = null,
     val secondaryLabel: String? = null,
     val allowCancel: Boolean = true,
     val suggestedEmail: String? = null,
@@ -108,6 +115,90 @@ data class VaultApprovalRequest(
     val hubPublicKeyRawB64: String = "",
     val createdAt: Long = 0L,
     val expiresAt: Long = 0L
+)
+
+@Serializable
+data class ConnectorView(
+    val id: String,
+    val kind: String,
+    val displayName: String,
+    val description: String = "",
+    val connected: Boolean = false,
+    val enabled: Boolean = false,
+    val autonomy: String = "ask_before_write",
+    val accountLabel: String? = null,
+    val authMode: String? = null,
+    val capabilities: List<String> = emptyList(),
+    val toolsCount: Int = 0,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class EmailPreset(
+    val id: String,
+    val label: String,
+    val imapHost: String,
+    val imapPort: Int = 993,
+    val imapSecure: Boolean = true,
+    val smtpHost: String,
+    val smtpPort: Int = 465,
+    val smtpSecure: Boolean = true
+)
+
+@Serializable
+data class ConnectorsListResponse(
+    val connectors: List<ConnectorView> = emptyList(),
+    val emailPresets: List<EmailPreset> = emptyList()
+)
+
+@Serializable
+data class ConnectorPatchRequest(
+    val enabled: Boolean? = null,
+    val autonomy: String? = null
+)
+
+@Serializable
+data class ConnectorMutationResponse(
+    val ok: Boolean = true,
+    val connector: ConnectorView? = null,
+    val connectors: List<ConnectorView> = emptyList(),
+    val error: String? = null
+)
+
+@Serializable
+data class GoogleOAuthStartRequest(
+    val clientId: String? = null,
+    val clientSecret: String? = null
+)
+
+@Serializable
+data class GoogleOAuthStartResponse(
+    val ok: Boolean = true,
+    val authUrl: String = "",
+    val state: String = "",
+    val mode: String = "relay",
+    val redirectUri: String = ""
+)
+
+@Serializable
+data class GoogleOAuthExchangeRequest(
+    val state: String,
+    val code: String
+)
+
+@Serializable
+data class EmailImapConfigRequest(
+    val preset: String? = null,
+    val email: String,
+    val password: String,
+    val imapHost: String? = null,
+    val imapPort: Int? = null,
+    val imapSecure: Boolean? = null,
+    val smtpHost: String? = null,
+    val smtpPort: Int? = null,
+    val smtpSecure: Boolean? = null,
+    val displayName: String? = null,
+    val autonomy: String? = null
 )
 
 @Serializable

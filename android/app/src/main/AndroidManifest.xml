@@ -29,6 +29,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ruzu" android:host="pair" />
+                <data android:scheme="ruzu" android:host="oauth-callback" />
             </intent-filter>
         </activity>
 

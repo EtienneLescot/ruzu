@@ -55,6 +55,11 @@ export interface ChoiceOption {
   secondary?: boolean;
 }
 
+export interface PreviewField {
+  label: string;
+  value: string;
+}
+
 export interface PublicVaultApproval {
   id: string;
   kind: ApprovalKind;
@@ -66,6 +71,7 @@ export interface PublicVaultApproval {
   matchCode?: string | null;
   digits?: number | null;
   choices?: ChoiceOption[] | null;
+  previewFields?: PreviewField[] | null;
   secondaryLabel?: string | null;
   allowCancel?: boolean;
   suggestedEmail: string | null;
@@ -676,7 +682,46 @@ export class VaultManager {
       allowCancel: input.allowCancel !== false,
       suggestedEmail: null,
       gpmEnabled: false,
-      pushTitle: `Dot · ${title}`,
+      pushTitle: `Ruzu · ${title}`,
+    });
+  }
+
+  /**
+   * Sentinel action gate: presents a 1-tap mobile confirmation card with structured
+   * preview fields (e.g., email To/Subject/Body, calendar invite, file creation)
+   * before executing a mutating or external connector action.
+   */
+  async requestActionApproval(input: {
+    title: string;
+    message: string;
+    previewFields: PreviewField[];
+    options: ChoiceOption[];
+    allowCancel?: boolean;
+  }): Promise<BlindVaultToolResponse> {
+    const title = (input.title || "").trim() || "Confirmation requise";
+    const cleanedOptions = (input.options || []).filter((o) => o && o.id?.trim() && o.label?.trim());
+    if (cleanedOptions.length < 1) {
+      return { ok: false, status: "injection_failed", domain: "sentinel", note: "Au moins une option requise." };
+    }
+    const cleanPreview = (input.previewFields || [])
+      .filter((f) => f && f.label?.trim() && f.value?.trim())
+      .slice(0, 6)
+      .map((f) => ({ label: f.label.trim().slice(0, 40), value: f.value.trim().slice(0, 360) }));
+
+    return await this.enqueueInteractiveApproval({
+      kind: "choice",
+      domain: "sentinel",
+      tabUrl: "",
+      title,
+      reason: input.message.trim() || "Confirme cette action :",
+      promptHint: input.message.trim() || "Confirme cette action :",
+      choices: cleanedOptions,
+      previewFields: cleanPreview,
+      secondaryLabel: "Autres options",
+      allowCancel: input.allowCancel !== false,
+      suggestedEmail: null,
+      gpmEnabled: false,
+      pushTitle: `Ruzu · ${title}`,
     });
   }
 
@@ -857,6 +902,7 @@ export class VaultManager {
     matchCode?: string | null;
     digits?: number | null;
     choices?: ChoiceOption[] | null;
+    previewFields?: PreviewField[] | null;
     secondaryLabel?: string | null;
     allowCancel?: boolean;
     suggestedEmail: string | null;
@@ -878,6 +924,7 @@ export class VaultManager {
       matchCode: input.matchCode ?? null,
       digits: input.digits ?? null,
       choices: input.choices ?? null,
+      previewFields: input.previewFields ?? null,
       secondaryLabel: input.secondaryLabel ?? null,
       allowCancel: input.allowCancel ?? true,
       suggestedEmail: input.suggestedEmail,

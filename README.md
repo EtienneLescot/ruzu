@@ -124,6 +124,17 @@ terraform init && terraform apply
 
 ---
 
+## Native API Connectors & Sentinel (Agent-Agnostic)
+
+Ruzu pairs its background VM browser with **fast native API connectors** owned directly by your hub (`ruzu-hub`) and exposed over standard **MCP** (`mcpServers` via ACP) — so every connector works identically across **AGY**, **Claude**, **Codex**, **OpenCode**, or any future ACP agent:
+
+- **Google Workspace** *(Gmail, Calendar, Drive, Docs, Sheets)* — supports **both** sovereign per-user OAuth (**BYO Google Client ID** with direct `https://<your-vm>/api/connectors/google/callback`, zero shared limits) **and** zero-config 1-tap OAuth via the stateless relay [`auth.ruzu.me`](auth-relay/).
+- **Universal Email (IMAP / SMTP)** — Gmail (App Password), iCloud Mail, Outlook/Office 365, OVHcloud Mail, Fastmail, or any custom IMAP/SMTP server, with zero Google OAuth limits.
+- **Fast Web Fetch (`web_fetch`)** — SSRF-hardened HTML/JSON reader (< 1 s without spawning Chrome).
+- **Sentinel 1-Tap Approvals** — every connector supports per-connector autonomy (`Read-only`, `Ask before write` [default], `Autonomous`). Write actions (sending email, creating events, appending spreadsheet rows) push a native mobile preview card (`Send`, `Save as draft`, `Cancel`) while keeping all tokens encrypted at rest (`AES-256-GCM`) exclusively on your VM.
+
+---
+
 ## FAQ
 
 - **Do I need to buy a domain name?**  
@@ -149,6 +160,7 @@ terraform init && terraform apply
 | [`server/`](server/) | Node 24 / TypeScript hub (`agy-hub`), `ruzu://pair` QR pairing, blind vault MCP & WebSocket |
 | [`docker/`](docker/) | Chrome/CUA browser container + CDP proxy |
 | [`iac/`](iac/) | 3-click Cloud-Init, `install.sh`, Caddy HTTPS overlay, and Terraform modules |
+| [`auth-relay/`](auth-relay/) | Stateless zero-storage Cloudflare Worker Google OAuth relay (`auth.ruzu.me`) |
 | [`push-relay/`](push-relay/) | Stateless zero-knowledge Cloudflare Worker push relay (`push.ruzu.me`) |
 | [`site/`](site/) | Public landing page, Privacy Policy & Support site for `ruzu.me` |
 | [`store/`](store/) | Google Play & App Store listings, assets, and review checklists |

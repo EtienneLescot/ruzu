@@ -21,7 +21,8 @@ import type {
   FindTabFn,
   OpenUrlFn,
 } from "./cdp-injector.js";
-import { HubDatabase, type ImageAttachment, type ToolEventRecord } from "./db.js";
+import { ConnectorManager } from "./connectors/manager.js";
+import { HubDatabase, type ConnectorAutonomy, type ImageAttachment, type ToolEventRecord } from "./db.js";
 import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
 import { getPushStatus, sendPushNotification } from "./push.js";
 import { RoutineScheduler } from "./scheduler.js";
@@ -138,6 +139,10 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     openUrl: opts.vaultOpenUrl,
     approvalTtlMs: opts.vaultApprovalTtlMs,
     passwordTokenTtlMs: opts.vaultPasswordTokenTtlMs,
+  });
+
+  const connectors = new ConnectorManager(db, vault, path.dirname(dbPath), () => {
+    broadcast({ type: "connectors:updated", connectors: connectors.listPublicConnectors() });
   });
 
   const browserProxy = httpProxy.createProxyServer({
@@ -1150,6 +1155,143 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       reason: body.reason,
     });
     res.json(result);
+  });
+
+  // ---- Agent-Agnostic Connectors API (Mobile UI + Loopback MCP) ----
+
+  app.get("/api/connectors", requireAuth, (_req, res) => {
+    res.json({
+      connectors: connectors.listPublicConnectors(),
+      emailPresets: connectors.getEmailPresets(),
+    });
+  });
+
+  app.patch("/api/connectors/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const body = (req.body || {}) as { enabled?: boolean; autonomy?: ConnectorAutonomy };
+    const updated = connectors.updateConnector(id, body);
+    if (!updated) {
+      res.status(404).json({ error: "Connecteur introuvable ou non configuré." });
+      return;
+    }
+    res.json({ ok: true, connector: updated, connectors: connectors.listPublicConnectors() });
+  });
+
+  app.delete("/api/connectors/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    connectors.disconnectConnector(id);
+    res.json({ ok: true, connectors: connectors.listPublicConnectors() });
+  });
+
+  app.post("/api/connectors/google/start", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { clientId?: string; clientSecret?: string };
+    const publicVmUrl = resolveEffectivePublicUrl(req);
+    const started = connectors.startGoogleOAuth({
+      publicVmUrl,
+      byoClientId: body.clientId,
+      byoClientSecret: body.clientSecret,
+    });
+    res.json({ ok: true, ...started });
+  });
+
+  app.post("/api/connectors/google/exchange", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { state?: string; code?: string };
+    if (!body.state || !body.code) {
+      res.status(400).json({ ok: false, error: "state et code requis." });
+      return;
+    }
+    try {
+      const connector = await connectors.completeGoogleOAuth({
+        state: body.state.trim(),
+        code: body.code.trim(),
+      });
+      res.json({ ok: true, connector, connectors: connectors.listPublicConnectors() });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Direct OAuth callback for per-user BYO Google Client ID (VM <-> Google directly, zero third party)
+  app.get("/api/connectors/google/callback", async (req, res) => {
+    const state = typeof req.query.state === "string" ? req.query.state.trim() : "";
+    const code = typeof req.query.code === "string" ? req.query.code.trim() : "";
+    const oauthErr = typeof req.query.error === "string" ? req.query.error.trim() : "";
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    if (oauthErr || !state || !code) {
+      const reason = esc(oauthErr || "Paramètres OAuth incomplets.");
+      res.status(400).type("html").send(
+        `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ruzu · Connexion annulée</title><body style="margin:0;background:#101a12;color:#eef0e6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px"><div style="max-width:420px;background:#18241b;border:1px solid rgba(236,240,228,.12);border-radius:16px;padding:24px;text-align:center"><h2 style="margin:0 0 8px">Connexion annulée</h2><p style="color:#acb5a6">${reason}</p><a href="ruzu://oauth-callback?provider=google&status=error" style="display:inline-block;margin-top:14px;padding:10px 18px;border-radius:10px;background:#eef0e6;color:#101a12;text-decoration:none;font-weight:600">Retourner dans Ruzu</a></div></body></html>`
+      );
+      return;
+    }
+    try {
+      await connectors.completeGoogleOAuth({ state, code });
+      const deepLink = `ruzu://oauth-callback?provider=google&status=connected`;
+      res.status(200).type("html").send(
+        `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${deepLink}"><title>Ruzu · Google Workspace connecté</title><body style="margin:0;background:#101a12;color:#eef0e6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px"><div style="max-width:420px;background:#18241b;border:1px solid rgba(236,240,228,.12);border-radius:16px;padding:24px;text-align:center"><h2 style="margin:0 0 8px">Google Workspace connecté</h2><p style="color:#acb5a6">Tes jetons restent chiffrés exclusivement sur ta VM.</p><a href="${deepLink}" style="display:inline-block;margin-top:14px;padding:10px 18px;border-radius:10px;background:#eef0e6;color:#101a12;text-decoration:none;font-weight:600">Ouvrir Ruzu</a></div></body></html>`
+      );
+    } catch (err) {
+      const msg = esc(err instanceof Error ? err.message : String(err));
+      res.status(400).type("html").send(
+        `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ruzu · Erreur OAuth</title><body style="margin:0;background:#101a12;color:#eef0e6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px"><div style="max-width:420px;background:#18241b;border:1px solid rgba(236,240,228,.12);border-radius:16px;padding:24px;text-align:center"><h2 style="margin:0 0 8px">Échec de la connexion</h2><p style="color:#acb5a6">${msg}</p></div></body></html>`
+      );
+    }
+  });
+
+  app.post("/api/connectors/email/configure", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      preset?: string;
+      email?: string;
+      password?: string;
+      imapHost?: string;
+      imapPort?: number;
+      imapSecure?: boolean;
+      smtpHost?: string;
+      smtpPort?: number;
+      smtpSecure?: boolean;
+      displayName?: string;
+      autonomy?: ConnectorAutonomy;
+      skipVerify?: boolean;
+    };
+    try {
+      const connector = await connectors.configureEmailImap({
+        preset: body.preset,
+        email: body.email || "",
+        password: body.password || "",
+        imapHost: body.imapHost,
+        imapPort: body.imapPort,
+        imapSecure: body.imapSecure,
+        smtpHost: body.smtpHost,
+        smtpPort: body.smtpPort,
+        smtpSecure: body.smtpSecure,
+        displayName: body.displayName,
+        autonomy: body.autonomy,
+        skipVerify: body.skipVerify,
+      });
+      res.json({ ok: true, connector, connectors: connectors.listPublicConnectors() });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/internal/connectors/tools", requireLoopback, (_req, res) => {
+    res.json({ tools: connectors.listActiveMcpTools() });
+  });
+
+  app.post("/internal/connectors/call", requireLoopback, async (req, res) => {
+    const body = (req.body || {}) as { name?: string; arguments?: Record<string, unknown> };
+    if (!body.name || typeof body.name !== "string") {
+      res.status(400).json({ ok: false, error: "tool name required" });
+      return;
+    }
+    try {
+      const result = await connectors.executeTool(body.name, body.arguments || {});
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   // Live Browser reverse proxy (Selkies / KasmVNC) — strict auth + signed HttpOnly session cookie

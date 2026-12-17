@@ -20,6 +20,12 @@
       "args": [
         "/app/dist/vault-mcp.js"
       ]
+    },
+    "connectors": {
+      "command": "node",
+      "args": [
+        "/app/dist/connectors-mcp.js"
+      ]
     }
   }
 }

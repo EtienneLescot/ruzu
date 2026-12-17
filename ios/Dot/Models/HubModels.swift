@@ -166,6 +166,7 @@ public enum WsEvent: Equatable, Sendable {
     case vaultApprovalResolved(approvalId: String, status: String, domain: String)
     case gpmExtensionUpdated(gpm: GpmExtensionConfig)
     case connectionsUpdated(sites: [ConnectedSiteRecord])
+    case connectorsUpdated(connectors: [ConnectorView])
     case threadReset
     case unknown(String)
 
@@ -233,6 +234,9 @@ public enum WsEvent: Equatable, Sendable {
         case "connections:updated":
             guard let sites = decodeField("sites", as: [ConnectedSiteRecord].self) else { return .unknown(type) }
             return .connectionsUpdated(sites: sites)
+        case "connectors:updated":
+            guard let connectors = decodeField("connectors", as: [ConnectorView].self) else { return .unknown(type) }
+            return .connectorsUpdated(connectors: connectors)
         case "thread:reset":
             return .threadReset
         default:

@@ -21,6 +21,9 @@ public final class DotViewModel {
     public var gpmConfig = GpmExtensionConfig()
     public var connectedSites: [ConnectedSiteRecord] = []
     public var activeConnectionTab: ActiveTabInfo?
+    public var connectors: [ConnectorView] = []
+    public var emailPresets: [EmailPreset] = []
+    public var isBusyConnector = false
     public var isSending = false
     public var isLiveBrowserOpen = false
     public var isGoogleSignInFlow = false
@@ -55,6 +58,7 @@ public final class DotViewModel {
                 if state == .connected {
                     await self?.refreshHealthAndMessages()
                     await self?.refreshGpmExtension()
+                    await self?.refreshConnectors()
                 }
             }
         }
@@ -78,7 +82,148 @@ public final class DotViewModel {
         await refreshRoutines()
         await refreshGpmExtension()
         await refreshConnections()
+        await refreshConnectors()
         await refreshPendingVaultApprovals()
+    }
+
+    public func refreshConnectors() async {
+        guard !config.isDemoMode else { return }
+        if let resp = try? await client.getConnectors() {
+            connectors = resp.connectors
+            emailPresets = resp.emailPresets
+        }
+    }
+
+    public func startGoogleConnector(clientId: String? = nil, clientSecret: String? = nil) async {
+        if config.isDemoMode {
+            connectors = connectors.map { c in
+                guard c.id == "google_workspace" else { return c }
+                var copy = c
+                copy.connected = true
+                copy.enabled = true
+                copy.accountLabel = "demo@ruzu.me"
+                copy.authMode = (clientId?.isEmpty == false) ? "byo" : "relay"
+                return copy
+            }
+            extensionStatusMessage = "Google Workspace connecté (mode démo)."
+            return
+        }
+        isBusyConnector = true
+        extensionStatusMessage = nil
+        defer { isBusyConnector = false }
+        do {
+            let resp = try await client.startGoogleConnectorOAuth(clientId: clientId, clientSecret: clientSecret)
+            if let url = URL(string: resp.authUrl) {
+                await UIApplication.shared.open(url)
+            } else {
+                extensionStatusMessage = "URL OAuth invalide."
+            }
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func handleOAuthCallbackUrl(_ url: URL) async {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let map = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (String, String)? in
+            guard let v = item.value else { return nil }
+            return (item.name, v)
+        })
+        let status = map["status"] ?? ""
+        let code = map["code"] ?? ""
+        let state = map["state"] ?? ""
+        let oauthError = map["error"] ?? ""
+
+        if status == "error" || !oauthError.isEmpty {
+            isExtensionsOpen = true
+            extensionStatusMessage = "Connexion Google annulée\(oauthError.isEmpty ? "" : " (\(oauthError))")."
+            return
+        }
+        if status == "connected" {
+            isExtensionsOpen = true
+            extensionStatusMessage = "Google Workspace connecté directement sur ta VM."
+            await refreshConnectors()
+            return
+        }
+        if !code.isEmpty && !state.isEmpty {
+            isBusyConnector = true
+            isExtensionsOpen = true
+            extensionStatusMessage = "Finalisation sécurisée sur ta VM…"
+            defer { isBusyConnector = false }
+            do {
+                let resp = try await client.exchangeGoogleConnectorOAuth(state: state, code: code)
+                if let list = resp.connectors { connectors = list }
+                extensionStatusMessage = "Google Workspace connecté · jetons chiffrés sur ta VM."
+            } catch {
+                extensionStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func configureEmailImap(_ request: EmailImapConfigRequest) async {
+        if config.isDemoMode {
+            connectors = connectors.map { c in
+                guard c.id == "email_imap" else { return c }
+                var copy = c
+                copy.connected = true
+                copy.enabled = true
+                copy.accountLabel = request.email
+                return copy
+            }
+            extensionStatusMessage = "Boîte \(request.email) connectée (mode démo)."
+            return
+        }
+        isBusyConnector = true
+        extensionStatusMessage = "Vérification IMAP/SMTP sur ta VM…"
+        defer { isBusyConnector = false }
+        do {
+            let resp = try await client.configureEmailImap(request)
+            if let list = resp.connectors { connectors = list }
+            extensionStatusMessage = "Boîte email connectée et chiffrée sur ta VM."
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func updateConnector(id: String, enabled: Bool? = nil, autonomy: String? = nil) async {
+        if config.isDemoMode {
+            connectors = connectors.map { c in
+                guard c.id == id else { return c }
+                var copy = c
+                if let enabled { copy.enabled = enabled }
+                if let autonomy { copy.autonomy = autonomy }
+                return copy
+            }
+            return
+        }
+        do {
+            let resp = try await client.patchConnector(id: id, enabled: enabled, autonomy: autonomy)
+            if let list = resp.connectors { connectors = list }
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func disconnectConnector(id: String) async {
+        if config.isDemoMode {
+            connectors = connectors.map { c in
+                guard c.id == id else { return c }
+                var copy = c
+                copy.connected = (id == "web_fetch")
+                copy.enabled = false
+                if id != "web_fetch" { copy.accountLabel = nil }
+                return copy
+            }
+            extensionStatusMessage = "Connecteur déconnecté (démo)."
+            return
+        }
+        do {
+            let resp = try await client.disconnectConnector(id: id)
+            if let list = resp.connectors { connectors = list }
+            extensionStatusMessage = "Connecteur déconnecté et jetons purgés."
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
     }
 
     public func refreshConnections() async {
@@ -651,6 +796,57 @@ public final class DotViewModel {
             ConnectedSiteRecord(domain: "google.com", lastUrl: "https://accounts.google.com", connectedAt: now - 3_600_000),
             ConnectedSiteRecord(domain: "elevenlabs.io", lastUrl: "https://elevenlabs.io", connectedAt: now - 1_200_000)
         ]
+        connectors = [
+            ConnectorView(
+                id: "google_workspace",
+                kind: "google_workspace",
+                displayName: "Google Workspace",
+                description: "Gmail, Agenda, Drive, Docs et Sheets via API native.",
+                connected: true,
+                enabled: true,
+                autonomy: "ask_before_write",
+                accountLabel: "demo@ruzu.me",
+                authMode: "byo",
+                capabilities: ["Gmail", "Calendar", "Drive", "Docs", "Sheets"],
+                toolsCount: 11,
+                updatedAt: now
+            ),
+            ConnectorView(
+                id: "email_imap",
+                kind: "email_imap",
+                displayName: "Email universel (IMAP / SMTP)",
+                description: "Gmail, iCloud, Outlook, OVH Mail, Fastmail — zéro limite OAuth.",
+                connected: false,
+                enabled: false,
+                autonomy: "ask_before_write",
+                accountLabel: nil,
+                authMode: "imap_smtp",
+                capabilities: ["Recherche", "Lecture", "Brouillons", "Envoi SMTP"],
+                toolsCount: 4,
+                updatedAt: 0
+            ),
+            ConnectorView(
+                id: "web_fetch",
+                kind: "web_fetch",
+                displayName: "Lecture Web rapide",
+                description: "Lit articles, docs et JSON sans lancer Chrome (protégé anti-SSRF).",
+                connected: true,
+                enabled: true,
+                autonomy: "autonomous",
+                accountLabel: "Intégré · Zéro configuration",
+                authMode: "none",
+                capabilities: ["HTML → Texte", "JSON", "Anti-SSRF"],
+                toolsCount: 1,
+                updatedAt: now
+            )
+        ]
+        emailPresets = [
+            EmailPreset(id: "gmail", label: "Gmail (Mot de passe d'application)", imapHost: "imap.gmail.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecure: true),
+            EmailPreset(id: "icloud", label: "iCloud Mail", imapHost: "imap.mail.me.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.mail.me.com", smtpPort: 587, smtpSecure: false),
+            EmailPreset(id: "outlook", label: "Outlook / Office 365", imapHost: "outlook.office365.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.office365.com", smtpPort: 587, smtpSecure: false),
+            EmailPreset(id: "ovh", label: "OVHcloud Mail", imapHost: "ssl0.ovh.net", imapPort: 993, imapSecure: true, smtpHost: "ssl0.ovh.net", smtpPort: 465, smtpSecure: true),
+            EmailPreset(id: "fastmail", label: "Fastmail", imapHost: "imap.fastmail.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.fastmail.com", smtpPort: 465, smtpSecure: true)
+        ]
         messages = [
             ChatMessage(
                 id: 1,
@@ -674,7 +870,39 @@ public final class DotViewModel {
         isSending = true
         try? await Task.sleep(for: .milliseconds(800))
         let lower = text.lowercased()
-        if lower.contains("connect") || lower.contains("eleven") || lower.contains("login") {
+        if lower.contains("mail") || lower.contains("gmail") {
+            isSending = false
+            activeVaultApproval = VaultApprovalRequest(
+                id: "demo-sentinel-\(now)",
+                kind: "choice",
+                domain: "sentinel",
+                tabUrl: "",
+                title: "Validation · Envoi d'email",
+                reason: "Ruzu souhaite envoyer cet email via Gmail :",
+                promptHint: "Ruzu souhaite envoyer cet email via Gmail :",
+                matchCode: nil,
+                digits: nil,
+                choices: [
+                    VaultChoiceOption(id: "approve", label: "Envoyer l'email", description: "Envoi immédiat via API Gmail", secondary: false),
+                    VaultChoiceOption(id: "draft", label: "Enregistrer en brouillon", description: "Aucun envoi — tu pourras relire avant", secondary: false)
+                ],
+                previewFields: [
+                    VaultPreviewField(label: "À", value: "alex@exemple.fr"),
+                    VaultPreviewField(label: "Objet", value: "Point projet de demain"),
+                    VaultPreviewField(label: "Aperçu", value: "Bonjour Alex, je te confirme notre appel demain à 10h. À très vite !")
+                ],
+                secondaryLabel: nil,
+                allowCancel: true,
+                suggestedEmail: nil,
+                gpmEnabled: false,
+                hubPublicKeySpkiB64: "",
+                hubPublicKeyRawB64: "",
+                createdAt: now,
+                expiresAt: now + 300_000
+            )
+            approvalStep = "choice"
+            approvalPromptHint = "Ruzu souhaite envoyer cet email via Gmail :"
+        } else if lower.contains("connect") || lower.contains("eleven") || lower.contains("login") {
             isSending = false
             activeVaultApproval = VaultApprovalRequest(
                 id: "demo-choice-\(now)",
@@ -691,6 +919,7 @@ public final class DotViewModel {
                     VaultChoiceOption(id: "google_sso", label: "Se connecter avec Google (Google Sign-In)", description: "Compte Google connecté", secondary: true),
                     VaultChoiceOption(id: "manual", label: "Saisir mes identifiants", description: "Depuis ton iPhone", secondary: true)
                 ],
+                previewFields: nil,
                 secondaryLabel: "Autres moyens de se connecter",
                 allowCancel: true,
                 suggestedEmail: nil,
@@ -860,6 +1089,8 @@ public final class DotViewModel {
             }
         case let .connectionsUpdated(sites):
             connectedSites = sites
+        case let .connectorsUpdated(list):
+            connectors = list
         case .threadReset:
             messages = []
             isSending = false

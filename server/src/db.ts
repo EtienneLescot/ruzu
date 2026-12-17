@@ -73,6 +73,21 @@ export interface PairedDeviceRecord {
   revokedAt: number | null;
 }
 
+export type ConnectorAutonomy = "readonly" | "ask_before_write" | "autonomous";
+export type ConnectorKind = "google_workspace" | "email_imap" | "web_fetch" | "remote_mcp";
+
+export interface StoredConnectorRecord {
+  id: string;
+  kind: ConnectorKind;
+  displayName: string;
+  enabled: boolean;
+  autonomy: ConnectorAutonomy;
+  accountLabel: string | null;
+  configJson: string;
+  secretsEnc: string | null;
+  updatedAt: number;
+}
+
 export interface VaultSiteRecord {
   id: string;
   label: string;
@@ -182,6 +197,18 @@ export class HubDatabase {
         created_at INTEGER NOT NULL,
         last_seen_at INTEGER NOT NULL,
         revoked_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS connectors (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        autonomy TEXT NOT NULL DEFAULT 'ask_before_write',
+        account_label TEXT,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        secrets_enc TEXT,
+        updated_at INTEGER NOT NULL
       );
     `);
   }
@@ -738,6 +765,115 @@ export class HubDatabase {
     const res = this.db
       .prepare("UPDATE paired_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
       .run(Date.now(), id);
+    return Number(res.changes) > 0;
+  }
+
+  listConnectors(): StoredConnectorRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, kind, display_name, enabled, autonomy, account_label, config_json, secrets_enc, updated_at
+         FROM connectors
+         ORDER BY id ASC`
+      )
+      .all() as Array<{
+      id: string;
+      kind: string;
+      display_name: string;
+      enabled: number;
+      autonomy: string;
+      account_label: string | null;
+      config_json: string;
+      secrets_enc: string | null;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind as ConnectorKind,
+      displayName: r.display_name,
+      enabled: r.enabled === 1,
+      autonomy: (r.autonomy === "readonly" || r.autonomy === "autonomous" ? r.autonomy : "ask_before_write") as ConnectorAutonomy,
+      accountLabel: r.account_label,
+      configJson: r.config_json,
+      secretsEnc: r.secrets_enc,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  getConnector(id: string): StoredConnectorRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, kind, display_name, enabled, autonomy, account_label, config_json, secrets_enc, updated_at
+         FROM connectors
+         WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          kind: string;
+          display_name: string;
+          enabled: number;
+          autonomy: string;
+          account_label: string | null;
+          config_json: string;
+          secrets_enc: string | null;
+          updated_at: number;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      kind: row.kind as ConnectorKind,
+      displayName: row.display_name,
+      enabled: row.enabled === 1,
+      autonomy: (row.autonomy === "readonly" || row.autonomy === "autonomous" ? row.autonomy : "ask_before_write") as ConnectorAutonomy,
+      accountLabel: row.account_label,
+      configJson: row.config_json,
+      secretsEnc: row.secrets_enc,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  upsertConnector(input: {
+    id: string;
+    kind: ConnectorKind;
+    displayName: string;
+    enabled: boolean;
+    autonomy: ConnectorAutonomy;
+    accountLabel?: string | null;
+    configJson?: string;
+    secretsEnc?: string | null;
+  }): StoredConnectorRecord {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO connectors (id, kind, display_name, enabled, autonomy, account_label, config_json, secrets_enc, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           kind = excluded.kind,
+           display_name = excluded.display_name,
+           enabled = excluded.enabled,
+           autonomy = excluded.autonomy,
+           account_label = excluded.account_label,
+           config_json = excluded.config_json,
+           secrets_enc = excluded.secrets_enc,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        input.id,
+        input.kind,
+        input.displayName,
+        input.enabled ? 1 : 0,
+        input.autonomy,
+        input.accountLabel ?? null,
+        input.configJson ?? "{}",
+        input.secretsEnc ?? null,
+        now
+      );
+    return this.getConnector(input.id)!;
+  }
+
+  deleteConnector(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM connectors WHERE id = ?").run(id);
     return Number(res.changes) > 0;
   }
 

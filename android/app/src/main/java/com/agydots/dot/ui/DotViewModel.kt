@@ -25,11 +25,15 @@ import com.agydots.dot.notifications.DotNotifications
 import com.agydots.dot.vault.ActiveTabInfo
 import com.agydots.dot.vault.CapturedMobileSession
 import com.agydots.dot.vault.ConnectedSiteRecord
+import com.agydots.dot.vault.ConnectorView
+import com.agydots.dot.vault.EmailImapConfigRequest
+import com.agydots.dot.vault.EmailPreset
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.GpmExtensionPatchRequest
 import com.agydots.dot.vault.VaultApprovalRequest
 import com.agydots.dot.vault.VaultChoiceOption
 import com.agydots.dot.vault.VaultCrypto
+import com.agydots.dot.vault.VaultPreviewField
 import com.agydots.dot.vault.VaultSecretPayload
 import com.agydots.dot.vault.maskVaultUsername
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +62,10 @@ data class DotUiState(
     val gpmConfig: GpmExtensionConfig = GpmExtensionConfig(),
     val connectedSites: List<ConnectedSiteRecord> = emptyList(),
     val activeConnectionTab: ActiveTabInfo? = null,
+    val connectors: List<ConnectorView> = emptyList(),
+    val emailPresets: List<EmailPreset> = emptyList(),
+    val isBusyConnector: Boolean = false,
+    val pendingOAuthLaunchUrl: String? = null,
     val isSending: Boolean = false,
     val isLiveBrowserOpen: Boolean = false,
     val isGoogleSignInFlow: Boolean = false,
@@ -112,6 +120,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 if (connState == WsConnectionState.CONNECTED) {
                     refreshHealthAndMessages()
                     refreshGpmExtension()
+                    refreshConnectors()
                 }
             }
         }
@@ -315,6 +324,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(connectedSites = event.sites) }
             }
 
+            is WsEvent.ConnectorsUpdated -> {
+                _uiState.update { it.copy(connectors = event.connectors) }
+            }
+
             is WsEvent.ThreadReset -> {
                 _uiState.update {
                     it.copy(
@@ -341,7 +354,256 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         refreshRoutines()
         refreshGpmExtension()
         refreshConnections()
+        refreshConnectors()
         refreshPendingVaultApprovals()
+    }
+
+    fun refreshConnectors() {
+        if (_uiState.value.config.isDemoMode) return
+        viewModelScope.launch {
+            runCatching { apiClient.getConnectors() }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            connectors = resp.connectors,
+                            emailPresets = resp.emailPresets
+                        )
+                    }
+                }
+        }
+    }
+
+    fun startGoogleConnector(clientId: String? = null, clientSecret: String? = null) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                val updated = state.connectors.map { c ->
+                    if (c.id == "google_workspace") {
+                        c.copy(
+                            connected = true,
+                            enabled = true,
+                            accountLabel = "demo@ruzu.me",
+                            authMode = if (!clientId.isNullOrBlank()) "byo" else "relay"
+                        )
+                    } else c
+                }
+                state.copy(
+                    connectors = updated,
+                    extensionStatusMessage = "Google Workspace connecté (mode démo)."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = null) }
+        viewModelScope.launch {
+            runCatching { apiClient.startGoogleConnectorOAuth(clientId, clientSecret) }
+                .onSuccess { resp ->
+                    if (resp.authUrl.isBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                isBusyConnector = false,
+                                extensionStatusMessage = "URL OAuth indisponible."
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isBusyConnector = false,
+                                pendingOAuthLaunchUrl = resp.authUrl
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = err.message ?: "Impossible de démarrer la connexion Google."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun consumePendingOAuthLaunchUrl() {
+        _uiState.update { it.copy(pendingOAuthLaunchUrl = null) }
+    }
+
+    fun handleOAuthCallbackUri(uri: Uri) {
+        val status = uri.getQueryParameter("status")?.trim().orEmpty()
+        val code = uri.getQueryParameter("code")?.trim().orEmpty()
+        val state = uri.getQueryParameter("state")?.trim().orEmpty()
+        val oauthError = uri.getQueryParameter("error")?.trim().orEmpty()
+
+        if (status == "error" || oauthError.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isBusyConnector = false,
+                    isExtensionsOpen = true,
+                    extensionStatusMessage = "Connexion Google annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
+                )
+            }
+            return
+        }
+
+        if (status == "connected") {
+            _uiState.update {
+                it.copy(
+                    isBusyConnector = false,
+                    isExtensionsOpen = true,
+                    extensionStatusMessage = "Google Workspace connecté directement sur ta VM."
+                )
+            }
+            refreshConnectors()
+            return
+        }
+
+        if (code.isNotEmpty() && state.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isBusyConnector = true,
+                    isExtensionsOpen = true,
+                    extensionStatusMessage = "Finalisation sécurisée sur ta VM…"
+                )
+            }
+            viewModelScope.launch {
+                runCatching { apiClient.exchangeGoogleConnectorOAuth(state, code) }
+                    .onSuccess { resp ->
+                        _uiState.update {
+                            it.copy(
+                                isBusyConnector = false,
+                                connectors = resp.connectors.ifEmpty { it.connectors },
+                                extensionStatusMessage = "Google Workspace connecté · jetons chiffrés sur ta VM."
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isBusyConnector = false,
+                                extensionStatusMessage = err.message ?: "Échec de l'échange OAuth."
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+    fun configureEmailImap(request: EmailImapConfigRequest) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                val updated = state.connectors.map { c ->
+                    if (c.id == "email_imap") {
+                        c.copy(
+                            connected = true,
+                            enabled = true,
+                            accountLabel = request.email.trim(),
+                            autonomy = request.autonomy ?: c.autonomy
+                        )
+                    } else c
+                }
+                state.copy(
+                    connectors = updated,
+                    extensionStatusMessage = "Boîte ${request.email.trim()} connectée (mode démo)."
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isBusyConnector = true,
+                extensionStatusMessage = "Vérification IMAP/SMTP sur ta VM…"
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.configureEmailImap(request) }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            connectors = resp.connectors.ifEmpty { it.connectors },
+                            extensionStatusMessage = "Boîte email connectée et chiffrée sur ta VM."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = err.message ?: "Connexion IMAP/SMTP refusée."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun updateConnector(id: String, enabled: Boolean? = null, autonomy: String? = null) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(
+                    connectors = state.connectors.map { c ->
+                        if (c.id == id) {
+                            c.copy(
+                                enabled = enabled ?: c.enabled,
+                                autonomy = autonomy ?: c.autonomy
+                            )
+                        } else c
+                    }
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.patchConnector(id, enabled = enabled, autonomy = autonomy) }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            connectors = resp.connectors.ifEmpty { it.connectors },
+                            extensionStatusMessage = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(extensionStatusMessage = err.message ?: "Mise à jour impossible.")
+                    }
+                }
+        }
+    }
+
+    fun disconnectConnector(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(
+                    connectors = state.connectors.map { c ->
+                        if (c.id == id) {
+                            c.copy(
+                                connected = c.id == "web_fetch",
+                                enabled = false,
+                                accountLabel = if (c.id == "web_fetch") c.accountLabel else null
+                            )
+                        } else c
+                    },
+                    extensionStatusMessage = "Connecteur déconnecté (démo)."
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.disconnectConnector(id) }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            connectors = resp.connectors.ifEmpty { it.connectors },
+                            extensionStatusMessage = "Connecteur déconnecté et jetons purgés."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(extensionStatusMessage = err.message ?: "Déconnexion impossible.")
+                    }
+                }
+        }
     }
 
     fun refreshConnections() {
@@ -1138,6 +1400,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun setExtensionsOpen(open: Boolean) {
         _uiState.update { it.copy(isExtensionsOpen = open, extensionStatusMessage = null) }
         if (open) {
+            refreshConnectors()
             refreshConnections()
             refreshGpmExtension()
         }
@@ -1322,11 +1585,58 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     ConnectedSiteRecord("google.com", "https://accounts.google.com", now - 3600_000),
                     ConnectedSiteRecord("elevenlabs.io", "https://elevenlabs.io", now - 1200_000)
                 ),
+                connectors = listOf(
+                    ConnectorView(
+                        id = "google_workspace",
+                        kind = "google_workspace",
+                        displayName = "Google Workspace",
+                        description = "Gmail, Agenda, Drive, Docs et Sheets via API native (10× plus rapide que le navigateur).",
+                        connected = true,
+                        enabled = true,
+                        autonomy = "ask_before_write",
+                        accountLabel = "demo@ruzu.me",
+                        authMode = "byo",
+                        capabilities = listOf("Gmail", "Calendar", "Drive", "Docs", "Sheets"),
+                        toolsCount = 11
+                    ),
+                    ConnectorView(
+                        id = "email_imap",
+                        kind = "email_imap",
+                        displayName = "Email universel (IMAP / SMTP)",
+                        description = "Gmail (mot de passe d'application), iCloud, Outlook, OVH Mail, Fastmail — zéro limite OAuth.",
+                        connected = false,
+                        enabled = false,
+                        autonomy = "ask_before_write",
+                        authMode = "imap_smtp",
+                        capabilities = listOf("Recherche", "Lecture", "Brouillons", "Envoi SMTP"),
+                        toolsCount = 4
+                    ),
+                    ConnectorView(
+                        id = "web_fetch",
+                        kind = "web_fetch",
+                        displayName = "Lecture Web rapide",
+                        description = "Lit instantanément articles, docs et JSON sans lancer Chrome (protégé anti-SSRF).",
+                        connected = true,
+                        enabled = true,
+                        autonomy = "autonomous",
+                        accountLabel = "Intégré · Zéro configuration",
+                        authMode = "none",
+                        capabilities = listOf("HTML → Texte", "JSON", "Anti-SSRF"),
+                        toolsCount = 1
+                    )
+                ),
+                emailPresets = listOf(
+                    EmailPreset("gmail", "Gmail (Mot de passe d'application)", "imap.gmail.com", 993, true, "smtp.gmail.com", 465, true),
+                    EmailPreset("icloud", "iCloud Mail", "imap.mail.me.com", 993, true, "smtp.mail.me.com", 587, false),
+                    EmailPreset("outlook", "Outlook / Office 365", "outlook.office365.com", 993, true, "smtp.office365.com", 587, false),
+                    EmailPreset("ovh", "OVHcloud Mail", "ssl0.ovh.net", 993, true, "ssl0.ovh.net", 465, true),
+                    EmailPreset("fastmail", "Fastmail", "imap.fastmail.com", 993, true, "smtp.fastmail.com", 465, true)
+                ),
                 messages = listOf(
                     ChatMessage(
                         id = 1L,
                         role = "assistant",
-                        text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nEssaie d'envoyer **« Connecte-moi à ElevenLabs »** pour tester le choix 1-Tap avec Google Password Manager, ou ouvre le **Bouclier** en haut à droite."
+                        text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nEssaie d'envoyer **« Envoie un mail de test »** (validation Sentinel) ou **« Connecte-moi à ElevenLabs »**, ou ouvre le **Bouclier** en haut à droite."
                     )
                 ),
                 isPairing = false,
@@ -1348,7 +1658,44 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             delay(850)
             val lower = text.lowercase()
-            if (lower.contains("connect") || lower.contains("eleven") || lower.contains("login")) {
+            if (lower.contains("mail") || lower.contains("gmail")) {
+                val approval = VaultApprovalRequest(
+                    id = "demo-sentinel-${System.currentTimeMillis()}",
+                    domain = "sentinel",
+                    reason = "Ruzu souhaite envoyer cet email via Gmail :",
+                    kind = "choice",
+                    title = "Validation · Envoi d'email",
+                    allowCancel = true,
+                    previewFields = listOf(
+                        VaultPreviewField("À", "alex@exemple.fr"),
+                        VaultPreviewField("Objet", "Point projet de demain"),
+                        VaultPreviewField("Aperçu", "Bonjour Alex, je te confirme notre appel demain à 10h. À très vite !")
+                    ),
+                    choices = listOf(
+                        VaultChoiceOption(
+                            id = "approve",
+                            label = "Envoyer l'email",
+                            description = "Envoi immédiat via API Gmail",
+                            secondary = false
+                        ),
+                        VaultChoiceOption(
+                            id = "draft",
+                            label = "Enregistrer en brouillon",
+                            description = "Aucun envoi — tu pourras relire avant",
+                            secondary = false
+                        )
+                    ),
+                    hubPublicKeySpkiB64 = ""
+                )
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        activeVaultApproval = approval,
+                        approvalStep = "choice",
+                        approvalPromptHint = approval.reason
+                    )
+                }
+            } else if (lower.contains("connect") || lower.contains("eleven") || lower.contains("login")) {
                 val approval = VaultApprovalRequest(
                     id = "demo-choice-${System.currentTimeMillis()}",
                     domain = "elevenlabs.io",

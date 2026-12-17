@@ -83,6 +83,16 @@ public struct VaultChoiceOption: Codable, Equatable, Identifiable, Sendable {
     public let secondary: Bool?
 }
 
+public struct VaultPreviewField: Codable, Equatable, Hashable, Sendable {
+    public let label: String
+    public let value: String
+
+    public init(label: String, value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
 public struct VaultApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let kind: String
@@ -94,6 +104,7 @@ public struct VaultApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     public let matchCode: String?
     public let digits: Int?
     public let choices: [VaultChoiceOption]?
+    public let previewFields: [VaultPreviewField]?
     public let secondaryLabel: String?
     public let allowCancel: Bool?
     public let suggestedEmail: String?
@@ -102,6 +113,81 @@ public struct VaultApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     public let hubPublicKeyRawB64: String
     public let createdAt: Int64
     public let expiresAt: Int64
+}
+
+public struct ConnectorView: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let displayName: String
+    public let description: String
+    public var connected: Bool
+    public var enabled: Bool
+    public var autonomy: String
+    public var accountLabel: String?
+    public var authMode: String?
+    public let capabilities: [String]
+    public let toolsCount: Int
+    public let updatedAt: Int64
+}
+
+public struct EmailPreset: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let label: String
+    public let imapHost: String
+    public let imapPort: Int
+    public let imapSecure: Bool
+    public let smtpHost: String
+    public let smtpPort: Int
+    public let smtpSecure: Bool
+}
+
+public struct ConnectorsListResponse: Codable, Sendable {
+    public let connectors: [ConnectorView]
+    public let emailPresets: [EmailPreset]
+}
+
+public struct ConnectorPatchRequest: Encodable, Sendable {
+    public var enabled: Bool?
+    public var autonomy: String?
+}
+
+public struct ConnectorMutationResponse: Codable, Sendable {
+    public let ok: Bool
+    public let connector: ConnectorView?
+    public let connectors: [ConnectorView]?
+    public let error: String?
+}
+
+public struct GoogleOAuthStartRequest: Encodable, Sendable {
+    public var clientId: String?
+    public var clientSecret: String?
+}
+
+public struct GoogleOAuthStartResponse: Codable, Sendable {
+    public let ok: Bool
+    public let authUrl: String
+    public let state: String
+    public let mode: String
+    public let redirectUri: String
+}
+
+public struct GoogleOAuthExchangeRequest: Encodable, Sendable {
+    public let state: String
+    public let code: String
+}
+
+public struct EmailImapConfigRequest: Encodable, Sendable {
+    public var preset: String?
+    public let email: String
+    public let password: String
+    public var imapHost: String?
+    public var imapPort: Int?
+    public var imapSecure: Bool?
+    public var smtpHost: String?
+    public var smtpPort: Int?
+    public var smtpSecure: Bool?
+    public var displayName: String?
+    public var autonomy: String?
 }
 
 public struct StartGoogleAuthResponse: Codable, Sendable {

@@ -18,7 +18,11 @@ struct DotApp: App {
             .tint(RuzuTheme.jade)
             .onOpenURL { url in
                 if url.scheme?.lowercased() == "ruzu" {
-                    Task { await viewModel.pairFromQrPayload(url.absoluteString) }
+                    if url.host?.lowercased() == "oauth-callback" {
+                        Task { await viewModel.handleOAuthCallbackUrl(url) }
+                    } else {
+                        Task { await viewModel.pairFromQrPayload(url.absoluteString) }
+                    }
                 }
             }
             .onAppear {

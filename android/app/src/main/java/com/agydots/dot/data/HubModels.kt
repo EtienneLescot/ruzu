@@ -1,6 +1,7 @@
 package com.agydots.dot.data
 
 import com.agydots.dot.vault.ConnectedSiteRecord
+import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.VaultApprovalRequest
 import kotlinx.serialization.SerialName
@@ -168,6 +169,7 @@ sealed interface WsEvent {
     data class VaultApprovalResolved(val approvalId: String, val status: String, val domain: String) : WsEvent
     data class GpmExtensionUpdated(val gpm: GpmExtensionConfig) : WsEvent
     data class ConnectionsUpdated(val sites: List<ConnectedSiteRecord>) : WsEvent
+    data class ConnectorsUpdated(val connectors: List<ConnectorView>) : WsEvent
     data object ThreadReset : WsEvent
     data class Unknown(val type: String) : WsEvent
 }
@@ -220,6 +222,9 @@ fun parseWsEvent(raw: String): WsEvent {
         )
         "connections:updated" -> WsEvent.ConnectionsUpdated(
             sites = hubJson.decodeFromJsonElement<List<ConnectedSiteRecord>>(obj.getValue("sites"))
+        )
+        "connectors:updated" -> WsEvent.ConnectorsUpdated(
+            connectors = hubJson.decodeFromJsonElement<List<ConnectorView>>(obj.getValue("connectors"))
         )
         "thread:reset" -> WsEvent.ThreadReset
         else -> WsEvent.Unknown(type)

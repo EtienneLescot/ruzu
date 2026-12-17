@@ -26,10 +26,38 @@ struct VaultApprovalSheet: View {
                 }
 
                 if isChoice {
+                    let previewFields = approval.previewFields ?? []
                     let allOptions = approval.choices ?? []
                     let primary = allOptions.filter { !($0.secondary ?? false) }
                     let primaryList = primary.isEmpty ? allOptions : primary
                     let secondaryList = primary.isEmpty ? [] : allOptions.filter { $0.secondary ?? false }
+
+                    if !previewFields.isEmpty {
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Vérification Sentinel")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(RuzuTheme.accent.opacity(0.16))
+                                    .foregroundStyle(RuzuTheme.accent)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                                ForEach(previewFields, id: \.self) { field in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(field.label.uppercased())
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                        Text(field.value)
+                                            .font(.subheadline)
+                                            .foregroundStyle(RuzuTheme.textHi)
+                                            .lineLimit(5)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
 
                     Section {
                         ForEach(Array(primaryList.enumerated()), id: \.element.id) { idx, option in

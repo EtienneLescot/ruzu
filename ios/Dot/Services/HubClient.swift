@@ -247,6 +247,44 @@ public final class HubClient: @unchecked Sendable {
         try await requestEmpty("/api/vault/approvals/\(id)/reject", method: "POST", body: Data("{}".utf8))
     }
 
+    // MARK: - Agent-Agnostic Native Connectors
+
+    public func getConnectors() async throws -> ConnectorsListResponse {
+        try await requestJson("/api/connectors", method: "GET")
+    }
+
+    public func patchConnector(id: String, enabled: Bool? = nil, autonomy: String? = nil) async throws -> ConnectorMutationResponse {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let body = try JSONEncoder().encode(ConnectorPatchRequest(enabled: enabled, autonomy: autonomy))
+        return try await requestJson("/api/connectors/\(encoded)", method: "PATCH", body: body)
+    }
+
+    public func disconnectConnector(id: String) async throws -> ConnectorMutationResponse {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await requestJson("/api/connectors/\(encoded)", method: "DELETE")
+    }
+
+    public func startGoogleConnectorOAuth(clientId: String? = nil, clientSecret: String? = nil) async throws -> GoogleOAuthStartResponse {
+        let cleanId = clientId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = GoogleOAuthStartRequest(
+            clientId: (cleanId?.isEmpty ?? true) ? nil : cleanId,
+            clientSecret: (cleanSecret?.isEmpty ?? true) ? nil : cleanSecret
+        )
+        let body = try JSONEncoder().encode(payload)
+        return try await requestJson("/api/connectors/google/start", method: "POST", body: body)
+    }
+
+    public func exchangeGoogleConnectorOAuth(state: String, code: String) async throws -> ConnectorMutationResponse {
+        let body = try JSONEncoder().encode(GoogleOAuthExchangeRequest(state: state, code: code))
+        return try await requestJson("/api/connectors/google/exchange", method: "POST", body: body)
+    }
+
+    public func configureEmailImap(_ request: EmailImapConfigRequest) async throws -> ConnectorMutationResponse {
+        let body = try JSONEncoder().encode(request)
+        return try await requestJson("/api/connectors/email/configure", method: "POST", body: body)
+    }
+
     public func startWebSocket() {
         shouldRunWs = true
         connectWs()

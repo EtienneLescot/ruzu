@@ -226,7 +226,7 @@ cd "${RUZU_DIR}"
 docker compose -f docker-compose.yml -f iac/docker-compose.prod.yml ${COMPOSE_PROFILE_ARGS[@]+"${COMPOSE_PROFILE_ARGS[@]}"} up -d --build
 
 log "Attente du démarrage de Ruzu…"
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
     break
   fi
