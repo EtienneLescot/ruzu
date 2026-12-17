@@ -16,7 +16,13 @@ OVHcloud offers two distinct paths for Ruzu: **Classic VPS** (lowest monthly pri
    - **Public IPv4** (e.g. `207.11.160.24`)
    - **SSH user:** `ubuntu` (Ubuntu) or `debian` (Debian)
    - **Temporary password** (sent by email; KVM console is also available in the VPS `...` menu)
-2. **Immediately install the user's local SSH public key** (`~/.ssh/id_ed25519.pub`) using the real IP (never log or echo the password):
+2. **First interactive login (OVH forces an immediate password change!):**
+   OVH expires the initial temporary password on first login (`Password change required but no TTY available` if you pipe `ssh` directly!). Have the user run ONE interactive SSH login first:
+   ```bash
+   ssh ubuntu@<REAL_VM_IP>
+   ```
+   (Enter temporary OVH password → re-enter `Current password:` → set a new password twice → type `exit`.)
+3. **Install the user's local SSH public key** (`~/.ssh/id_ed25519.pub`) using the real IP and the new password (never log or echo the password):
    - Linux/macOS/WSL:
      ```bash
      ssh-copy-id -i ~/.ssh/id_ed25519.pub ubuntu@<REAL_VM_IP>
@@ -25,7 +31,7 @@ OVHcloud offers two distinct paths for Ruzu: **Classic VPS** (lowest monthly pri
      ```powershell
      Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh ubuntu@<REAL_VM_IP> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
      ```
-3. Verify passwordless key login and hardware:
+4. Verify passwordless key login and hardware:
    ```bash
    ssh -o BatchMode=yes ubuntu@<REAL_VM_IP> "uname -m && cat /etc/os-release | grep PRETTY_NAME && free -h"
    ```
