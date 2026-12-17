@@ -179,7 +179,9 @@ for auth_file in /root/.ssh/authorized_keys /home/ubuntu/.ssh/authorized_keys /h
 done
 if [[ "${HAS_SSH_KEY}" == "1" ]]; then
   mkdir -p /etc/ssh/sshd_config.d
-  cat > /etc/ssh/sshd_config.d/99-ruzu-hardening.conf <<'EOF'
+  rm -f /etc/ssh/sshd_config.d/99-ruzu-hardening.conf
+  # OpenSSH uses first-match-wins: 00-* overrides 50-cloud-init.conf cleanly
+  cat > /etc/ssh/sshd_config.d/00-ruzu-hardening.conf <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
@@ -188,7 +190,7 @@ EOF
     systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
     log "SSH durci : authentification par clé uniquement activée."
   else
-    rm -f /etc/ssh/sshd_config.d/99-ruzu-hardening.conf
+    rm -f /etc/ssh/sshd_config.d/00-ruzu-hardening.conf
   fi
 fi
 
