@@ -62,11 +62,10 @@ fun RuzuMascot(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val s = minOf(w, h) / 1000f
-        val yShift = bob * 26f * s
+        val baseS = minOf(w, h) / 1000f
 
         if (showSealBackground) {
-            val radius = 224f * s
+            val radius = 224f * baseS
             drawRoundRect(
                 color = RuzuSeal,
                 topLeft = Offset.Zero,
@@ -75,58 +74,68 @@ fun RuzuMascot(
             )
         }
 
+        // When rendered without the square vermilion seal, zoom & center the house
+        // silhouette so it fills its bounds cleanly without dead outer margin.
+        val scale = if (showSealBackground) baseS else minOf(w, h) / 620f
+        val ox = if (showSealBackground) 0f else (w - 1000f * scale) / 2f
+        val oy = if (showSealBackground) 0f else (h - 976f * scale) / 2f
+        val yShift = bob * 26f * scale
+
+        fun sx(x: Float) = ox + x * scale
+        fun sy(y: Float) = oy + y * scale + yShift
+
         val bodyPath = Path().apply {
-            moveTo(474f * s, 250f * s + yShift)
-            cubicTo(492f * s, 234f * s + yShift, 508f * s, 234f * s + yShift, 526f * s, 250f * s + yShift)
-            cubicTo(580f * s, 292f * s + yShift, 688f * s, 374f * s + yShift, 742f * s, 434f * s + yShift)
-            cubicTo(765f * s, 460f * s + yShift, 776f * s, 485f * s + yShift, 776f * s, 518f * s + yShift)
-            cubicTo(776f * s, 628f * s + yShift, 672f * s, 738f * s + yShift, 500f * s, 738f * s + yShift)
-            cubicTo(328f * s, 738f * s + yShift, 224f * s, 628f * s + yShift, 224f * s, 518f * s + yShift)
-            cubicTo(224f * s, 485f * s + yShift, 235f * s, 460f * s + yShift, 258f * s, 434f * s + yShift)
-            cubicTo(312f * s, 374f * s + yShift, 420f * s, 292f * s + yShift, 474f * s, 250f * s + yShift)
+            moveTo(sx(474f), sy(250f))
+            cubicTo(sx(492f), sy(234f), sx(508f), sy(234f), sx(526f), sy(250f))
+            cubicTo(sx(580f), sy(292f), sx(688f), sy(374f), sx(742f), sy(434f))
+            cubicTo(sx(765f), sy(460f), sx(776f), sy(485f), sx(776f), sy(518f))
+            cubicTo(sx(776f), sy(628f), sx(672f), sy(738f), sx(500f), sy(738f))
+            cubicTo(sx(328f), sy(738f), sx(224f), sy(628f), sx(224f), sy(518f))
+            cubicTo(sx(224f), sy(485f), sx(235f), sy(460f), sx(258f), sy(434f))
+            cubicTo(sx(312f), sy(374f), sx(420f), sy(292f), sx(474f), sy(250f))
             close()
         }
         drawPath(path = bodyPath, color = MascotPaper)
 
         val faceColor = RuzuSeal
-        val eyeRx = 36f * s
-        val eyeRy = 40f * s * eyeScaleY
-        val eyeCy = 477f * s + yShift
+        val eyeRx = 36f * scale
+        val eyeRy = 40f * scale * eyeScaleY
+        val eyeCy = sy(477f)
 
         // Left & right eyes
         drawOval(
             color = faceColor,
-            topLeft = Offset(379f * s - eyeRx, eyeCy - eyeRy),
+            topLeft = Offset(sx(379f) - eyeRx, eyeCy - eyeRy),
             size = Size(eyeRx * 2f, eyeRy * 2f)
         )
         drawOval(
             color = faceColor,
-            topLeft = Offset(621f * s - eyeRx, eyeCy - eyeRy),
+            topLeft = Offset(sx(621f) - eyeRx, eyeCy - eyeRy),
             size = Size(eyeRx * 2f, eyeRy * 2f)
         )
 
         if (eyeScaleY > 0.5f) {
             drawCircle(
                 color = MascotPaper,
-                radius = 11.5f * s,
-                center = Offset(371f * s, 458f * s + yShift)
+                radius = 11.5f * scale,
+                center = Offset(sx(371f), sy(458f))
             )
             drawCircle(
                 color = MascotPaper,
-                radius = 11.5f * s,
-                center = Offset(613f * s, 458f * s + yShift)
+                radius = 11.5f * scale,
+                center = Offset(sx(613f), sy(458f))
             )
         }
 
         // Smile
         val smilePath = Path().apply {
-            moveTo(454f * s, 522f * s + yShift)
-            cubicTo(472f * s, 547f * s + yShift, 528f * s, 547f * s + yShift, 546f * s, 522f * s + yShift)
+            moveTo(sx(454f), sy(522f))
+            cubicTo(sx(472f), sy(547f), sx(528f), sy(547f), sx(546f), sy(522f))
         }
         drawPath(
             path = smilePath,
             color = faceColor,
-            style = Stroke(width = 20f * s, cap = StrokeCap.Round)
+            style = Stroke(width = 20f * scale, cap = StrokeCap.Round)
         )
     }
 }
@@ -135,7 +144,13 @@ fun RuzuMascot(
 fun RuzuOrb(
     size: Dp = 44.dp,
     thinking: Boolean = false,
+    showSealBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    RuzuMascot(size = size, thinking = thinking, showSealBackground = true, modifier = modifier)
+    RuzuMascot(
+        size = size,
+        thinking = thinking,
+        showSealBackground = showSealBackground,
+        modifier = modifier
+    )
 }

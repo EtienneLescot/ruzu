@@ -100,6 +100,7 @@ struct ExtensionsSheet: View {
                                 } else {
                                     Text("Activer Google Password Manager")
                                         .fontWeight(.semibold)
+                                        .foregroundStyle(RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
                                 }
                             }
@@ -188,12 +189,12 @@ struct ExtensionsSheet: View {
                     } else {
                         Text("Connecter Google Workspace")
                             .fontWeight(.semibold)
+                            .foregroundStyle(RuzuTheme.onInk)
                             .frame(maxWidth: .infinity)
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(RuzuTheme.textHi)
-                .foregroundStyle(RuzuTheme.onInk)
                 .disabled(viewModel.isBusyConnector)
 
                 DisclosureGroup("Utiliser mon propre Client ID Google (souverain)", isExpanded: $showByoGoogle) {
@@ -302,6 +303,7 @@ struct ExtensionsSheet: View {
                             } else {
                                 Text("Vérifier & Connecter")
                                     .fontWeight(.semibold)
+                                    .foregroundStyle(RuzuTheme.onInk)
                                     .frame(maxWidth: .infinity)
                             }
                         }

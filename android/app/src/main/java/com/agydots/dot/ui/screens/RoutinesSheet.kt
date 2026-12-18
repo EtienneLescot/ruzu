@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +27,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +47,9 @@ import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.RuzuOnInk
+import com.agydots.dot.ui.theme.RuzuPositiveTint
+import com.agydots.dot.ui.theme.RuzuTextHi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,14 +97,22 @@ fun RoutinesSheet(
                 modifier = Modifier.fillMaxWidth()
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    containerColor = DotSurfaceVariant,
+                    labelColor = DotText,
+                    selectedContainerColor = RuzuPositiveTint,
+                    selectedLabelColor = DotEmerald
+                )
                 FilterChip(
                     selected = cron == "0 8 * * *",
                     onClick = { cron = "0 8 * * *" },
+                    colors = chipColors,
                     label = { Text("Tous les matins 8h") }
                 )
                 FilterChip(
                     selected = cron == "0 */6 * * *",
                     onClick = { cron = "0 */6 * * *" },
+                    colors = chipColors,
                     label = { Text("Toutes les 6h") }
                 )
             }
@@ -119,7 +132,12 @@ fun RoutinesSheet(
                     }
                 },
                 enabled = name.isNotBlank() && cron.isNotBlank() && prompt.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = DotPrimary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RuzuTextHi,
+                    contentColor = RuzuOnInk,
+                    disabledContainerColor = DotSurfaceVariant,
+                    disabledContentColor = DotTextMuted
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
@@ -150,7 +168,15 @@ fun RoutinesSheet(
                                 }
                                 Switch(
                                     checked = item.enabled,
-                                    onCheckedChange = { onToggle(item.id, it) }
+                                    onCheckedChange = { onToggle(item.id, it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = RuzuOnInk,
+                                        checkedTrackColor = DotEmerald,
+                                        checkedBorderColor = DotEmerald,
+                                        uncheckedThumbColor = DotTextMuted,
+                                        uncheckedTrackColor = DotSurface,
+                                        uncheckedBorderColor = DotBorder
+                                    )
                                 )
                                 IconButton(onClick = { onRunNow(item.id) }) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Lancer", tint = DotEmerald)

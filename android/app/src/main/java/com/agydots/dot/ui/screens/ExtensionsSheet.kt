@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -267,7 +268,8 @@ fun ExtensionsSheet(
                         if (gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled) {
                             Switch(
                                 checked = gpmConfig.enabled,
-                                onCheckedChange = onToggleGpmAuthorized
+                                onCheckedChange = onToggleGpmAuthorized,
+                                colors = ruzuSwitchColors()
                             )
                         }
                     }
@@ -287,7 +289,9 @@ fun ExtensionsSheet(
                             enabled = !isActivatingGpm,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = DotEmerald,
-                                contentColor = Color(0xFF052E1C)
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurface,
+                                disabledContentColor = DotTextMuted
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -295,7 +299,7 @@ fun ExtensionsSheet(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color.White
+                                    color = RuzuOnInk
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -428,7 +432,11 @@ private fun GoogleWorkspaceConnectorCard(
                     )
                 }
                 if (connector.connected) {
-                    Switch(checked = connector.enabled, onCheckedChange = onToggleEnabled)
+                    Switch(
+                        checked = connector.enabled,
+                        onCheckedChange = onToggleEnabled,
+                        colors = ruzuSwitchColors()
+                    )
                 }
             }
 
@@ -453,7 +461,9 @@ private fun GoogleWorkspaceConnectorCard(
                     enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
-                        contentColor = RuzuOnInk
+                        contentColor = RuzuOnInk,
+                        disabledContainerColor = DotSurface,
+                        disabledContentColor = DotTextMuted
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -526,6 +536,11 @@ private fun GoogleWorkspaceConnectorCard(
                         OutlinedButton(
                             onClick = { onStartOAuth(byoClientId.trim(), byoClientSecret.trim().ifEmpty { null }) },
                             enabled = !isBusy && byoClientId.trim().isNotEmpty(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = RuzuTextHi,
+                                disabledContentColor = DotTextMuted
+                            ),
+                            border = BorderStroke(1.dp, DotBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Connecter avec mon Client ID", fontWeight = FontWeight.SemiBold)
@@ -609,7 +624,11 @@ private fun EmailImapConnectorCard(
                     )
                 }
                 if (connector.connected) {
-                    Switch(checked = connector.enabled, onCheckedChange = onToggleEnabled)
+                    Switch(
+                        checked = connector.enabled,
+                        onCheckedChange = onToggleEnabled,
+                        colors = ruzuSwitchColors()
+                    )
                 }
             }
 
@@ -630,6 +649,11 @@ private fun EmailImapConnectorCard(
                 OutlinedButton(
                     onClick = { showForm = !showForm },
                     enabled = !isBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = RuzuTextHi,
+                        disabledContentColor = DotTextMuted
+                    ),
+                    border = BorderStroke(1.dp, DotBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -765,7 +789,9 @@ private fun EmailImapConnectorCard(
                             enabled = canSubmit,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = DotEmerald,
-                                contentColor = RuzuOnInk
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurface,
+                                disabledContentColor = DotTextMuted
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -828,10 +854,24 @@ private fun BuiltinConnectorCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Switch(checked = connector.enabled, onCheckedChange = onToggleEnabled)
+            Switch(
+                checked = connector.enabled,
+                onCheckedChange = onToggleEnabled,
+                colors = ruzuSwitchColors()
+            )
         }
     }
 }
+
+@Composable
+private fun ruzuSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = RuzuOnInk,
+    checkedTrackColor = DotEmerald,
+    checkedBorderColor = DotEmerald,
+    uncheckedThumbColor = DotTextMuted,
+    uncheckedTrackColor = DotSurface,
+    uncheckedBorderColor = DotBorder
+)
 
 @Composable
 private fun CapabilityChipsRow(capabilities: List<String>) {

@@ -201,7 +201,9 @@ fun OnboardingScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = RuzuTextHi,
-                                    contentColor = RuzuShell
+                                    contentColor = RuzuShell,
+                                    disabledContainerColor = RuzuElevated,
+                                    disabledContentColor = RuzuTextMuted
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()

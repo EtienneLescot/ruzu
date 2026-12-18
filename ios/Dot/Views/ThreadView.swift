@@ -187,7 +187,7 @@ struct ThreadView: View {
     private var welcomeView: some View {
         VStack(spacing: 16) {
             Spacer()
-            RuzuOrb(size: 64, thinking: false)
+            RuzuOrb(size: 64, thinking: false, showSealBackground: false)
             Text("Ruzu est prêt")
                 .font(.headline)
                 .foregroundStyle(RuzuTheme.textHi)
@@ -215,7 +215,7 @@ struct ThreadView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
-                .background(surface)
+                .background(surface.ignoresSafeArea(edges: .bottom))
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.1), lineWidth: 1))
         }
@@ -288,11 +288,12 @@ struct ThreadView: View {
                     } label: {
                         Label("Prendre la main", systemImage: "hand.tap.fill")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(RuzuTheme.onInk)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.orange)
+                    .tint(RuzuTheme.accent)
                 }
                 .padding(12)
                 .background(surfaceVariant)
@@ -305,7 +306,7 @@ struct ThreadView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(surface)
+        .background(surface.ignoresSafeArea(edges: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
@@ -313,7 +314,7 @@ struct ThreadView: View {
     private var streamingCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                RuzuOrb(size: 20, thinking: true)
+                RuzuOrb(size: 24, thinking: true, showSealBackground: false)
                 Text("Ruzu réfléchit…")
                     .font(.subheadline)
                     .foregroundStyle(RuzuTheme.textMuted)
@@ -333,12 +334,16 @@ struct ThreadView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(surface)
+        .background(surface.ignoresSafeArea(edges: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 18))
     }
 
     private var composerBar: some View {
         VStack(spacing: 8) {
+            Rectangle()
+                .fill(RuzuTheme.line)
+                .frame(height: 1)
+
             if !viewModel.pendingImages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -430,7 +435,7 @@ struct ThreadView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
-        .background(surface)
+        .background(surface.ignoresSafeArea(edges: .bottom))
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {

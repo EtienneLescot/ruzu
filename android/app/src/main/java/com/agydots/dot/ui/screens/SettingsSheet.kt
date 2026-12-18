@@ -1,5 +1,6 @@
 package com.agydots.dot.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,9 +32,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubConfig
+import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
 import com.agydots.dot.ui.theme.DotSurface
+import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.RuzuJadeOnBadge
@@ -124,6 +127,8 @@ fun SettingsSheet(
             ) {
                 OutlinedButton(
                     onClick = { onTest(serverUrl, authToken) },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                    border = BorderStroke(1.dp, DotBorder),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Tester")
@@ -132,7 +137,9 @@ fun SettingsSheet(
                     onClick = { onSave(serverUrl, authToken) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
-                        contentColor = RuzuShell
+                        contentColor = RuzuShell,
+                        disabledContainerColor = DotSurfaceVariant,
+                        disabledContentColor = DotTextMuted
                     ),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -142,6 +149,8 @@ fun SettingsSheet(
 
             OutlinedButton(
                 onClick = onOpenChromeSync,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Synchronisation Chrome (avancé)")
@@ -149,6 +158,8 @@ fun SettingsSheet(
 
             OutlinedButton(
                 onClick = onSwitchVm,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Changer de VM (écran d'accueil)")
@@ -157,6 +168,7 @@ fun SettingsSheet(
             OutlinedButton(
                 onClick = onResetThread,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = DotError),
+                border = BorderStroke(1.dp, DotError.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Nouveau fil (effacer l'historique)")

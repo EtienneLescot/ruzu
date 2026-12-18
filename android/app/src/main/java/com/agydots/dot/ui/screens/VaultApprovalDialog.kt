@@ -69,6 +69,7 @@ import com.agydots.dot.ui.theme.RuzuJade
 import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeOnBadge
 import com.agydots.dot.ui.theme.RuzuJadeTint
+import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.vault.VaultApprovalRequest
 import com.agydots.dot.vault.VaultPreviewField
@@ -431,7 +432,10 @@ fun VaultApprovalDialog(
                 step == "captcha" -> {
                     Button(
                         onClick = onOpenBrowserFallback,
-                        colors = ButtonDefaults.buttonColors(containerColor = DotPrimary, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RuzuTextHi,
+                            contentColor = RuzuOnInk
+                        )
                     ) {
                         Text("Prendre la main", fontWeight = FontWeight.Bold)
                     }
@@ -441,10 +445,15 @@ fun VaultApprovalDialog(
                     Button(
                         onClick = { onApproveWithGpmBiometrics(null) },
                         enabled = !isSubmitting,
-                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurfaceVariant,
+                            disabledContentColor = DotTextMuted
+                        )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = RuzuOnInk)
                         } else {
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -457,10 +466,15 @@ fun VaultApprovalDialog(
                     Button(
                         onClick = { onApproveWithNativeAuthBiometrics(username, password) },
                         enabled = !isSubmitting && username.isNotBlank() && password.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = DotPrimary, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RuzuTextHi,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurfaceVariant,
+                            disabledContentColor = DotTextMuted
+                        )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = RuzuOnInk)
                         } else {
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -472,7 +486,12 @@ fun VaultApprovalDialog(
         },
         dismissButton = {
             if (!isChoice || approval.allowCancel) {
-                OutlinedButton(onClick = onReject, enabled = !isSubmitting) {
+                OutlinedButton(
+                    onClick = onReject,
+                    enabled = !isSubmitting,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                    border = BorderStroke(1.dp, DotBorder)
+                ) {
                     Text("Annuler")
                 }
             }

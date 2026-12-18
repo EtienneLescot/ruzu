@@ -51,6 +51,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -100,6 +101,8 @@ import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeTint
+import com.agydots.dot.ui.theme.RuzuLine
+import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
 
@@ -186,8 +189,11 @@ fun ThreadScreen(
                         BadgedBox(
                             badge = {
                                 if (state.browserTabs.isNotEmpty()) {
-                                    Badge(containerColor = DotPrimary) {
-                                        Text("${state.browserTabs.size}")
+                                    Badge(
+                                        containerColor = DotPrimary,
+                                        contentColor = RuzuOnInk
+                                    ) {
+                                        Text("${state.browserTabs.size}", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -199,8 +205,11 @@ fun ThreadScreen(
                         BadgedBox(
                             badge = {
                                 if (state.connectedSites.isNotEmpty()) {
-                                    Badge(containerColor = DotEmerald) {
-                                        Text("${state.connectedSites.size}", color = Color.Black)
+                                    Badge(
+                                        containerColor = DotEmerald,
+                                        contentColor = RuzuOnInk
+                                    ) {
+                                        Text("${state.connectedSites.size}", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -317,7 +326,7 @@ private fun EmptyStateWelcome(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        RuzuOrb(size = 64.dp, thinking = false)
+        RuzuOrb(size = 64.dp, thinking = false, showSealBackground = false)
         Spacer(Modifier.height(16.dp))
         Text(
             "Ruzu est prêt",
@@ -485,7 +494,7 @@ private fun StreamingCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    RuzuOrb(size = 20.dp, thinking = true)
+                    RuzuOrb(size = 24.dp, thinking = true, showSealBackground = false)
                     Text(
                         "Ruzu réfléchit…",
                         style = MaterialTheme.typography.bodySmall,
@@ -496,7 +505,10 @@ private fun StreamingCard(
                 FilledIconButton(
                     onClick = onCancel,
                     modifier = Modifier.size(28.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = DotError)
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = DotError,
+                        contentColor = Color.White
+                    )
                 ) {
                     Icon(Icons.Rounded.Stop, contentDescription = "Arrêter", modifier = Modifier.size(16.dp))
                 }
@@ -522,13 +534,16 @@ private fun ComposerBar(
 ) {
     Surface(
         color = DotSurface,
-        border = BorderStroke(1.dp, DotBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = RuzuLine)
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             if (pendingImages.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -542,7 +557,10 @@ private fun ComposerBar(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .size(20.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.75f))
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.78f),
+                                    contentColor = Color.White
+                                )
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Retirer", modifier = Modifier.size(12.dp))
                             }
@@ -583,7 +601,7 @@ private fun ComposerBar(
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = DotPrimary,
-                        unfocusedBorderColor = DotBorder,
+                        unfocusedBorderColor = RuzuLine,
                         focusedTextColor = DotText,
                         unfocusedTextColor = DotText,
                         focusedContainerColor = DotSurfaceVariant,
@@ -594,9 +612,12 @@ private fun ComposerBar(
                 if (isSending) {
                     FilledIconButton(
                         onClick = onCancelRun,
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = DotError)
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = DotError,
+                            contentColor = Color.White
+                        )
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop", tint = Color.White)
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop")
                     }
                 } else {
                     val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
@@ -613,6 +634,7 @@ private fun ComposerBar(
                         Icon(Icons.Rounded.ArrowUpward, contentDescription = "Envoyer")
                     }
                 }
+            }
             }
         }
     }

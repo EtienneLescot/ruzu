@@ -31,49 +31,61 @@ enum RuzuTheme {
     static let amber = accent
 }
 
-/// Official vectorized Ruzu mascot stamped on its Japanese hanko vermilion seal (#B83A24).
+/// Official vectorized Ruzu mascot — stamped on its Japanese hanko vermilion seal (#B83A24),
+/// or bare house silhouette when `showSealBackground == false` (e.g. inside chat).
 struct RuzuMascot: View {
     var size: CGFloat = 56
     var thinking: Bool = false
+    var showSealBackground: Bool = true
 
     @State private var bob = false
 
     var body: some View {
         Canvas { ctx, canvasSize in
-            let s = min(canvasSize.width, canvasSize.height) / 1000.0
-            let sealRect = CGRect(origin: .zero, size: canvasSize)
-            ctx.fill(
-                Path(roundedRect: sealRect, cornerRadius: 224 * s),
-                with: .color(RuzuTheme.seal)
-            )
+            let w = canvasSize.width
+            let h = canvasSize.height
+            let baseS = min(w, h) / 1000.0
+
+            if showSealBackground {
+                let sealRect = CGRect(origin: .zero, size: canvasSize)
+                ctx.fill(
+                    Path(roundedRect: sealRect, cornerRadius: 224 * baseS),
+                    with: .color(RuzuTheme.seal)
+                )
+            }
+
+            let s = showSealBackground ? baseS : min(w, h) / 620.0
+            let ox = showSealBackground ? 0.0 : (w - 1000.0 * s) / 2.0
+            let oy = showSealBackground ? 0.0 : (h - 976.0 * s) / 2.0
+            func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
 
             var body = Path()
-            body.move(to: CGPoint(x: 474 * s, y: 250 * s))
-            body.addCurve(to: CGPoint(x: 526 * s, y: 250 * s), control1: CGPoint(x: 492 * s, y: 234 * s), control2: CGPoint(x: 508 * s, y: 234 * s))
-            body.addCurve(to: CGPoint(x: 742 * s, y: 434 * s), control1: CGPoint(x: 580 * s, y: 292 * s), control2: CGPoint(x: 688 * s, y: 374 * s))
-            body.addCurve(to: CGPoint(x: 776 * s, y: 518 * s), control1: CGPoint(x: 765 * s, y: 460 * s), control2: CGPoint(x: 776 * s, y: 485 * s))
-            body.addCurve(to: CGPoint(x: 500 * s, y: 738 * s), control1: CGPoint(x: 776 * s, y: 628 * s), control2: CGPoint(x: 672 * s, y: 738 * s))
-            body.addCurve(to: CGPoint(x: 224 * s, y: 518 * s), control1: CGPoint(x: 328 * s, y: 738 * s), control2: CGPoint(x: 224 * s, y: 628 * s))
-            body.addCurve(to: CGPoint(x: 258 * s, y: 434 * s), control1: CGPoint(x: 224 * s, y: 485 * s), control2: CGPoint(x: 235 * s, y: 460 * s))
-            body.addCurve(to: CGPoint(x: 474 * s, y: 250 * s), control1: CGPoint(x: 312 * s, y: 374 * s), control2: CGPoint(x: 420 * s, y: 292 * s))
+            body.move(to: pt(474, 250))
+            body.addCurve(to: pt(526, 250), control1: pt(492, 234), control2: pt(508, 234))
+            body.addCurve(to: pt(742, 434), control1: pt(580, 292), control2: pt(688, 374))
+            body.addCurve(to: pt(776, 518), control1: pt(765, 460), control2: pt(776, 485))
+            body.addCurve(to: pt(500, 738), control1: pt(776, 628), control2: pt(672, 738))
+            body.addCurve(to: pt(224, 518), control1: pt(328, 738), control2: pt(224, 628))
+            body.addCurve(to: pt(258, 434), control1: pt(224, 485), control2: pt(235, 460))
+            body.addCurve(to: pt(474, 250), control1: pt(312, 374), control2: pt(420, 292))
             body.closeSubpath()
             ctx.fill(body, with: .color(RuzuTheme.mascotPaper))
 
             // Eyes & highlights
-            let leftEye = CGRect(x: (379 - 36) * s, y: (477 - 40) * s, width: 72 * s, height: 80 * s)
-            let rightEye = CGRect(x: (621 - 36) * s, y: (477 - 40) * s, width: 72 * s, height: 80 * s)
+            let leftEye = CGRect(x: ox + (379 - 36) * s, y: oy + (477 - 40) * s, width: 72 * s, height: 80 * s)
+            let rightEye = CGRect(x: ox + (621 - 36) * s, y: oy + (477 - 40) * s, width: 72 * s, height: 80 * s)
             ctx.fill(Path(ellipseIn: leftEye), with: .color(RuzuTheme.seal))
             ctx.fill(Path(ellipseIn: rightEye), with: .color(RuzuTheme.seal))
 
-            let leftHl = CGRect(x: (371 - 11.5) * s, y: (458 - 11.5) * s, width: 23 * s, height: 23 * s)
-            let rightHl = CGRect(x: (613 - 11.5) * s, y: (458 - 11.5) * s, width: 23 * s, height: 23 * s)
+            let leftHl = CGRect(x: ox + (371 - 11.5) * s, y: oy + (458 - 11.5) * s, width: 23 * s, height: 23 * s)
+            let rightHl = CGRect(x: ox + (613 - 11.5) * s, y: oy + (458 - 11.5) * s, width: 23 * s, height: 23 * s)
             ctx.fill(Path(ellipseIn: leftHl), with: .color(RuzuTheme.mascotPaper))
             ctx.fill(Path(ellipseIn: rightHl), with: .color(RuzuTheme.mascotPaper))
 
             // Gentle smile
             var smile = Path()
-            smile.move(to: CGPoint(x: 454 * s, y: 522 * s))
-            smile.addCurve(to: CGPoint(x: 546 * s, y: 522 * s), control1: CGPoint(x: 472 * s, y: 547 * s), control2: CGPoint(x: 528 * s, y: 547 * s))
+            smile.move(to: pt(454, 522))
+            smile.addCurve(to: pt(546, 522), control1: pt(472, 547), control2: pt(528, 547))
             ctx.stroke(smile, with: .color(RuzuTheme.seal), style: StrokeStyle(lineWidth: 20 * s, lineCap: .round))
         }
         .frame(width: size, height: size)
@@ -92,8 +104,9 @@ struct RuzuMascot: View {
 struct RuzuOrb: View {
     var size: CGFloat = 48
     var thinking: Bool = false
+    var showSealBackground: Bool = true
 
     var body: some View {
-        RuzuMascot(size: size, thinking: thinking)
+        RuzuMascot(size: size, thinking: thinking, showSealBackground: showSealBackground)
     }
 }

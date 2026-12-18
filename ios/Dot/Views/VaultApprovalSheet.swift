@@ -178,7 +178,9 @@ struct VaultApprovalSheet: View {
                                 }
                             }
                         } label: {
-                            Label("Se connecter", systemImage: "faceid").frame(maxWidth: .infinity)
+                            Label("Se connecter", systemImage: "faceid")
+                                .foregroundStyle(RuzuTheme.onInk)
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(RuzuTheme.jade)
