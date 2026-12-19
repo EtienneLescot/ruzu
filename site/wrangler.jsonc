@@ -20,6 +20,9 @@
     "not_found_handling": "none",
     "run_worker_first": ["/.well-known/*"]
   },
+  "vars": {
+    "APPLE_TEAM_ID": "M4LK7C6S84"
+  },
   "routes": [
     { "pattern": "ruzu.me", "custom_domain": true },
     { "pattern": "www.ruzu.me", "custom_domain": true }

@@ -13,7 +13,7 @@ const ANDROID_ASSETLINKS = [
 
 function buildAppleAppSiteAssociation(env) {
   const rawTeam = typeof env?.APPLE_TEAM_ID === "string" ? env.APPLE_TEAM_ID.trim() : "";
-  const teamId = /^[A-Z0-9]{10}$/.test(rawTeam) ? rawTeam : "TEAMID";
+  const teamId = /^[A-Z0-9]{10}$/.test(rawTeam) ? rawTeam : "M4LK7C6S84";
   return {
     applinks: {
       details: [

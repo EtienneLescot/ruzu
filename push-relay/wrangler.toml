@@ -17,3 +17,4 @@ enabled = true
 
 [vars]
 APNS_BUNDLE_ID = "me.ruzu.app"
+APNS_TEAM_ID = "M4LK7C6S84"
