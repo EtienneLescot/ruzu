@@ -112,9 +112,9 @@ public final class SharedInboxStore: @unchecked Sendable {
     public static let appGroupId = "group.me.ruzu.app"
     public static let shared = SharedInboxStore()
 
-    private let inboxKey = "ruzu_shared_inbox_v1"
-    private let widgetSnapshotKey = "ruzu_widget_snapshot_v1"
-    private let pendingIntentKey = "ruzu_pending_intent_v1"
+    private let inboxDefaultsName = "ruzu_shared_inbox_v1"
+    private let widgetSnapshotDefaultsName = "ruzu_widget_snapshot_v1"
+    private let pendingIntentDefaultsName = "ruzu_pending_intent_v1"
     private let maxQueuedItems = 20
 
     private let defaults: UserDefaults
@@ -155,7 +155,7 @@ public final class SharedInboxStore: @unchecked Sendable {
         defer { lock.unlock() }
         let items = readInboxLocked()
         if !items.isEmpty {
-            defaults.removeObject(forKey: inboxKey)
+            defaults.removeObject(forKey: inboxDefaultsName)
         }
         return items
     }
@@ -164,14 +164,14 @@ public final class SharedInboxStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let data = try? JSONEncoder().encode(snapshot) {
-            defaults.set(data, forKey: widgetSnapshotKey)
+            defaults.set(data, forKey: widgetSnapshotDefaultsName)
         }
     }
 
     public func loadWidgetSnapshot() -> RuzuWidgetSnapshot {
         lock.lock()
         defer { lock.unlock() }
-        guard let data = defaults.data(forKey: widgetSnapshotKey),
+        guard let data = defaults.data(forKey: widgetSnapshotDefaultsName),
               let snapshot = try? JSONDecoder().decode(RuzuWidgetSnapshot.self, from: data) else {
             return RuzuWidgetSnapshot()
         }
@@ -182,23 +182,23 @@ public final class SharedInboxStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let data = try? JSONEncoder().encode(action) {
-            defaults.set(data, forKey: pendingIntentKey)
+            defaults.set(data, forKey: pendingIntentDefaultsName)
         }
     }
 
     public func consumePendingIntentAction() -> PendingIntentAction? {
         lock.lock()
         defer { lock.unlock() }
-        guard let data = defaults.data(forKey: pendingIntentKey),
+        guard let data = defaults.data(forKey: pendingIntentDefaultsName),
               let action = try? JSONDecoder().decode(PendingIntentAction.self, from: data) else {
             return nil
         }
-        defaults.removeObject(forKey: pendingIntentKey)
+        defaults.removeObject(forKey: pendingIntentDefaultsName)
         return action
     }
 
     private func readInboxLocked() -> [SharedInboxItem] {
-        guard let data = defaults.data(forKey: inboxKey),
+        guard let data = defaults.data(forKey: inboxDefaultsName),
               let items = try? JSONDecoder().decode([SharedInboxItem].self, from: data) else {
             return []
         }
@@ -207,7 +207,7 @@ public final class SharedInboxStore: @unchecked Sendable {
 
     private func writeInboxLocked(_ items: [SharedInboxItem]) {
         if let data = try? JSONEncoder().encode(items) {
-            defaults.set(data, forKey: inboxKey)
+            defaults.set(data, forKey: inboxDefaultsName)
         }
     }
 }
