@@ -125,9 +125,40 @@ public struct ConnectorView: Codable, Equatable, Identifiable, Sendable {
     public var autonomy: String
     public var accountLabel: String?
     public var authMode: String?
+    public var remoteUrl: String?
     public let capabilities: [String]
     public let toolsCount: Int
     public let updatedAt: Int64
+
+    public init(
+        id: String,
+        kind: String,
+        displayName: String,
+        description: String,
+        connected: Bool,
+        enabled: Bool,
+        autonomy: String,
+        accountLabel: String? = nil,
+        authMode: String? = nil,
+        remoteUrl: String? = nil,
+        capabilities: [String] = [],
+        toolsCount: Int = 0,
+        updatedAt: Int64 = 0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.displayName = displayName
+        self.description = description
+        self.connected = connected
+        self.enabled = enabled
+        self.autonomy = autonomy
+        self.accountLabel = accountLabel
+        self.authMode = authMode
+        self.remoteUrl = remoteUrl
+        self.capabilities = capabilities
+        self.toolsCount = toolsCount
+        self.updatedAt = updatedAt
+    }
 }
 
 public struct EmailPreset: Codable, Equatable, Identifiable, Sendable {
@@ -141,9 +172,84 @@ public struct EmailPreset: Codable, Equatable, Identifiable, Sendable {
     public let smtpSecure: Bool
 }
 
-public struct ConnectorsListResponse: Codable, Sendable {
+public struct RemoteMcpPreset: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let defaultUrl: String
+    public let authHint: String
+    public let docsUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, defaultUrl, authHint, docsUrl
+    }
+
+    public init(
+        id: String,
+        name: String,
+        description: String,
+        defaultUrl: String,
+        authHint: String,
+        docsUrl: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.defaultUrl = defaultUrl
+        self.authHint = authHint
+        self.docsUrl = docsUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.defaultUrl = try c.decodeIfPresent(String.self, forKey: .defaultUrl) ?? ""
+        self.authHint = try c.decodeIfPresent(String.self, forKey: .authHint) ?? ""
+        self.docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
+    }
+}
+
+public struct ConnectorsListResponse: Codable, Equatable, Sendable {
     public let connectors: [ConnectorView]
     public let emailPresets: [EmailPreset]
+    public let remoteMcpPresets: [RemoteMcpPreset]?
+
+    public init(
+        connectors: [ConnectorView],
+        emailPresets: [EmailPreset],
+        remoteMcpPresets: [RemoteMcpPreset]? = nil
+    ) {
+        self.connectors = connectors
+        self.emailPresets = emailPresets
+        self.remoteMcpPresets = remoteMcpPresets
+    }
+}
+
+public struct AddRemoteMcpRequest: Encodable, Sendable {
+    public let name: String
+    public let url: String
+    public var authToken: String?
+    public var headerName: String?
+    public var autonomy: String?
+    public var skipVerify: Bool?
+
+    public init(
+        name: String,
+        url: String,
+        authToken: String? = nil,
+        headerName: String? = nil,
+        autonomy: String? = nil,
+        skipVerify: Bool? = nil
+    ) {
+        self.name = name
+        self.url = url
+        self.authToken = authToken
+        self.headerName = headerName
+        self.autonomy = autonomy
+        self.skipVerify = skipVerify
+    }
 }
 
 public struct ConnectorPatchRequest: Encodable, Sendable {

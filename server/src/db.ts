@@ -25,10 +25,51 @@ export interface ChatMessage {
   text: string;
   images: ImageAttachment[];
   tool_events: ToolEventRecord[];
+  artifacts?: ArtifactRecord[];
   browser_url: string | null;
   takeover_requested: boolean;
   created_at: number;
 }
+
+export type ThreadKind = "chat" | "goal";
+export type ThreadStatus = "active" | "paused" | "completed" | "archived";
+
+export interface ThreadRecord {
+  id: string;
+  title: string;
+  kind: ThreadKind;
+  status: ThreadStatus;
+  goalSummary: string;
+  pinned: boolean;
+  messageCount: number;
+  lastMessagePreview: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredArtifactRow {
+  id: string;
+  threadId: string;
+  title: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  relPath: string;
+  createdAt: number;
+}
+
+export interface ArtifactRecord {
+  id: string;
+  threadId: string;
+  title: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  createdAt: number;
+}
+
+export type RoutineKind = "recurring" | "once" | "watcher";
 
 export interface RoutineRecord {
   id: string;
@@ -39,6 +80,11 @@ export interface RoutineRecord {
   last_run_at: number | null;
   last_status: string | null;
   created_at: number;
+  kind: RoutineKind;
+  run_at: number | null;
+  notify_only_if_relevant: boolean;
+  state_json: string;
+  thread_id: string;
 }
 
 export interface PushTokenRecord {
@@ -135,6 +181,17 @@ export class HubDatabase {
 
   private initSchema(): void {
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS threads (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'chat',
+        status TEXT NOT NULL DEFAULT 'active',
+        goal_summary TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         acp_session_id TEXT,
@@ -149,6 +206,7 @@ export class HubDatabase {
         text TEXT NOT NULL,
         images_json TEXT,
         tool_events_json TEXT,
+        artifacts_json TEXT,
         browser_url TEXT,
         takeover_requested INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
@@ -164,8 +222,26 @@ export class HubDatabase {
         enabled INTEGER NOT NULL DEFAULT 1,
         last_run_at INTEGER,
         last_status TEXT,
+        created_at INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'recurring',
+        run_at INTEGER,
+        notify_only_if_relevant INTEGER NOT NULL DEFAULT 0,
+        state_json TEXT NOT NULL DEFAULT '{}',
+        thread_id TEXT NOT NULL DEFAULT 'main'
+      );
+
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL DEFAULT 'main',
+        title TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        rel_path TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+
+      CREATE INDEX IF NOT EXISTS idx_artifacts_thread ON artifacts(thread_id, created_at DESC);
 
       CREATE TABLE IF NOT EXISTS push_tokens (
         token TEXT PRIMARY KEY,
@@ -258,6 +334,30 @@ export class HubDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC);
     `);
+
+    // Safe additive ALTER TABLE migrations for existing databases
+    this.ensureColumn("routines", "kind", "TEXT NOT NULL DEFAULT 'recurring'");
+    this.ensureColumn("routines", "run_at", "INTEGER");
+    this.ensureColumn("routines", "notify_only_if_relevant", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("routines", "state_json", "TEXT NOT NULL DEFAULT '{}'");
+    this.ensureColumn("routines", "thread_id", "TEXT NOT NULL DEFAULT 'main'");
+    this.ensureColumn("messages", "artifacts_json", "TEXT");
+
+    // Seed default main thread
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO threads (id, title, kind, status, goal_summary, pinned, created_at, updated_at)
+         VALUES ('main', 'Fil principal', 'chat', 'active', '', 1, ?, ?)`
+      )
+      .run(now, now);
+  }
+
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
   }
 
   getMeta(key: string): string | null {
@@ -275,6 +375,10 @@ export class HubDatabase {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
       )
       .run(key, value, Date.now());
+  }
+
+  deleteMeta(key: string): void {
+    this.db.prepare("DELETE FROM kv_meta WHERE key = ?").run(key);
   }
 
   getAcpSessionId(threadId = "main"): string | null {
@@ -301,19 +405,26 @@ export class HubDatabase {
     text: string;
     images?: ImageAttachment[];
     toolEvents?: ToolEventRecord[];
+    artifacts?: ArtifactRecord[];
     browserUrl?: string | null;
     takeoverRequested?: boolean;
   }): ChatMessage {
-    const threadId = input.threadId ?? "main";
+    const threadId = (input.threadId || "main").trim() || "main";
     const now = Date.now();
     const images = input.images ?? [];
     const toolEvents = input.toolEvents ?? [];
+    const artifacts = input.artifacts ?? [];
     const takeover = input.takeoverRequested ? 1 : 0;
+
+    // Keep thread row fresh
+    this.db
+      .prepare("UPDATE threads SET updated_at = ? WHERE id = ?")
+      .run(now, threadId);
 
     const info = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, role, text, images_json, tool_events_json, browser_url, takeover_requested, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (thread_id, role, text, images_json, tool_events_json, artifacts_json, browser_url, takeover_requested, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         threadId,
@@ -321,6 +432,7 @@ export class HubDatabase {
         input.text,
         images.length ? JSON.stringify(images) : null,
         toolEvents.length ? JSON.stringify(toolEvents) : null,
+        artifacts.length ? JSON.stringify(artifacts) : null,
         input.browserUrl ?? null,
         takeover,
         now
@@ -333,6 +445,7 @@ export class HubDatabase {
       text: input.text,
       images,
       tool_events: toolEvents,
+      ...(artifacts.length ? { artifacts } : {}),
       browser_url: input.browserUrl ?? null,
       takeover_requested: Boolean(takeover),
       created_at: now,
@@ -342,7 +455,7 @@ export class HubDatabase {
   listMessages(threadId = "main", limit = 200): ChatMessage[] {
     const rows = this.db
       .prepare(
-        `SELECT id, thread_id, role, text, images_json, tool_events_json, browser_url, takeover_requested, created_at
+        `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, browser_url, takeover_requested, created_at
          FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`
       )
       .all(threadId, limit) as Array<{
@@ -352,33 +465,399 @@ export class HubDatabase {
       text: string;
       images_json: string | null;
       tool_events_json: string | null;
+      artifacts_json: string | null;
       browser_url: string | null;
       takeover_requested: number;
       created_at: number;
     }>;
 
-    return rows.reverse().map((r) => ({
-      id: r.id,
-      thread_id: r.thread_id,
-      role: r.role,
-      text: r.text,
-      images: r.images_json ? (JSON.parse(r.images_json) as ImageAttachment[]) : [],
-      tool_events: r.tool_events_json ? (JSON.parse(r.tool_events_json) as ToolEventRecord[]) : [],
-      browser_url: r.browser_url,
-      takeover_requested: Boolean(r.takeover_requested),
-      created_at: r.created_at,
-    }));
+    return rows.reverse().map((r) => {
+      const parsedArtifacts = r.artifacts_json
+        ? (JSON.parse(r.artifacts_json) as ArtifactRecord[])
+        : [];
+      return {
+        id: r.id,
+        thread_id: r.thread_id,
+        role: r.role,
+        text: r.text,
+        images: r.images_json ? (JSON.parse(r.images_json) as ImageAttachment[]) : [],
+        tool_events: r.tool_events_json ? (JSON.parse(r.tool_events_json) as ToolEventRecord[]) : [],
+        ...(parsedArtifacts.length ? { artifacts: parsedArtifacts } : {}),
+        browser_url: r.browser_url,
+        takeover_requested: Boolean(r.takeover_requested),
+        created_at: r.created_at,
+      };
+    });
   }
 
   clearThread(threadId = "main"): void {
     this.db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(threadId);
+    this.db.prepare("UPDATE threads SET updated_at = ? WHERE id = ?").run(Date.now(), threadId);
+  }
+
+  // ---- Multi-Thread & Autonomous Goals ----
+
+  private mapThreadRow(row: {
+    id: string;
+    title: string;
+    kind: string;
+    status: string;
+    goal_summary: string;
+    pinned: number;
+    message_count: number;
+    last_message_preview: string | null;
+    created_at: number;
+    updated_at: number;
+  }): ThreadRecord {
+    const kind: ThreadKind = row.kind === "goal" ? "goal" : "chat";
+    const status: ThreadStatus =
+      row.status === "paused" || row.status === "completed" || row.status === "archived"
+        ? row.status
+        : "active";
+    return {
+      id: row.id,
+      title: row.title,
+      kind,
+      status,
+      goalSummary: row.goal_summary || "",
+      pinned: row.pinned === 1,
+      messageCount: Number(row.message_count || 0),
+      lastMessagePreview: (row.last_message_preview || "").replace(/\s+/g, " ").trim().slice(0, 140),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  listThreads(): ThreadRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           t.id,
+           t.title,
+           t.kind,
+           t.status,
+           t.goal_summary,
+           t.pinned,
+           t.created_at,
+           t.updated_at,
+           (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) AS message_count,
+           (SELECT m.text FROM messages m WHERE m.thread_id = t.id ORDER BY m.id DESC LIMIT 1) AS last_message_preview
+         FROM threads t
+         ORDER BY CASE WHEN t.id = 'main' THEN 0 ELSE 1 END, t.pinned DESC, t.updated_at DESC`
+      )
+      .all() as Array<{
+      id: string;
+      title: string;
+      kind: string;
+      status: string;
+      goal_summary: string;
+      pinned: number;
+      message_count: number;
+      last_message_preview: string | null;
+      created_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => this.mapThreadRow(r));
+  }
+
+  getThread(id: string): ThreadRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT
+           t.id,
+           t.title,
+           t.kind,
+           t.status,
+           t.goal_summary,
+           t.pinned,
+           t.created_at,
+           t.updated_at,
+           (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) AS message_count,
+           (SELECT m.text FROM messages m WHERE m.thread_id = t.id ORDER BY m.id DESC LIMIT 1) AS last_message_preview
+         FROM threads t
+         WHERE t.id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          title: string;
+          kind: string;
+          status: string;
+          goal_summary: string;
+          pinned: number;
+          message_count: number;
+          last_message_preview: string | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return row ? this.mapThreadRow(row) : null;
+  }
+
+  createThread(input: {
+    title: string;
+    kind?: ThreadKind;
+    goalSummary?: string;
+    pinned?: boolean;
+  }): ThreadRecord {
+    const title = input.title.trim().slice(0, 120);
+    if (!title) {
+      throw new Error("Titre du fil requis.");
+    }
+    const kind: ThreadKind = input.kind === "goal" ? "goal" : "chat";
+    const goalSummary = (input.goalSummary || "").trim().slice(0, 600);
+    const pinned = input.pinned ? 1 : 0;
+    const now = Date.now();
+    const id = `thr_${crypto.randomBytes(6).toString("hex")}`;
+
+    this.db
+      .prepare(
+        `INSERT INTO threads (id, title, kind, status, goal_summary, pinned, created_at, updated_at)
+         VALUES (?, ?, ?, 'active', ?, ?, ?, ?)`
+      )
+      .run(id, title, kind, goalSummary, pinned, now, now);
+
+    return this.getThread(id)!;
+  }
+
+  updateThread(
+    id: string,
+    patch: Partial<{ title: string; status: ThreadStatus; goalSummary: string; pinned: boolean }>
+  ): ThreadRecord | null {
+    const existing = this.getThread(id);
+    if (!existing) return null;
+    const nextTitle =
+      typeof patch.title === "string" && patch.title.trim()
+        ? patch.title.trim().slice(0, 120)
+        : existing.title;
+    const nextStatus: ThreadStatus =
+      patch.status === "active" ||
+      patch.status === "paused" ||
+      patch.status === "completed" ||
+      patch.status === "archived"
+        ? patch.status
+        : existing.status;
+    const nextGoalSummary =
+      typeof patch.goalSummary === "string"
+        ? patch.goalSummary.trim().slice(0, 600)
+        : existing.goalSummary;
+    const nextPinned = typeof patch.pinned === "boolean" ? patch.pinned : existing.pinned;
+    const now = Date.now();
+
+    this.db
+      .prepare(
+        `UPDATE threads
+         SET title = ?, status = ?, goal_summary = ?, pinned = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(nextTitle, nextStatus, nextGoalSummary, nextPinned ? 1 : 0, now, id);
+
+    return this.getThread(id)!;
+  }
+
+  deleteThread(id: string): { deleted: boolean; resetMain: boolean } {
+    if (id === "main") {
+      this.clearThread("main");
+      return { deleted: false, resetMain: true };
+    }
+    this.db.prepare("DELETE FROM messages WHERE thread_id = ?").run(id);
+    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    const res = this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+    return { deleted: Number(res.changes) > 0, resetMain: false };
+  }
+
+  // ---- Artifacts & Deliverables ----
+
+  private mapArtifactRow(r: {
+    id: string;
+    thread_id: string;
+    title: string;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+    created_at: number;
+  }): ArtifactRecord {
+    return {
+      id: r.id,
+      threadId: r.thread_id,
+      title: r.title,
+      filename: r.filename,
+      mimeType: r.mime_type,
+      sizeBytes: Number(r.size_bytes),
+      downloadUrl: `/api/artifacts/${r.id}/download`,
+      createdAt: r.created_at,
+    };
+  }
+
+  addArtifact(input: {
+    id: string;
+    threadId?: string;
+    title: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    relPath: string;
+  }): ArtifactRecord {
+    const threadId = (input.threadId || "main").trim() || "main";
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO artifacts (id, thread_id, title, filename, mime_type, size_bytes, rel_path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.id,
+        threadId,
+        input.title.trim().slice(0, 140),
+        input.filename,
+        input.mimeType,
+        input.sizeBytes,
+        input.relPath,
+        now
+      );
+    return {
+      id: input.id,
+      threadId,
+      title: input.title.trim().slice(0, 140),
+      filename: input.filename,
+      mimeType: input.mimeType,
+      sizeBytes: input.sizeBytes,
+      downloadUrl: `/api/artifacts/${input.id}/download`,
+      createdAt: now,
+    };
+  }
+
+  listArtifacts(threadId?: string, limit = 100): ArtifactRecord[] {
+    const cap = Math.max(1, Math.min(limit, 300));
+    const rows = threadId
+      ? (this.db
+          .prepare(
+            `SELECT id, thread_id, title, filename, mime_type, size_bytes, created_at
+             FROM artifacts WHERE thread_id = ? ORDER BY created_at DESC LIMIT ?`
+          )
+          .all(threadId, cap) as Array<{
+          id: string;
+          thread_id: string;
+          title: string;
+          filename: string;
+          mime_type: string;
+          size_bytes: number;
+          created_at: number;
+        }>)
+      : (this.db
+          .prepare(
+            `SELECT id, thread_id, title, filename, mime_type, size_bytes, created_at
+             FROM artifacts ORDER BY created_at DESC LIMIT ?`
+          )
+          .all(cap) as Array<{
+          id: string;
+          thread_id: string;
+          title: string;
+          filename: string;
+          mime_type: string;
+          size_bytes: number;
+          created_at: number;
+        }>);
+    return rows.map((r) => this.mapArtifactRow(r));
+  }
+
+  listArtifactsCreatedSince(threadId: string, sinceMs: number): ArtifactRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, thread_id, title, filename, mime_type, size_bytes, created_at
+         FROM artifacts WHERE thread_id = ? AND created_at >= ? ORDER BY created_at ASC`
+      )
+      .all(threadId, sinceMs) as Array<{
+      id: string;
+      thread_id: string;
+      title: string;
+      filename: string;
+      mime_type: string;
+      size_bytes: number;
+      created_at: number;
+    }>;
+    return rows.map((r) => this.mapArtifactRow(r));
+  }
+
+  getArtifactInternal(id: string): StoredArtifactRow | null {
+    const r = this.db
+      .prepare(
+        `SELECT id, thread_id, title, filename, mime_type, size_bytes, rel_path, created_at
+         FROM artifacts WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          thread_id: string;
+          title: string;
+          filename: string;
+          mime_type: string;
+          size_bytes: number;
+          rel_path: string;
+          created_at: number;
+        }
+      | undefined;
+    if (!r) return null;
+    return {
+      id: r.id,
+      threadId: r.thread_id,
+      title: r.title,
+      filename: r.filename,
+      mimeType: r.mime_type,
+      sizeBytes: Number(r.size_bytes),
+      relPath: r.rel_path,
+      createdAt: r.created_at,
+    };
+  }
+
+  deleteArtifact(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM artifacts WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ---- Routines, Proactive Watchers & One-Shot Reminders ----
+
+  private mapRoutineRow(r: {
+    id: string;
+    name: string;
+    cron: string;
+    prompt: string;
+    enabled: number;
+    last_run_at: number | null;
+    last_status: string | null;
+    created_at: number;
+    kind: string | null;
+    run_at: number | null;
+    notify_only_if_relevant: number | null;
+    state_json: string | null;
+    thread_id: string | null;
+  }): RoutineRecord {
+    const kind: RoutineKind =
+      r.kind === "once" || r.kind === "watcher" ? r.kind : "recurring";
+    return {
+      id: r.id,
+      name: r.name,
+      cron: r.cron,
+      prompt: r.prompt,
+      enabled: Boolean(r.enabled),
+      last_run_at: r.last_run_at,
+      last_status: r.last_status,
+      created_at: r.created_at,
+      kind,
+      run_at: r.run_at ?? null,
+      notify_only_if_relevant: Boolean(r.notify_only_if_relevant),
+      state_json: r.state_json || "{}",
+      thread_id: r.thread_id || "main",
+    };
   }
 
   listRoutines(): RoutineRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT id, name, cron, prompt, enabled, last_run_at, last_status, created_at FROM routines ORDER BY created_at DESC"
+        `SELECT id, name, cron, prompt, enabled, last_run_at, last_status, created_at,
+                kind, run_at, notify_only_if_relevant, state_json, thread_id
+         FROM routines ORDER BY created_at DESC`
       )
       .all() as Array<{
       id: string;
@@ -389,14 +868,21 @@ export class HubDatabase {
       last_run_at: number | null;
       last_status: string | null;
       created_at: number;
+      kind: string | null;
+      run_at: number | null;
+      notify_only_if_relevant: number | null;
+      state_json: string | null;
+      thread_id: string | null;
     }>;
-    return rows.map((r) => ({ ...r, enabled: Boolean(r.enabled) }));
+    return rows.map((r) => this.mapRoutineRow(r));
   }
 
   getRoutine(id: string): RoutineRecord | null {
     const r = this.db
       .prepare(
-        "SELECT id, name, cron, prompt, enabled, last_run_at, last_status, created_at FROM routines WHERE id = ?"
+        `SELECT id, name, cron, prompt, enabled, last_run_at, last_status, created_at,
+                kind, run_at, notify_only_if_relevant, state_json, thread_id
+         FROM routines WHERE id = ?`
       )
       .get(id) as
       | {
@@ -408,19 +894,58 @@ export class HubDatabase {
           last_run_at: number | null;
           last_status: string | null;
           created_at: number;
+          kind: string | null;
+          run_at: number | null;
+          notify_only_if_relevant: number | null;
+          state_json: string | null;
+          thread_id: string | null;
         }
       | undefined;
-    return r ? { ...r, enabled: Boolean(r.enabled) } : null;
+    return r ? this.mapRoutineRow(r) : null;
   }
 
-  createRoutine(input: { id: string; name: string; cron: string; prompt: string; enabled?: boolean }): RoutineRecord {
+  createRoutine(input: {
+    id: string;
+    name: string;
+    cron: string;
+    prompt: string;
+    enabled?: boolean;
+    kind?: RoutineKind;
+    run_at?: number | null;
+    notify_only_if_relevant?: boolean;
+    state_json?: string;
+    thread_id?: string;
+  }): RoutineRecord {
     const now = Date.now();
     const enabled = input.enabled ?? true;
+    const kind: RoutineKind =
+      input.kind === "once" || input.kind === "watcher" ? input.kind : "recurring";
+    const runAt = typeof input.run_at === "number" && Number.isFinite(input.run_at) ? input.run_at : null;
+    const notifyOnly =
+      typeof input.notify_only_if_relevant === "boolean"
+        ? input.notify_only_if_relevant
+        : kind === "watcher";
+    const stateJson = input.state_json || "{}";
+    const threadId = (input.thread_id || "main").trim() || "main";
+
     this.db
       .prepare(
-        `INSERT INTO routines (id, name, cron, prompt, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO routines (id, name, cron, prompt, enabled, created_at, kind, run_at, notify_only_if_relevant, state_json, thread_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(input.id, input.name, input.cron, input.prompt, enabled ? 1 : 0, now);
+      .run(
+        input.id,
+        input.name,
+        input.cron,
+        input.prompt,
+        enabled ? 1 : 0,
+        now,
+        kind,
+        runAt,
+        notifyOnly ? 1 : 0,
+        stateJson,
+        threadId
+      );
     return {
       id: input.id,
       name: input.name,
@@ -430,15 +955,36 @@ export class HubDatabase {
       last_run_at: null,
       last_status: null,
       created_at: now,
+      kind,
+      run_at: runAt,
+      notify_only_if_relevant: notifyOnly,
+      state_json: stateJson,
+      thread_id: threadId,
     };
   }
 
   updateRoutine(
     id: string,
-    patch: Partial<{ name: string; cron: string; prompt: string; enabled: boolean; last_run_at: number; last_status: string }>
+    patch: Partial<{
+      name: string;
+      cron: string;
+      prompt: string;
+      enabled: boolean;
+      last_run_at: number;
+      last_status: string;
+      kind: RoutineKind;
+      run_at: number | null;
+      notify_only_if_relevant: boolean;
+      state_json: string;
+      thread_id: string;
+    }>
   ): RoutineRecord | null {
     const existing = this.getRoutine(id);
     if (!existing) return null;
+    const nextKind: RoutineKind =
+      patch.kind === "once" || patch.kind === "watcher" || patch.kind === "recurring"
+        ? patch.kind
+        : existing.kind;
     const next = {
       name: patch.name ?? existing.name,
       cron: patch.cron ?? existing.cron,
@@ -446,10 +992,24 @@ export class HubDatabase {
       enabled: patch.enabled ?? existing.enabled,
       last_run_at: patch.last_run_at ?? existing.last_run_at,
       last_status: patch.last_status ?? existing.last_status,
+      kind: nextKind,
+      run_at: patch.run_at !== undefined ? patch.run_at : existing.run_at,
+      notify_only_if_relevant:
+        typeof patch.notify_only_if_relevant === "boolean"
+          ? patch.notify_only_if_relevant
+          : existing.notify_only_if_relevant,
+      state_json: patch.state_json ?? existing.state_json,
+      thread_id:
+        typeof patch.thread_id === "string" && patch.thread_id.trim()
+          ? patch.thread_id.trim()
+          : existing.thread_id,
     };
     this.db
       .prepare(
-        `UPDATE routines SET name = ?, cron = ?, prompt = ?, enabled = ?, last_run_at = ?, last_status = ? WHERE id = ?`
+        `UPDATE routines
+         SET name = ?, cron = ?, prompt = ?, enabled = ?, last_run_at = ?, last_status = ?,
+             kind = ?, run_at = ?, notify_only_if_relevant = ?, state_json = ?, thread_id = ?
+         WHERE id = ?`
       )
       .run(
         next.name,
@@ -458,9 +1018,38 @@ export class HubDatabase {
         next.enabled ? 1 : 0,
         next.last_run_at,
         next.last_status,
+        next.kind,
+        next.run_at,
+        next.notify_only_if_relevant ? 1 : 0,
+        next.state_json,
+        next.thread_id,
         id
       );
     return { ...existing, ...next };
+  }
+
+  getRoutineState(routineId: string): Record<string, unknown> {
+    const routine = this.getRoutine(routineId);
+    if (!routine) return {};
+    try {
+      const parsed = JSON.parse(routine.state_json || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  setRoutineState(routineId: string, state: Record<string, unknown>): boolean {
+    const existing = this.getRoutine(routineId);
+    if (!existing) return false;
+    const serialized = JSON.stringify(state ?? {});
+    if (serialized.length > 64 * 1024) {
+      throw new Error("État de veille trop volumineux (limite : 64 Ko).");
+    }
+    this.db.prepare("UPDATE routines SET state_json = ? WHERE id = ?").run(serialized, routineId);
+    return true;
   }
 
   deleteRoutine(id: string): boolean {

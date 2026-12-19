@@ -182,7 +182,7 @@ rl.on("line", (line) => {
     }
     expect(approval).toBeDefined();
     expect(approval?.previewFields?.some((f) => f.label === "À" && f.value === "marie@example.fr")).toBe(true);
-    expect(approval?.choices?.map((c) => c.id)).toEqual(["approve", "draft"]);
+    expect(approval?.choices?.map((c) => c.id)).toEqual(["approve", "approve_session", "draft"]);
 
     // Reject on mobile -> call cleanly aborts without sending!
     const rejRes = await fetch(`${base}/api/vault/approvals/${approval!.id}/reject`, {

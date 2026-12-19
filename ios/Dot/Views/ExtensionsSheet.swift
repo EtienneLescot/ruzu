@@ -17,6 +17,39 @@ struct ExtensionsSheet: View {
     @State private var customSmtpHost = ""
     @State private var customSmtpPort = "465"
 
+    @State private var showRemoteMcpForm = false
+    @State private var selectedMcpPresetId = "notion"
+    @State private var remoteMcpName = "Notion"
+    @State private var remoteMcpUrl = "https://mcp.notion.com/mcp"
+    @State private var remoteMcpToken = ""
+    @State private var remoteMcpAutonomy = "ask_before_write"
+
+    private var nativeConnectors: [ConnectorView] {
+        viewModel.connectors.filter { $0.kind != "remote_mcp" }
+    }
+
+    private var remoteMcpConnectors: [ConnectorView] {
+        viewModel.connectors.filter { $0.kind == "remote_mcp" }
+    }
+
+    private var effectiveRemoteMcpPresets: [RemoteMcpPreset] {
+        if !viewModel.remoteMcpPresets.isEmpty {
+            return viewModel.remoteMcpPresets
+        }
+        return [
+            RemoteMcpPreset(id: "notion", name: "Notion", description: "Pages et bases de données.", defaultUrl: "https://mcp.notion.com/mcp", authHint: "Token d'intégration Notion"),
+            RemoteMcpPreset(id: "github", name: "GitHub", description: "Dépôts, issues et PR.", defaultUrl: "https://api.githubcopilot.com/mcp/", authHint: "Personal Access Token GitHub"),
+            RemoteMcpPreset(id: "linear", name: "Linear", description: "Issues et projets.", defaultUrl: "https://mcp.linear.app/mcp", authHint: "Clé API Linear"),
+            RemoteMcpPreset(id: "slack", name: "Slack", description: "Canaux et messages.", defaultUrl: "https://mcp.slack.com/mcp", authHint: "Token Slack"),
+            RemoteMcpPreset(id: "zapier", name: "Zapier", description: "Automatisations Zapier MCP.", defaultUrl: "https://mcp.zapier.com/api/mcp/mcp", authHint: "Clé Bearer MCP Zapier"),
+            RemoteMcpPreset(id: "custom", name: "Personnalisé", description: "Serveur MCP Streamable HTTP.", defaultUrl: "https://", authHint: "Bearer token optionnel")
+        ]
+    }
+
+    private var selectedMcpPreset: RemoteMcpPreset? {
+        effectiveRemoteMcpPresets.first(where: { $0.id == selectedMcpPresetId })
+    }
+
     private var gpm: GpmExtensionConfig { viewModel.gpmConfig }
     private var synced: Bool { gpm.passwordsSyncEnabled ?? false }
     private var gpmFullyActive: Bool { gpm.enabled && gpm.googleConnected && synced }
@@ -38,12 +71,12 @@ struct ExtensionsSheet: View {
 
                 // MARK: - Agent-Agnostic Native API Connectors
                 Section {
-                    if viewModel.connectors.isEmpty {
+                    if nativeConnectors.isEmpty {
                         Text("Chargement des connecteurs de ta VM…")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(viewModel.connectors) { connector in
+                        ForEach(nativeConnectors) { connector in
                             switch connector.id {
                             case "google_workspace":
                                 googleWorkspaceRow(connector)
@@ -58,6 +91,90 @@ struct ExtensionsSheet: View {
                     Text("Connecteurs natifs (API)")
                 } footer: {
                     Text("Partagés avec tous les agents ACP (AGY, Claude, Codex, OpenCode). Les jetons restent chiffrés sur ta VM.")
+                }
+
+                // MARK: - Remote MCP Servers
+                Section {
+                    ForEach(remoteMcpConnectors) { connector in
+                        remoteMcpConnectorRow(connector)
+                    }
+
+                    DisclosureGroup("+ Connecter un serveur MCP", isExpanded: $showRemoteMcpForm) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Picker("Catalogue", selection: $selectedMcpPresetId) {
+                                ForEach(effectiveRemoteMcpPresets) { preset in
+                                    Text(preset.name).tag(preset.id)
+                                }
+                            }
+                            .onChange(of: selectedMcpPresetId) { _, nextId in
+                                if let preset = effectiveRemoteMcpPresets.first(where: { $0.id == nextId }) {
+                                    remoteMcpName = preset.id == "custom" ? "" : preset.name
+                                    remoteMcpUrl = preset.defaultUrl
+                                }
+                            }
+
+                            if let preset = selectedMcpPreset, !preset.description.isEmpty {
+                                Text(preset.description)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            TextField("Nom du serveur (ex: Notion)", text: $remoteMcpName)
+                            TextField("URL HTTPS du serveur MCP", text: $remoteMcpUrl)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            SecureField(selectedMcpPreset?.authHint ?? "Jeton Bearer (optionnel)", text: $remoteMcpToken)
+
+                            Picker("Autonomie Sentinel", selection: $remoteMcpAutonomy) {
+                                Text("Lecture seule").tag("readonly")
+                                Text("Valider écriture").tag("ask_before_write")
+                                Text("Autonome").tag("autonomous")
+                            }
+                            .pickerStyle(.segmented)
+
+                            Button {
+                                let nameToSave = remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let urlToSave = remoteMcpUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let tokenToSave = remoteMcpToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let autonomyToSave = remoteMcpAutonomy
+                                Task {
+                                    let ok = await viewModel.addRemoteMcpConnector(
+                                        name: nameToSave,
+                                        url: urlToSave,
+                                        authToken: tokenToSave.isEmpty ? nil : tokenToSave,
+                                        autonomy: autonomyToSave
+                                    )
+                                    if ok {
+                                        remoteMcpToken = ""
+                                        showRemoteMcpForm = false
+                                    }
+                                }
+                            } label: {
+                                if viewModel.isBusyConnector {
+                                    ProgressView().frame(maxWidth: .infinity)
+                                } else {
+                                    Text("Connecter le serveur MCP")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(RuzuTheme.jade)
+                            .disabled(
+                                viewModel.isBusyConnector ||
+                                remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                !isValidRemoteMcpUrl(remoteMcpUrl)
+                            )
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.subheadline)
+                } header: {
+                    Text("Serveurs MCP distants")
+                } footer: {
+                    Text("Notion, GitHub, Linear, Slack, Zapier ou tout serveur MCP HTTPS. Les écritures sont protégées par Sentinel et chaque appel est journalisé.")
                 }
 
                 // MARK: - Password Managers
@@ -179,6 +296,7 @@ struct ExtensionsSheet: View {
                 Button("Déconnecter", role: .destructive) {
                     Task { await viewModel.disconnectConnector(id: connector.id) }
                 }
+                .buttonStyle(.borderless)
                 .font(.caption)
             } else {
                 Button {
@@ -255,6 +373,7 @@ struct ExtensionsSheet: View {
                 Button("Déconnecter", role: .destructive) {
                     Task { await viewModel.disconnectConnector(id: connector.id) }
                 }
+                .buttonStyle(.borderless)
                 .font(.caption)
             } else {
                 DisclosureGroup("Configurer une boîte email", isExpanded: $showEmailForm) {
@@ -320,6 +439,59 @@ struct ExtensionsSheet: View {
     }
 
     @ViewBuilder
+    private func remoteMcpConnectorRow(_ connector: ConnectorView) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "network")
+                    .foregroundStyle(connector.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(connector.displayName).font(.headline)
+                        Text("\(connector.toolsCount) outil\(connector.toolsCount > 1 ? "s" : "")")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RuzuTheme.positiveTint)
+                            .foregroundStyle(RuzuTheme.jade)
+                            .clipShape(Capsule())
+                    }
+                    Text(connector.remoteUrl ?? connector.accountLabel ?? connector.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { connector.enabled },
+                    set: { val in Task { await viewModel.updateConnector(id: connector.id, enabled: val) } }
+                ))
+                .labelsHidden()
+            }
+
+            autonomyPicker(connector)
+
+            HStack {
+                Button {
+                    Task { await viewModel.refreshRemoteMcpConnector(id: connector.id) }
+                } label: {
+                    Label("Actualiser outils", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isBusyConnector)
+
+                Spacer()
+
+                Button("Déconnecter", role: .destructive) {
+                    Task { await viewModel.disconnectConnector(id: connector.id) }
+                }
+                .buttonStyle(.borderless)
+            }
+            .font(.caption)
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
     private func builtinConnectorRow(_ connector: ConnectorView) -> some View {
         HStack {
             Image(systemName: "bolt.fill")
@@ -350,6 +522,17 @@ struct ExtensionsSheet: View {
             Text("Autonome").tag("autonomous")
         }
         .pickerStyle(.segmented)
+    }
+
+    private func isValidRemoteMcpUrl(_ raw: String) -> Bool {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.lowercased().hasPrefix("https://"),
+              let comps = URLComponents(string: clean),
+              let host = comps.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
     }
 
     private var statusLine: String {

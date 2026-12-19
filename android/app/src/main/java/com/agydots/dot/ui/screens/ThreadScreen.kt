@@ -37,22 +37,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -100,6 +104,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.ImageAttachment
 import com.agydots.dot.data.ToolEventRecord
@@ -121,6 +126,7 @@ import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeTint
 import com.agydots.dot.ui.theme.RuzuLine
 import com.agydots.dot.ui.theme.RuzuOnInk
+import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
 import kotlinx.coroutines.delay
@@ -130,12 +136,18 @@ import kotlinx.coroutines.delay
 fun ThreadScreen(
     state: DotUiState,
     draftText: String,
+    speakingMessageId: Long? = null,
     onDraftChange: (String) -> Unit,
     onSend: (String) -> Unit,
     onCancelRun: () -> Unit,
     onPickImage: () -> Unit,
     onVoiceInput: () -> Unit,
+    onToggleAutoRead: () -> Unit = {},
+    onToggleSpeakMessage: (ChatMessage) -> Unit = {},
+    onStopSpeaking: () -> Unit = {},
+    onOpenArtifact: (ArtifactRecord) -> Unit = {},
     onRemovePendingImage: (Int) -> Unit,
+    onOpenThreads: () -> Unit = {},
     onOpenLiveBrowser: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenMemoryActivity: () -> Unit,
@@ -172,6 +184,10 @@ fun ThreadScreen(
         val externalConnectors = state.connectors.count { it.id != "web_fetch" && it.connected && it.enabled }
         externalConnectors + state.connectedSites.size
     }
+    val activeThread = remember(state.threads, state.activeThreadId) {
+        state.threads.firstOrNull { it.id == state.activeThreadId }
+    }
+    val memoryFilesCount = state.memories.size + state.artifacts.size
 
     Scaffold(
         containerColor = DotBg,
@@ -183,7 +199,13 @@ fun ThreadScreen(
                     titleContentColor = DotText
                 ),
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenThreads)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
                         val indicatorColor = when {
                             state.config.isDemoMode -> DotEmerald
                             state.wsState == WsConnectionState.CONNECTED && state.health?.acpReady == true -> DotEmerald
@@ -193,29 +215,38 @@ fun ThreadScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(indicatorColor)
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                "Ruzu",
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = RuzuTextHi
-                            )
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Ruzu",
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = RuzuTextHi,
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Icon(
+                                    Icons.Rounded.ExpandMore,
+                                    contentDescription = "Fils et objectifs",
+                                    tint = DotTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            val threadTitle = activeThread?.title?.takeIf { it.isNotBlank() } ?: "Fil principal"
                             val subtitle = when {
-                                state.config.isDemoMode -> "Démo interactive"
-                                state.wsState == WsConnectionState.CONNECTING -> "Connexion…"
-                                state.wsState == WsConnectionState.DISCONNECTED -> "Hors ligne"
-                                state.health?.acpReady == true -> "En ligne"
-                                else -> "Initialisation…"
+                                state.wsState == WsConnectionState.CONNECTING && !state.config.isDemoMode -> "Connexion…"
+                                state.wsState == WsConnectionState.DISCONNECTED && !state.config.isDemoMode -> "Hors ligne"
+                                else -> threadTitle
                             }
                             Text(
                                 subtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = DotTextMuted,
+                                color = if (activeThread?.kind == "goal") DotAmber else DotTextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -258,21 +289,21 @@ fun ThreadScreen(
                     IconButton(onClick = onOpenMemoryActivity) {
                         BadgedBox(
                             badge = {
-                                if (state.memories.isNotEmpty()) {
+                                if (memoryFilesCount > 0) {
                                     Badge(
                                         containerColor = DotSurfaceVariant,
                                         contentColor = DotEmerald
                                     ) {
-                                        Text("${state.memories.size}", fontWeight = FontWeight.SemiBold)
+                                        Text("$memoryFilesCount", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         ) {
-                            Icon(Icons.Rounded.Psychology, contentDescription = "Mémoire et activité")
+                            Icon(Icons.Rounded.Psychology, contentDescription = "Mémoire, activité et fichiers")
                         }
                     }
                     IconButton(onClick = onOpenRoutines) {
-                        Icon(Icons.Rounded.Schedule, contentDescription = "Routines")
+                        Icon(Icons.Rounded.Schedule, contentDescription = "Veille et routines")
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Réglages")
@@ -286,10 +317,14 @@ fun ThreadScreen(
                 onDraftChange = onDraftChange,
                 pendingImages = state.pendingImages,
                 isSending = state.isSending,
+                autoReadAloud = state.autoReadAloud,
+                isSpeaking = speakingMessageId != null,
                 onSend = { sendAndDismissKeyboard(draftText) },
                 onCancelRun = onCancelRun,
                 onPickImage = onPickImage,
                 onVoiceInput = onVoiceInput,
+                onToggleAutoRead = onToggleAutoRead,
+                onStopSpeaking = onStopSpeaking,
                 onRemovePendingImage = onRemovePendingImage
             )
         }
@@ -343,28 +378,34 @@ fun ThreadScreen(
                         labelColor = RuzuTextHi
                     )
                     AssistChip(
+                        onClick = onOpenThreads,
+                        colors = chipColors,
+                        border = BorderStroke(1.dp, DotBorder),
+                        label = { Text("Fils & Objectifs", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
                         onClick = { sendAndDismissKeyboard("Envoie un mail de test") },
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
                         label = { Text("Mail Sentinel", style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
-                        onClick = { sendAndDismissKeyboard("Connecte-moi à ElevenLabs") },
+                        onClick = onOpenRoutines,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Login ElevenLabs", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Veille proactive", style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
                         onClick = onOpenMemoryActivity,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Mémoire & Activité", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Mémoire & Fichiers", style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
                         onClick = onOpenExtensions,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Bouclier", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Connecteurs MCP", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -387,6 +428,9 @@ fun ThreadScreen(
                         } else {
                             AssistantMessageCard(
                                 msg = msg,
+                                isSpeaking = speakingMessageId == msg.id,
+                                onToggleSpeak = { onToggleSpeakMessage(msg) },
+                                onOpenArtifact = onOpenArtifact,
                                 onOpenLiveBrowser = onOpenLiveBrowser
                             )
                         }
@@ -488,6 +532,9 @@ private fun UserMessageBubble(msg: ChatMessage) {
 @Composable
 private fun AssistantMessageCard(
     msg: ChatMessage,
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit,
+    onOpenArtifact: (ArtifactRecord) -> Unit,
     onOpenLiveBrowser: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -529,6 +576,48 @@ private fun AssistantMessageCard(
             }
 
             MarkdownText(text = msg.text)
+
+            if (msg.artifacts.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    msg.artifacts.forEach { artifact ->
+                        Surface(
+                            onClick = { onOpenArtifact(artifact) },
+                            color = DotSurfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = DotEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = artifact.title.ifBlank { artifact.filename },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = RuzuTextHi,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Ouvrir",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DotEmerald
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (msg.toolEvents.isNotEmpty()) {
                 val distinctTools = remember(msg.toolEvents) {
@@ -629,13 +718,34 @@ private fun AssistantMessageCard(
                 }
             }
 
-            // Subtle Copy & Share actions
+            // Subtle Listen, Copy & Share actions
             if (msg.text.isNotBlank()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onToggleSpeak)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            if (isSpeaking) Icons.Rounded.StopCircle else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (isSpeaking) "Arrêter la lecture" else "Écouter",
+                            tint = if (isSpeaking) DotEmerald else DotTextMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isSpeaking) "Arrêter" else "Écouter",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSpeaking) DotEmerald else DotTextMuted
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -770,6 +880,14 @@ private fun humanToolAction(tool: ToolEventRecord, finished: Boolean): String {
             if (finished) "Souvenir oublié" else "Mise à jour de ta mémoire…"
         n.contains("memory_") ->
             if (finished) "Mémoire consultée" else "Consultation de ta mémoire…"
+        n.contains("artifact_") ->
+            if (finished) "Fichier prêt" else "Préparation du fichier…"
+        n.contains("reminder_") ->
+            if (finished) "Rappel programmé" else "Programmation du rappel…"
+        n.contains("watcher_") ->
+            if (finished) "Veille mise à jour" else "Vérification de veille…"
+        n.startsWith("mcp_") ->
+            if (finished) "Outil MCP exécuté" else "Appel d'un serveur MCP…"
         n.contains("routine_") ->
             if (finished) "Routine mise à jour" else "Planification de routine…"
         n.contains("vault_") || n.contains("gpm_") || n.contains("ask_user_choice") ->
@@ -788,10 +906,14 @@ private fun ComposerBar(
     onDraftChange: (String) -> Unit,
     pendingImages: List<ImageAttachment>,
     isSending: Boolean,
+    autoReadAloud: Boolean,
+    isSpeaking: Boolean,
     onSend: () -> Unit,
     onCancelRun: () -> Unit,
     onPickImage: () -> Unit,
     onVoiceInput: () -> Unit,
+    onToggleAutoRead: () -> Unit,
+    onStopSpeaking: () -> Unit,
     onRemovePendingImage: (Int) -> Unit
 ) {
     Surface(
@@ -806,6 +928,56 @@ private fun ComposerBar(
         ) {
             HorizontalDivider(thickness = 1.dp, color = RuzuLine)
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                if (autoReadAloud || isSpeaking) {
+                    Surface(
+                        color = RuzuPositiveTint,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = DotEmerald,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (isSpeaking) "Lecture vocale en cours…" else "Mode Voix actif · lecture auto",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DotEmerald,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isSpeaking) {
+                                Text(
+                                    text = "Arrêter",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RuzuTextHi,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(onClick = onStopSpeaking)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (pendingImages.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -833,14 +1005,30 @@ private fun ComposerBar(
 
                 Row(
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    IconButton(onClick = onPickImage) {
+                    IconButton(onClick = onPickImage, modifier = Modifier.size(40.dp)) {
                         Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Image", tint = DotTextMuted)
                     }
-                    IconButton(onClick = onVoiceInput) {
+                    IconButton(onClick = onVoiceInput, modifier = Modifier.size(40.dp)) {
                         Icon(Icons.Rounded.Mic, contentDescription = "Dictée vocale", tint = DotTextMuted)
+                    }
+                    Surface(
+                        onClick = onToggleAutoRead,
+                        color = if (autoReadAloud) RuzuPositiveTint else Color.Transparent,
+                        shape = CircleShape,
+                        border = if (autoReadAloud) BorderStroke(1.dp, DotEmerald.copy(alpha = 0.6f)) else null,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.RecordVoiceOver,
+                                contentDescription = "Mode Voix (lecture auto)",
+                                tint = if (autoReadAloud) DotEmerald else DotTextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     OutlinedTextField(

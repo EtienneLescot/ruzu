@@ -1,5 +1,6 @@
 package com.agydots.dot.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -26,7 +28,9 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +83,17 @@ import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.EmailImapConfigRequest
 import com.agydots.dot.vault.EmailPreset
 import com.agydots.dot.vault.GpmExtensionConfig
+import com.agydots.dot.vault.RemoteMcpConfigRequest
+import com.agydots.dot.vault.RemoteMcpPreset
+
+private val FALLBACK_REMOTE_MCP_PRESETS = listOf(
+    RemoteMcpPreset("notion", "Notion", "Pages et bases Notion", "https://mcp.notion.com/mcp", "Jeton d'intégration Notion"),
+    RemoteMcpPreset("github", "GitHub", "Issues, PR et dépôts", "https://api.githubcopilot.com/mcp/", "Personal Access Token GitHub"),
+    RemoteMcpPreset("linear", "Linear", "Tickets et feuilles de route", "https://mcp.linear.app/mcp", "Clé API Linear"),
+    RemoteMcpPreset("slack", "Slack", "Canaux et messages d'équipe", "https://mcp.slack.com/mcp", "Jeton Slack"),
+    RemoteMcpPreset("zapier", "Zapier", "Automatisations tierces", "https://mcp.zapier.com/api/mcp/mcp", "Clé MCP Zapier"),
+    RemoteMcpPreset("custom", "Personnalisé", "Tout serveur MCP HTTPS", "", "Jeton Bearer optionnel")
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +101,7 @@ fun ExtensionsSheet(
     serverUrl: String,
     connectors: List<ConnectorView>,
     emailPresets: List<EmailPreset>,
+    remoteMcpPresets: List<RemoteMcpPreset>,
     isBusyConnector: Boolean,
     gpmConfig: GpmExtensionConfig,
     isActivatingGpm: Boolean,
@@ -94,6 +110,8 @@ fun ExtensionsSheet(
     onDismiss: () -> Unit,
     onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
     onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
+    onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onRefreshRemoteMcp: (id: String) -> Unit,
     onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
     onDisconnectConnector: (id: String) -> Unit,
     onActivateGpm: () -> Unit,
@@ -160,6 +178,16 @@ fun ExtensionsSheet(
                 }
             }
 
+            val nativeConnectors = remember(connectors) {
+                connectors.filter { it.kind != "remote_mcp" }
+            }
+            val remoteMcpConnectors = remember(connectors) {
+                connectors.filter { it.kind == "remote_mcp" }
+            }
+            val effectiveMcpPresets = remember(remoteMcpPresets) {
+                remoteMcpPresets.ifEmpty { FALLBACK_REMOTE_MCP_PRESETS }
+            }
+
             // ---- Native Agent-Agnostic API Connectors ----
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -175,7 +203,7 @@ fun ExtensionsSheet(
                 )
             }
 
-            if (connectors.isEmpty()) {
+            if (nativeConnectors.isEmpty()) {
                 Text(
                     "Chargement des connecteurs de ta VM…",
                     style = MaterialTheme.typography.bodySmall,
@@ -183,7 +211,7 @@ fun ExtensionsSheet(
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    connectors.forEach { connector ->
+                    nativeConnectors.forEach { connector ->
                         when (connector.id) {
                             "google_workspace" -> GoogleWorkspaceConnectorCard(
                                 connector = connector,
@@ -211,6 +239,20 @@ fun ExtensionsSheet(
                     }
                 }
             }
+
+            HorizontalDivider(color = DotBorder)
+
+            // ---- Remote MCP Connectors Ecosystem ----
+            RemoteMcpSection(
+                connectors = remoteMcpConnectors,
+                presets = effectiveMcpPresets,
+                isBusy = isBusyConnector,
+                onAddRemoteMcp = onAddRemoteMcp,
+                onRefreshRemoteMcp = onRefreshRemoteMcp,
+                onToggleEnabled = { id, enabled -> onUpdateConnector(id, enabled, null) },
+                onSelectAutonomy = { id, autonomy -> onUpdateConnector(id, null, autonomy) },
+                onDisconnect = onDisconnectConnector
+            )
 
             HorizontalDivider(color = DotBorder)
 
@@ -904,6 +946,310 @@ private fun CapabilityChipsRow(capabilities: List<String>) {
                     color = DotTextMuted,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteMcpSection(
+    connectors: List<ConnectorView>,
+    presets: List<RemoteMcpPreset>,
+    isBusy: Boolean,
+    onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onRefreshRemoteMcp: (id: String) -> Unit,
+    onToggleEnabled: (id: String, enabled: Boolean) -> Unit,
+    onSelectAutonomy: (id: String, autonomy: String) -> Unit,
+    onDisconnect: (id: String) -> Unit
+) {
+    var showAddForm by rememberSaveable { mutableStateOf(false) }
+    var selectedPresetId by rememberSaveable { mutableStateOf(presets.firstOrNull()?.id ?: "notion") }
+    var serverName by rememberSaveable { mutableStateOf(presets.firstOrNull()?.name ?: "Notion") }
+    var serverUrl by rememberSaveable { mutableStateOf(presets.firstOrNull()?.defaultUrl ?: "https://mcp.notion.com/mcp") }
+    var authToken by remember { mutableStateOf("") }
+    var autonomy by rememberSaveable { mutableStateOf("ask_before_write") }
+
+    val selectedPreset = remember(presets, selectedPresetId) {
+        presets.firstOrNull { it.id == selectedPresetId }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "Serveurs MCP distants (Notion, GitHub, Linear…)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = DotTextMuted
+            )
+            Text(
+                "Outils distants HTTPS chiffrés sur ta VM et protégés par Sentinel.",
+                style = MaterialTheme.typography.labelSmall,
+                color = DotTextMuted
+            )
+        }
+
+        if (connectors.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                connectors.forEach { connector ->
+                    val toolCount = if (connector.toolsCount > 0) connector.toolsCount else connector.capabilities.size
+                    Surface(
+                        color = DotSurfaceVariant,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (connector.connected && connector.enabled) DotEmerald.copy(alpha = 0.55f) else DotBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Extension,
+                                    contentDescription = null,
+                                    tint = if (connector.enabled) DotEmerald else DotPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            connector.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DotText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            color = RuzuPositiveTint,
+                                            shape = RoundedCornerShape(999.dp)
+                                        ) {
+                                            Text(
+                                                "$toolCount outils",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = DotEmerald,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        connector.remoteUrl ?: connector.accountLabel ?: "Serveur MCP HTTPS",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DotTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Switch(
+                                    checked = connector.enabled,
+                                    onCheckedChange = { onToggleEnabled(connector.id, it) },
+                                    colors = ruzuSwitchColors()
+                                )
+                            }
+
+                            CapabilityChipsRow(connector.capabilities.take(8))
+
+                            AutonomySelectorRow(
+                                selected = connector.autonomy,
+                                onSelect = { onSelectAutonomy(connector.id, it) }
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TextButton(
+                                    onClick = { onRefreshRemoteMcp(connector.id) },
+                                    enabled = !isBusy
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = DotEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "Actualiser outils",
+                                        color = DotEmerald,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onDisconnect(connector.id) },
+                                    enabled = !isBusy
+                                ) {
+                                    Text(
+                                        "Déconnecter",
+                                        color = RuzuAccent,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = { showAddForm = !showAddForm },
+            enabled = !isBusy,
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = RuzuTextHi,
+                disabledContentColor = DotTextMuted
+            ),
+            border = BorderStroke(1.dp, DotBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(
+                if (showAddForm) Icons.Rounded.ExpandLess else Icons.Rounded.Add,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (showAddForm) "Masquer le formulaire MCP" else "Connecter un serveur MCP",
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        AnimatedVisibility(visible = showAddForm) {
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        presets.forEach { preset ->
+                            val active = selectedPresetId == preset.id
+                            Surface(
+                                color = if (active) RuzuPositiveTint else DotSurface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, if (active) DotEmerald else DotBorder),
+                                modifier = Modifier.clickable {
+                                    selectedPresetId = preset.id
+                                    serverName = if (preset.id == "custom") "" else preset.name
+                                    serverUrl = preset.defaultUrl
+                                }
+                            ) {
+                                Text(
+                                    preset.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) DotEmerald else DotTextMuted,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!selectedPreset?.description.isNullOrBlank()) {
+                        Text(
+                            selectedPreset!!.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextMuted
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = serverName,
+                        onValueChange = { serverName = it },
+                        label = { Text("Nom du serveur (ex: Notion)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it },
+                        label = { Text("URL HTTPS du serveur MCP") },
+                        placeholder = { Text("https://mcp.notion.com/mcp", color = DotTextMuted) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = authToken,
+                        onValueChange = { authToken = it },
+                        label = {
+                            Text(
+                                selectedPreset?.authHint?.takeIf { it.isNotBlank() }
+                                    ?: "Jeton Bearer (optionnel)"
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    AutonomySelectorRow(
+                        selected = autonomy,
+                        onSelect = { autonomy = it }
+                    )
+
+                    val canSubmit = !isBusy &&
+                        serverName.trim().isNotEmpty() &&
+                        serverUrl.trim().startsWith("https://", ignoreCase = true)
+
+                    Button(
+                        onClick = {
+                            if (canSubmit) {
+                                onAddRemoteMcp(
+                                    RemoteMcpConfigRequest(
+                                        name = serverName.trim(),
+                                        url = serverUrl.trim(),
+                                        authToken = authToken.trim().ifEmpty { null },
+                                        autonomy = autonomy
+                                    )
+                                )
+                                authToken = ""
+                                showAddForm = false
+                            }
+                        },
+                        enabled = canSubmit,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurface,
+                            disabledContentColor = DotTextMuted
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = RuzuOnInk
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Connecter le serveur MCP", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

@@ -61,9 +61,14 @@ export class AcpClient {
   private rl: readline.Interface | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
-  private acpSessionId: string | null = null;
+  private loadedSessions = new Map<string, string>();
+  private sessionInitPromises = new Map<string, Promise<string>>();
+  private sessionsNeedingSystemPrompt = new Set<string>();
+  private activeSessionId: string | null = null;
+  private runtimeCommand?: string;
+  private runtimeArgs?: string[];
   private initialized = false;
-  private needsSystemPrompt = false;
+  private initPromise: Promise<void> | null = null;
   private turnQueue: Promise<void> = Promise.resolve();
   private activeCallbacks: PromptCallbacks | null = null;
   private activeTools = new Map<string, ToolEventRecord>();
@@ -81,27 +86,38 @@ export class AcpClient {
       args?: string[];
       requestTimeoutMs?: number;
     }
-  ) {
-    this.acpSessionId = this.db.getAcpSessionId("main");
-  }
+  ) {}
 
   get isReady(): boolean {
-    return Boolean(this.proc && !this.proc.killed && this.initialized && this.acpSessionId);
+    return Boolean(this.proc && !this.proc.killed && this.initialized && this.loadedSessions.size > 0);
   }
 
   get currentSessionId(): string | null {
-    return this.acpSessionId;
+    return this.loadedSessions.get("main") ?? this.db.getAcpSessionId("main");
   }
 
   private get command(): string {
-    return process.env.AGY_COMMAND || this.opts.command || "/home/node/.local/bin/agy";
+    return this.runtimeCommand || process.env.AGY_COMMAND || this.opts.command || "/home/node/.local/bin/agy";
   }
 
   private get args(): string[] {
+    if (this.runtimeArgs) {
+      return this.runtimeArgs;
+    }
     if (process.env.AGY_ARGS) {
       return JSON.parse(process.env.AGY_ARGS) as string[];
     }
     return this.opts.args || ["acp", "--sandbox", "--dangerously-skip-permissions"];
+  }
+
+  async configureEngine(command: string, args: string[]): Promise<void> {
+    this.runtimeCommand = command;
+    this.runtimeArgs = args;
+    const prevProc = this.proc;
+    this.resetProcessState("engine switched");
+    if (prevProc && !prevProc.killed) {
+      prevProc.kill("SIGTERM");
+    }
   }
 
   /**
@@ -139,6 +155,11 @@ export class AcpClient {
 
   private resetProcessState(reason: string): void {
     this.initialized = false;
+    this.initPromise = null;
+    this.loadedSessions.clear();
+    this.sessionInitPromises.clear();
+    this.sessionsNeedingSystemPrompt.clear();
+    this.activeSessionId = null;
     this.rl?.close();
     this.rl = null;
     this.proc = null;
@@ -265,120 +286,188 @@ export class AcpClient {
     });
   }
 
-  async ensureReady(): Promise<void> {
-    if (this.isReady) return;
+  private async ensureProcessInitialized(): Promise<void> {
+    if (this.proc && !this.proc.killed && this.initialized) return;
     if (this.closed) throw new Error("AcpClient is closed");
+    if (this.initPromise) {
+      return await this.initPromise;
+    }
 
-    fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
-    this.proc = spawn(this.command, this.args, {
-      cwd: this.opts.workspaceDir,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
-    });
+    const doInit = async (): Promise<void> => {
+      fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
+      const spawned = spawn(this.command, this.args, {
+        cwd: this.opts.workspaceDir,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: process.env,
+      });
+      this.proc = spawned;
 
-    this.stderrTail = "";
-    this.proc.stderr.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-2000);
-    });
-    this.proc.on("error", (err) => {
-      this.resetProcessState(`spawn error=${err.message}`);
-    });
-    this.proc.on("exit", (code, signal) => {
-      this.resetProcessState(`code=${code} signal=${signal} stderr=${this.stderrTail.slice(-300)}`);
-    });
+      this.stderrTail = "";
+      spawned.stderr.on("data", (chunk: Buffer) => {
+        this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-2000);
+      });
+      spawned.on("error", (err) => {
+        if (this.proc === spawned) {
+          this.resetProcessState(`spawn error=${err.message}`);
+        }
+      });
+      spawned.on("exit", (code, signal) => {
+        if (this.proc === spawned) {
+          this.resetProcessState(`code=${code} signal=${signal} stderr=${this.stderrTail.slice(-300)}`);
+        }
+      });
 
-    this.rl = readline.createInterface({ input: this.proc.stdout });
-    this.rl.on("line", (line) => this.handleLine(line));
+      this.rl = readline.createInterface({ input: spawned.stdout });
+      this.rl.on("line", (line) => {
+        if (this.proc === spawned) this.handleLine(line);
+      });
 
-    await this.sendRequest("initialize", { protocolVersion: 1, clientCapabilities: {} }, 30_000);
-    this.initialized = true;
-
-    const mcpServers = this.getAcpMcpServers();
-    const savedId = this.acpSessionId || this.db.getAcpSessionId("main");
-    if (savedId) {
-      try {
-        await this.sendRequest(
-          "session/load",
-          { sessionId: savedId, cwd: this.opts.workspaceDir, mcpServers },
-          30_000
-        );
-        this.acpSessionId = savedId;
-        this.needsSystemPrompt = false;
-        return;
-      } catch {
-        this.acpSessionId = null;
+      await this.sendRequest("initialize", { protocolVersion: 1, clientCapabilities: {} }, 30_000);
+      if (this.proc !== spawned || this.closed) {
+        if (!spawned.killed) spawned.kill("SIGTERM");
+        throw new Error("ACP process superseded during initialize");
       }
-    }
+      this.initialized = true;
+    };
 
-    const created = await this.sendRequest<{ sessionId?: string }>(
-      "session/new",
-      { cwd: this.opts.workspaceDir, mcpServers },
-      30_000
-    );
-    if (!created?.sessionId) {
-      throw new Error("ACP session/new returned no sessionId");
-    }
-    this.acpSessionId = created.sessionId;
-    this.db.setAcpSessionId(this.acpSessionId, "main");
-    this.needsSystemPrompt = true;
+    const p = doInit().finally(() => {
+      if (this.initPromise === p) {
+        this.initPromise = null;
+      }
+    });
+    this.initPromise = p;
+    return await p;
   }
 
-  async resetSession(): Promise<void> {
-    this.acpSessionId = null;
-    this.needsSystemPrompt = false;
-    this.db.clearThread("main");
-    if (this.proc && !this.proc.killed) {
+  private async ensureThreadSession(threadId = "main"): Promise<string> {
+    const tid = (threadId || "main").trim() || "main";
+    await this.ensureProcessInitialized();
+
+    const loaded = this.loadedSessions.get(tid);
+    if (loaded) {
+      return loaded;
+    }
+
+    const inflight = this.sessionInitPromises.get(tid);
+    if (inflight) {
+      return await inflight;
+    }
+
+    const createOrLoad = async (): Promise<string> => {
+      const mcpServers = this.getAcpMcpServers();
+      const savedId = this.db.getAcpSessionId(tid);
+      if (savedId) {
+        try {
+          await this.sendRequest(
+            "session/load",
+            { sessionId: savedId, cwd: this.opts.workspaceDir, mcpServers },
+            30_000
+          );
+          this.loadedSessions.set(tid, savedId);
+          return savedId;
+        } catch {
+          // Saved session could not be loaded (e.g. engine switch or expired session) -> create new
+        }
+      }
+
+      const created = await this.sendRequest<{ sessionId?: string }>(
+        "session/new",
+        { cwd: this.opts.workspaceDir, mcpServers },
+        30_000
+      );
+      if (!created?.sessionId) {
+        throw new Error("ACP session/new returned no sessionId");
+      }
+      this.loadedSessions.set(tid, created.sessionId);
+      this.db.setAcpSessionId(created.sessionId, tid);
+      this.sessionsNeedingSystemPrompt.add(tid);
+      return created.sessionId;
+    };
+
+    const sp = createOrLoad().finally(() => {
+      if (this.sessionInitPromises.get(tid) === sp) {
+        this.sessionInitPromises.delete(tid);
+      }
+    });
+    this.sessionInitPromises.set(tid, sp);
+    return await sp;
+  }
+
+  async ensureReady(threadId = "main"): Promise<void> {
+    await this.ensureThreadSession(threadId);
+  }
+
+  async resetSession(threadId = "main"): Promise<void> {
+    const tid = (threadId || "main").trim() || "main";
+    this.loadedSessions.delete(tid);
+    this.sessionsNeedingSystemPrompt.delete(tid);
+    this.db.clearThread(tid);
+    const sysKey = tid === "main" ? "system_prompt_hash" : `system_prompt_hash:${tid}`;
+    const memKey = tid === "main" ? "memory_snapshot_hash" : `memory_snapshot_hash:${tid}`;
+    this.db.deleteMeta(sysKey);
+    this.db.deleteMeta(memKey);
+    if (tid === "main" && this.proc && !this.proc.killed) {
       this.proc.kill("SIGTERM");
     }
   }
 
   async cancel(): Promise<void> {
-    if (!this.proc || !this.acpSessionId) return;
+    const targetSessionId = this.activeSessionId || this.loadedSessions.get("main");
+    if (!this.proc || !targetSessionId) return;
     this.proc.stdin.write(
       JSON.stringify({
         jsonrpc: "2.0",
         id: this.nextId++,
         method: "session/cancel",
-        params: { sessionId: this.acpSessionId },
+        params: { sessionId: targetSessionId },
       }) + "\n"
     );
   }
 
   prompt(
-    input: { text: string; images?: ImageAttachment[] },
+    input: { text: string; images?: ImageAttachment[]; threadId?: string },
     callbacks?: PromptCallbacks
   ): Promise<PromptResult> {
     const run = async (): Promise<PromptResult> => {
-      await this.ensureReady();
+      const threadId = (input.threadId || "main").trim() || "main";
+      const sessionId = await this.ensureThreadSession(threadId);
+      this.activeSessionId = sessionId;
 
       let fullText = input.text;
       const sys = this.readSystemPrompt();
       const sysHash = sys ? this.computeSystemPromptHash(sys) : "";
-      const lastHash = sys ? this.db.getMeta("system_prompt_hash") : null;
+      const sysMetaKey = threadId === "main" ? "system_prompt_hash" : `system_prompt_hash:${threadId}`;
+      const memMetaKey = threadId === "main" ? "memory_snapshot_hash" : `memory_snapshot_hash:${threadId}`;
+      const lastHash = sys ? this.db.getMeta(sysMetaKey) : null;
 
       const memories = this.db.listMemories(40);
       const memoryBlock = memories.length
         ? memories.map((m) => `- [${m.category}] ${m.content}`).join("\n")
         : "";
       const memHash = this.computeSystemPromptHash(memoryBlock);
-      const lastMemHash = this.db.getMeta("memory_snapshot_hash");
+      const lastMemHash = this.db.getMeta(memMetaKey);
 
+      const needsSys = this.sessionsNeedingSystemPrompt.has(threadId);
       const prefixParts: string[] = [];
-      if (sys && (this.needsSystemPrompt || lastHash !== sysHash)) {
+      if (sys && (needsSys || lastHash !== sysHash)) {
         prefixParts.push(`[Instructions système]\n${sys}`);
-        this.needsSystemPrompt = false;
-        this.db.setMeta("system_prompt_hash", sysHash);
+        this.sessionsNeedingSystemPrompt.delete(threadId);
+        this.db.setMeta(sysMetaKey, sysHash);
+        const threadRecord = this.db.getThread(threadId);
+        if (threadRecord && threadRecord.kind === "goal" && threadRecord.goalSummary) {
+          prefixParts.push(`[Objectif autonome du fil : ${threadRecord.title}]\n${threadRecord.goalSummary}`);
+        }
         if (memoryBlock) {
           prefixParts.push(`[Mémoire utilisateur persistante]\n${memoryBlock}`);
         }
-        this.db.setMeta("memory_snapshot_hash", memHash);
+        this.db.setMeta(memMetaKey, memHash);
       } else if (lastMemHash !== memHash) {
         prefixParts.push(
           memoryBlock
             ? `[Mise à jour de la mémoire utilisateur]\n${memoryBlock}`
             : `[Mise à jour de la mémoire utilisateur]\n(Aucune mémoire enregistrée.)`
         );
-        this.db.setMeta("memory_snapshot_hash", memHash);
+        this.db.setMeta(memMetaKey, memHash);
       }
 
       if (prefixParts.length > 0) {
@@ -399,7 +488,7 @@ export class AcpClient {
 
       try {
         const res = await this.sendRequest<{ stopReason?: string }>("session/prompt", {
-          sessionId: this.acpSessionId!,
+          sessionId,
           prompt: contentBlocks,
         });
 
@@ -420,6 +509,7 @@ export class AcpClient {
         };
       } finally {
         this.activeCallbacks = null;
+        this.activeSessionId = null;
       }
     };
 
@@ -433,10 +523,10 @@ export class AcpClient {
 
   close(): void {
     this.closed = true;
-    this.rl?.close();
-    if (this.proc && !this.proc.killed) {
-      this.proc.kill("SIGTERM");
-    }
+    const prevProc = this.proc;
     this.resetProcessState("client closed");
+    if (prevProc && !prevProc.killed) {
+      prevProc.kill("SIGTERM");
+    }
   }
 }

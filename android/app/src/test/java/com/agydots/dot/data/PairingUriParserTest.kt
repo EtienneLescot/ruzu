@@ -17,10 +17,10 @@ class PairingUriParserTest {
 
     @Test
     fun parsesTailscaleWithPort() {
-        val raw = "ruzu://pair?u=https%3A%2F%2Fdesktop-p9n59g5.tail7f967f.ts.net%3A8444%2F&t=tok999"
+        val raw = "ruzu://pair?u=https%3A%2F%2Fmy-vm.tail12345.ts.net%3A8444%2F&t=tok999"
         val parsed = PairingUriParser.parse(raw)
         assertNotNull(parsed)
-        assertEquals("https://desktop-p9n59g5.tail7f967f.ts.net:8444", parsed?.serverUrl)
+        assertEquals("https://my-vm.tail12345.ts.net:8444", parsed?.serverUrl)
         assertEquals("tok999", parsed?.bootstrapToken)
     }
 

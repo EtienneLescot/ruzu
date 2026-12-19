@@ -78,17 +78,19 @@ public final class HubClient: @unchecked Sendable {
         return try JSONDecoder().decode(PairExchangeResponse.self, from: data)
     }
 
-    public func getMessages() async throws -> [ChatMessage] {
-        let resp: MessagesResponse = try await requestJson("/api/messages", method: "GET")
+    public func getMessages(threadId: String = "main") async throws -> [ChatMessage] {
+        let encoded = encodeQueryValue(threadId)
+        let resp: MessagesResponse = try await requestJson("/api/messages?threadId=\(encoded)", method: "GET")
         return resp.messages
     }
 
-    public func resetThread() async throws {
-        try await requestEmpty("/api/messages", method: "DELETE")
+    public func resetThread(threadId: String = "main") async throws {
+        let encoded = encodeQueryValue(threadId)
+        try await requestEmpty("/api/messages?threadId=\(encoded)", method: "DELETE")
     }
 
-    public func sendMessage(text: String, images: [ImageAttachment]) async throws -> SendMessageResponse {
-        let payload = SendMessageRequest(text: text, images: images)
+    public func sendMessage(text: String, images: [ImageAttachment], threadId: String = "main") async throws -> SendMessageResponse {
+        let payload = SendMessageRequest(text: text, images: images, threadId: threadId)
         let body = try JSONEncoder().encode(payload)
         return try await requestJson("/api/messages", method: "POST", body: body)
     }
@@ -97,8 +99,38 @@ public final class HubClient: @unchecked Sendable {
         try await requestEmpty("/api/cancel", method: "POST", body: Data("{}".utf8))
     }
 
-    public func notifyTakeoverDone() async throws -> SendMessageResponse {
-        try await requestJson("/api/takeover/done", method: "POST", body: Data("{}".utf8))
+    public func notifyTakeoverDone(threadId: String = "main") async throws -> SendMessageResponse {
+        let body = try JSONSerialization.data(withJSONObject: ["threadId": threadId])
+        return try await requestJson("/api/takeover/done", method: "POST", body: body)
+    }
+
+    // MARK: - Multi-Thread & Goals
+
+    public func getThreads() async throws -> [ThreadRecord] {
+        let resp: ThreadsResponse = try await requestJson("/api/threads", method: "GET")
+        return resp.threads
+    }
+
+    public func createThread(title: String, kind: String = "chat", goalSummary: String? = nil) async throws -> ThreadMutationResponse {
+        let cleanGoal = goalSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = CreateThreadRequest(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind,
+            goalSummary: (cleanGoal?.isEmpty ?? true) ? nil : cleanGoal
+        )
+        let body = try JSONEncoder().encode(payload)
+        return try await requestJson("/api/threads", method: "POST", body: body)
+    }
+
+    public func patchThread(id: String, patch: PatchThreadRequest) async throws -> ThreadMutationResponse {
+        let encoded = encodePathSegment(id)
+        let body = try JSONEncoder().encode(patch)
+        return try await requestJson("/api/threads/\(encoded)", method: "PATCH", body: body)
+    }
+
+    public func deleteThread(id: String) async throws -> ThreadMutationResponse {
+        let encoded = encodePathSegment(id)
+        return try await requestJson("/api/threads/\(encoded)", method: "DELETE")
     }
 
     public func getBrowserTabs() async throws -> [BrowserTab] {
@@ -111,9 +143,31 @@ public final class HubClient: @unchecked Sendable {
         return resp.routines
     }
 
-    public func createRoutine(name: String, cron: String, prompt: String) async throws -> RoutineRecord {
-        let dict: [String: Any] = ["name": name, "cron": cron, "prompt": prompt, "enabled": true]
-        let body = try JSONSerialization.data(withJSONObject: dict)
+    public func getRoutinePresets() async throws -> [RoutinePreset] {
+        let resp: RoutinePresetsResponse = try await requestJson("/api/routines/presets", method: "GET")
+        return resp.presets
+    }
+
+    public func createRoutine(
+        name: String,
+        cron: String,
+        prompt: String,
+        kind: String = "recurring",
+        runAt: Int64? = nil,
+        notifyOnlyIfRelevant: Bool = false,
+        threadId: String = "main"
+    ) async throws -> RoutineRecord {
+        let payload = CreateRoutineRequest(
+            name: name,
+            cron: cron,
+            prompt: prompt,
+            enabled: true,
+            kind: kind,
+            runAt: runAt,
+            notifyOnlyIfRelevant: notifyOnlyIfRelevant,
+            threadId: threadId
+        )
+        let body = try JSONEncoder().encode(payload)
         let resp: RoutineSingleResponse = try await requestJson("/api/routines", method: "POST", body: body)
         return resp.routine
     }
@@ -285,6 +339,63 @@ public final class HubClient: @unchecked Sendable {
         return try await requestJson("/api/connectors/email/configure", method: "POST", body: body)
     }
 
+    public func addRemoteMcpConnector(_ request: AddRemoteMcpRequest) async throws -> ConnectorMutationResponse {
+        let body = try JSONEncoder().encode(request)
+        return try await requestJson("/api/connectors/remote-mcp", method: "POST", body: body)
+    }
+
+    public func refreshRemoteMcpConnector(id: String) async throws -> ConnectorMutationResponse {
+        let encoded = encodePathSegment(id)
+        return try await requestJson("/api/connectors/remote-mcp/\(encoded)/refresh", method: "POST", body: Data("{}".utf8))
+    }
+
+    // MARK: - Artifacts & Files
+
+    public func getArtifacts(threadId: String? = nil) async throws -> [ArtifactRecord] {
+        let path: String
+        if let threadId, !threadId.isEmpty {
+            path = "/api/artifacts?threadId=\(encodeQueryValue(threadId))"
+        } else {
+            path = "/api/artifacts"
+        }
+        let resp: ArtifactsResponse = try await requestJson(path, method: "GET")
+        return resp.artifacts
+    }
+
+    public func downloadArtifactData(id: String) async throws -> Data {
+        let encoded = encodePathSegment(id)
+        let req = try makeRequest("/api/artifacts/\(encoded)/download", method: "GET")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
+        }
+        return data
+    }
+
+    public func deleteArtifact(id: String) async throws -> [ArtifactRecord] {
+        let encoded = encodePathSegment(id)
+        let resp: ArtifactMutationResponse = try await requestJson("/api/artifacts/\(encoded)", method: "DELETE")
+        return resp.artifacts ?? []
+    }
+
+    // MARK: - Multi-ACP Engines
+
+    public func getEngines() async throws -> EnginesResponse {
+        try await requestJson("/api/engines", method: "GET")
+    }
+
+    public func setActiveEngine(id: String) async throws -> SetActiveEngineResponse {
+        let body = try JSONEncoder().encode(SetActiveEngineRequest(id: id))
+        return try await requestJson("/api/engines/active", method: "PATCH", body: body)
+    }
+
     // MARK: - Memory & Activity Audit Trail
 
     public func getMemories() async throws -> [MemoryRecord] {
@@ -386,6 +497,15 @@ public final class HubClient: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private func encodePathSegment(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+    }
+
+    private func encodeQueryValue(_ value: String) -> String {
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
     private func makeRequest(_ path: String, method: String, body: Data? = nil) throws -> URLRequest {

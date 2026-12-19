@@ -9,6 +9,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { AcpClient } from "./acp-client.js";
+import { ArtifactManager } from "./artifacts.js";
 import type {
   CdpAtomicCredentialsFn,
   CdpCheckPostLoginFn,
@@ -22,10 +23,27 @@ import type {
   OpenUrlFn,
 } from "./cdp-injector.js";
 import { ConnectorManager } from "./connectors/manager.js";
-import { HubDatabase, type ConnectorAutonomy, type ImageAttachment, type MemoryCategory, type ToolEventRecord } from "./db.js";
+import type { RemoteMcpClientOptions } from "./connectors/remote-mcp.js";
+import {
+  HubDatabase,
+  type ConnectorAutonomy,
+  type ImageAttachment,
+  type MemoryCategory,
+  type RoutineKind,
+  type ThreadKind,
+  type ThreadStatus,
+  type ToolEventRecord,
+} from "./db.js";
+import {
+  detectAcpEngines,
+  resolveAcpEngineLaunch,
+  VALID_ENGINE_IDS,
+  type AcpEngineId,
+  type EngineDetectorFn,
+} from "./engines.js";
 import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
 import { getPushStatus, sendPushNotification } from "./push.js";
-import { RoutineScheduler } from "./scheduler.js";
+import { ROUTINE_PRESETS, RoutineScheduler } from "./scheduler.js";
 import { normalizeDomain, type SealedVaultEnvelope } from "./vault-crypto.js";
 import { resolveDefaultLoginUrl, VaultManager } from "./vault-manager.js";
 
@@ -56,6 +74,10 @@ export interface HubServerOptions {
   vaultOpenUrl?: OpenUrlFn;
   vaultApprovalTtlMs?: number;
   vaultPasswordTokenTtlMs?: number;
+  routineOnceTickMs?: number;
+  remoteMcpOptions?: RemoteMcpClientOptions;
+  engineDetector?: EngineDetectorFn;
+  sessionApprovalTtlMs?: number;
 }
 
 export interface HubServerHandle {
@@ -65,6 +87,8 @@ export interface HubServerHandle {
   acp: AcpClient;
   scheduler: RoutineScheduler;
   vault: VaultManager;
+  artifacts: ArtifactManager;
+  connectors: ConnectorManager;
   port: number;
   close: () => Promise<void>;
 }
@@ -96,11 +120,22 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       : path.resolve(__dirname, "../config/SYSTEM_PROMPT.md"));
 
   const db = new HubDatabase(dbPath);
+  const savedEngineRaw = db.getMeta("active_acp_engine");
+  let activeEngineId: AcpEngineId =
+    savedEngineRaw && VALID_ENGINE_IDS.has(savedEngineRaw)
+      ? (savedEngineRaw as AcpEngineId)
+      : "agy";
+  const initialLaunch = resolveAcpEngineLaunch(activeEngineId, {
+    customDetector: opts.engineDetector,
+    defaultAgyCommand: opts.acpCommand,
+    defaultAgyArgs: opts.acpArgs,
+  });
+
   const acp = new AcpClient(db, {
     workspaceDir,
     systemPromptPath,
-    command: opts.acpCommand,
-    args: opts.acpArgs,
+    command: initialLaunch.command,
+    args: initialLaunch.args,
   });
 
   const wss = new WebSocketServer({ noServer: true });
@@ -121,15 +156,24 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     ws.send(JSON.stringify({ type: "ready", acpReady: acp.isReady }));
   });
 
+  const artifacts = new ArtifactManager(db, workspaceDir, (threadId) => {
+    broadcast({ type: "artifacts:updated", threadId, artifacts: db.listArtifacts() });
+  });
+
   const scheduler = new RoutineScheduler(
     db,
     acp,
     (msg, routine) => {
-      broadcast({ type: "routine:done", message: msg, routine });
+      broadcast({ type: "routine:done", threadId: msg.thread_id, message: msg, routine });
+      broadcast({ type: "threads:updated", threads: db.listThreads() });
     },
     () => {
       broadcast({ type: "activity:updated", items: db.listActivity(80) });
-    }
+    },
+    () => {
+      broadcast({ type: "routines:updated", routines: db.listRoutines() });
+    },
+    { onceTickMs: opts.routineOnceTickMs }
   );
 
   const vault = new VaultManager(db, cdpTarget, broadcast, {
@@ -166,6 +210,9 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       onActivity: () => {
         broadcast({ type: "activity:updated", items: db.listActivity(80) });
       },
+      artifacts,
+      remoteMcpOptions: opts.remoteMcpOptions,
+      sessionApprovalTtlMs: opts.sessionApprovalTtlMs,
     }
   );
 
@@ -526,35 +573,124 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   });
 
-  app.get("/api/messages", requireAuth, (_req, res) => {
-    res.json({ messages: db.listMessages("main") });
+  // ---- Multi-Thread & Autonomous Goals ----
+
+  app.get("/api/threads", requireAuth, (_req, res) => {
+    res.json({ threads: db.listThreads() });
   });
 
-  app.delete("/api/messages", requireAuth, async (_req, res) => {
-    await acp.resetSession();
-    broadcast({ type: "thread:reset" });
-    res.json({ ok: true });
+  app.post("/api/threads", requireAuth, (req, res) => {
+    const body = (req.body || {}) as {
+      title?: string;
+      kind?: ThreadKind;
+      goalSummary?: string;
+      pinned?: boolean;
+    };
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      res.status(400).json({ error: "title required" });
+      return;
+    }
+    try {
+      const thread = db.createThread({
+        title,
+        kind: body.kind === "goal" ? "goal" : "chat",
+        goalSummary: typeof body.goalSummary === "string" ? body.goalSummary : "",
+        pinned: Boolean(body.pinned),
+      });
+      const threads = db.listThreads();
+      broadcast({ type: "threads:updated", threads });
+      res.status(201).json({ ok: true, thread, threads });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.patch("/api/threads/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const body = (req.body || {}) as Partial<{
+      title: string;
+      status: ThreadStatus;
+      goalSummary: string;
+      pinned: boolean;
+    }>;
+    const thread = db.updateThread(id, body);
+    if (!thread) {
+      res.status(404).json({ error: "Thread not found" });
+      return;
+    }
+    const threads = db.listThreads();
+    broadcast({ type: "threads:updated", threads });
+    res.json({ ok: true, thread, threads });
+  });
+
+  app.delete("/api/threads/:id", requireAuth, async (req, res) => {
+    const id = paramStr(req.params.id);
+    if (id === "main") {
+      await acp.resetSession("main");
+      const threads = db.listThreads();
+      broadcast({ type: "thread:reset", threadId: "main" });
+      broadcast({ type: "threads:updated", threads });
+      res.json({ ok: true, threads });
+      return;
+    }
+    const existing = db.getThread(id);
+    if (!existing) {
+      res.status(404).json({ error: "Thread not found" });
+      return;
+    }
+    await acp.resetSession(id);
+    db.deleteThread(id);
+    const threads = db.listThreads();
+    broadcast({ type: "threads:updated", threads });
+    res.json({ ok: true, threads });
+  });
+
+  app.get("/api/messages", requireAuth, (req, res) => {
+    const threadId =
+      typeof req.query.threadId === "string" && req.query.threadId.trim()
+        ? req.query.threadId.trim()
+        : "main";
+    res.json({ messages: db.listMessages(threadId), threadId });
+  });
+
+  app.delete("/api/messages", requireAuth, async (req, res) => {
+    const threadId =
+      typeof req.query.threadId === "string" && req.query.threadId.trim()
+        ? req.query.threadId.trim()
+        : "main";
+    await acp.resetSession(threadId);
+    broadcast({ type: "thread:reset", threadId });
+    broadcast({ type: "threads:updated", threads: db.listThreads() });
+    res.json({ ok: true, threadId });
   });
 
   async function runChatTurn(
     text: string,
     images?: ImageAttachment[],
-    opts?: { displayText?: string }
+    opts?: { displayText?: string; threadId?: string }
   ): Promise<{
     userMessage: ReturnType<HubDatabase["addMessage"]>;
     assistantMessage: ReturnType<HubDatabase["addMessage"]>;
   }> {
-    const userMessage = db.addMessage({ role: "user", text: opts?.displayText || text, images });
+    const threadId = (opts?.threadId || "main").trim() || "main";
+    const turnStartedAt = Date.now();
+    const userMessage = db.addMessage({
+      threadId,
+      role: "user",
+      text: opts?.displayText || text,
+      images,
+    });
     const runId = crypto.randomUUID();
-    broadcast({ type: "chat:start", runId, userMessage });
+    broadcast({ type: "chat:start", runId, threadId, userMessage });
 
     try {
       const result = await acp.prompt(
-        { text, images },
+        { text, images, threadId },
         {
-          onDelta: (delta) => broadcast({ type: "chat:delta", runId, delta }),
-          onThought: (delta) => broadcast({ type: "chat:thought", runId, delta }),
-          onTool: (tool: ToolEventRecord) => broadcast({ type: "chat:tool", runId, tool }),
+          onDelta: (delta) => broadcast({ type: "chat:delta", runId, threadId, delta }),
+          onThought: (delta) => broadcast({ type: "chat:thought", runId, threadId, delta }),
+          onTool: (tool: ToolEventRecord) => broadcast({ type: "chat:tool", runId, threadId, tool }),
         }
       );
 
@@ -572,42 +708,56 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         }
       }
 
+      const turnArtifacts = db.listArtifactsCreatedSince(threadId, turnStartedAt);
+
       const assistantMessage = db.addMessage({
+        threadId,
         role: "assistant",
         text: result.text || "(Aucune réponse texte)",
         toolEvents: result.toolEvents,
+        artifacts: turnArtifacts,
         browserUrl,
         takeoverRequested: result.takeoverRequested,
       });
 
-      broadcast({ type: "chat:done", runId, message: assistantMessage });
+      broadcast({ type: "chat:done", runId, threadId, message: assistantMessage });
+      broadcast({ type: "threads:updated", threads: db.listThreads() });
 
       if (result.takeoverRequested) {
         void sendPushNotification(db, {
           title: "Ruzu attend ton action",
           body: assistantMessage.text,
-          data: { type: "takeover", browserUrl },
+          data: { type: "takeover", threadId, browserUrl },
         });
       }
 
       return { userMessage, assistantMessage };
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      broadcast({ type: "chat:error", runId, error: errorMsg });
+      broadcast({ type: "chat:error", runId, threadId, error: errorMsg });
       throw err;
     }
   }
 
   app.post("/api/messages", requireAuth, async (req, res) => {
-    const body = (req.body || {}) as { text?: string; images?: ImageAttachment[] };
+    const body = (req.body || {}) as {
+      text?: string;
+      images?: ImageAttachment[];
+      threadId?: string;
+    };
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const images = Array.isArray(body.images) ? body.images : [];
+    const threadId = typeof body.threadId === "string" && body.threadId.trim() ? body.threadId.trim() : "main";
     if (!text && images.length === 0) {
       res.status(400).json({ error: "text or images required" });
       return;
     }
+    if (threadId !== "main" && !db.getThread(threadId)) {
+      res.status(404).json({ error: "Thread not found" });
+      return;
+    }
     try {
-      const result = await runChatTurn(text || "(Image envoyée)", images);
+      const result = await runChatTurn(text || "(Image envoyée)", images, { threadId });
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -619,13 +769,35 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({ ok: true });
   });
 
-  app.post("/api/takeover/done", requireAuth, async (_req, res) => {
+  app.post("/api/takeover/done", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { threadId?: string };
+    const threadId = typeof body.threadId === "string" && body.threadId.trim() ? body.threadId.trim() : "main";
     try {
-      const result = await runChatTurn("C'est bon, j'ai terminé dans le navigateur. Continue.");
+      const result = await runChatTurn("C'est bon, j'ai terminé dans le navigateur. Continue.", undefined, {
+        threadId,
+      });
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  // ---- Proactive Watchers, One-Shot Reminders & Routines ----
+
+  function parseRunAt(raw: unknown): number | null {
+    if (raw === null || raw === undefined || raw === "") return null;
+    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+    if (typeof raw === "string") {
+      const asNum = Number(raw);
+      if (Number.isFinite(asNum) && asNum > 0) return asNum;
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return Number.NaN;
+  }
+
+  app.get("/api/routines/presets", requireAuth, (_req, res) => {
+    res.json({ presets: ROUTINE_PRESETS });
   });
 
   app.get("/api/routines", requireAuth, (_req, res) => {
@@ -638,42 +810,141 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       cron?: string;
       prompt?: string;
       enabled?: boolean;
+      kind?: RoutineKind;
+      run_at?: number | string | null;
+      runAt?: number | string | null;
+      notify_only_if_relevant?: boolean;
+      notifyOnlyIfRelevant?: boolean;
+      thread_id?: string;
+      threadId?: string;
     };
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const expr = typeof body.cron === "string" ? body.cron.trim() : "";
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-    if (!name || !expr || !prompt || !cron.validate(expr)) {
-      res.status(400).json({ error: "Invalid routine (name, valid cron expression, and prompt required)" });
+    const kind: RoutineKind =
+      body.kind === "once" || body.kind === "watcher" ? body.kind : "recurring";
+    const runAtVal = parseRunAt(body.run_at !== undefined ? body.run_at : body.runAt);
+
+    if (!name || !prompt) {
+      res.status(400).json({ error: "Invalid routine (name and prompt required)" });
       return;
     }
+    if (kind === "once") {
+      if (runAtVal === null || Number.isNaN(runAtVal)) {
+        res.status(400).json({ error: "Invalid one-shot reminder (valid run_at timestamp required)" });
+        return;
+      }
+    } else {
+      if (!expr || !cron.validate(expr)) {
+        res.status(400).json({ error: "Invalid routine (name, valid cron expression, and prompt required)" });
+        return;
+      }
+      if (Number.isNaN(runAtVal)) {
+        res.status(400).json({ error: "Invalid run_at value" });
+        return;
+      }
+    }
+
+    const notifyOnly =
+      typeof body.notify_only_if_relevant === "boolean"
+        ? body.notify_only_if_relevant
+        : typeof body.notifyOnlyIfRelevant === "boolean"
+          ? body.notifyOnlyIfRelevant
+          : kind === "watcher";
+    const threadId =
+      typeof body.thread_id === "string" && body.thread_id.trim()
+        ? body.thread_id.trim()
+        : typeof body.threadId === "string" && body.threadId.trim()
+          ? body.threadId.trim()
+          : "main";
+
     const created = db.createRoutine({
       id: crypto.randomUUID(),
       name,
-      cron: expr,
+      cron: kind === "once" ? expr || "" : expr,
       prompt,
       enabled: body.enabled ?? true,
+      kind,
+      run_at: kind === "once" ? runAtVal : null,
+      notify_only_if_relevant: notifyOnly,
+      thread_id: threadId,
     });
     scheduler.reload();
+    broadcast({ type: "routines:updated", routines: db.listRoutines() });
     res.status(201).json({ routine: created });
   });
 
   app.patch("/api/routines/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const existing = db.getRoutine(id);
+    if (!existing) {
+      res.status(404).json({ error: "Routine not found" });
+      return;
+    }
     const body = (req.body || {}) as Partial<{
       name: string;
       cron: string;
       prompt: string;
       enabled: boolean;
+      kind: RoutineKind;
+      run_at: number | string | null;
+      runAt: number | string | null;
+      notify_only_if_relevant: boolean;
+      notifyOnlyIfRelevant: boolean;
+      thread_id: string;
+      threadId: string;
     }>;
-    if (body.cron !== undefined && !cron.validate(body.cron)) {
+
+    const effectiveKind: RoutineKind =
+      body.kind === "once" || body.kind === "watcher" || body.kind === "recurring"
+        ? body.kind
+        : existing.kind;
+
+    if (body.cron !== undefined && effectiveKind !== "once" && !cron.validate(body.cron)) {
       res.status(400).json({ error: "Invalid cron expression" });
       return;
     }
-    const updated = db.updateRoutine(paramStr(req.params.id), body);
+
+    const rawRunAt = body.run_at !== undefined ? body.run_at : body.runAt;
+    let parsedRunAt: number | null | undefined;
+    if (rawRunAt !== undefined) {
+      const v = parseRunAt(rawRunAt);
+      if (Number.isNaN(v)) {
+        res.status(400).json({ error: "Invalid run_at value" });
+        return;
+      }
+      parsedRunAt = v;
+    }
+
+    const notifyOnly =
+      typeof body.notify_only_if_relevant === "boolean"
+        ? body.notify_only_if_relevant
+        : typeof body.notifyOnlyIfRelevant === "boolean"
+          ? body.notifyOnlyIfRelevant
+          : undefined;
+    const threadId =
+      typeof body.thread_id === "string"
+        ? body.thread_id
+        : typeof body.threadId === "string"
+          ? body.threadId
+          : undefined;
+
+    const updated = db.updateRoutine(id, {
+      name: body.name,
+      cron: body.cron,
+      prompt: body.prompt,
+      enabled: body.enabled,
+      kind: body.kind,
+      run_at: parsedRunAt,
+      notify_only_if_relevant: notifyOnly,
+      thread_id: threadId,
+    });
     if (!updated) {
       res.status(404).json({ error: "Routine not found" });
       return;
     }
     scheduler.reload();
+    broadcast({ type: "routines:updated", routines: db.listRoutines() });
     res.json({ routine: updated });
   });
 
@@ -684,16 +955,26 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     scheduler.reload();
+    broadcast({ type: "routines:updated", routines: db.listRoutines() });
     res.json({ ok: true });
   });
 
   app.post("/api/routines/:id/run", requireAuth, async (req, res) => {
-    const msg = await scheduler.runNow(paramStr(req.params.id));
-    if (!msg) {
-      res.status(404).json({ error: "Routine not found or failed" });
+    const outcome = await scheduler.runNowDetailed(paramStr(req.params.id));
+    if (!outcome.found) {
+      res.status(404).json({ error: "Routine not found" });
       return;
     }
-    res.json({ message: msg });
+    if (outcome.error) {
+      res.status(500).json({ error: outcome.error, routine: outcome.routine });
+      return;
+    }
+    res.json({
+      ok: true,
+      silent: outcome.silent,
+      message: outcome.message,
+      routine: outcome.routine,
+    });
   });
 
   app.post("/api/push-tokens", requireAuth, (req, res) => {
@@ -1187,7 +1468,46 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({
       connectors: connectors.listPublicConnectors(),
       emailPresets: connectors.getEmailPresets(),
+      remoteMcpPresets: connectors.getRemoteMcpPresets(),
     });
+  });
+
+  app.post("/api/connectors/remote-mcp", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      name?: string;
+      url?: string;
+      authToken?: string;
+      headerName?: string;
+      autonomy?: ConnectorAutonomy;
+      skipVerify?: boolean;
+    };
+    try {
+      const connector = await connectors.addRemoteMcpConnector({
+        name: body.name || "",
+        url: body.url || "",
+        authToken: body.authToken,
+        headerName: body.headerName,
+        autonomy: body.autonomy,
+        skipVerify: Boolean(body.skipVerify),
+      });
+      res.json({ ok: true, connector, connectors: connectors.listPublicConnectors() });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/connectors/remote-mcp/:id/refresh", requireAuth, async (req, res) => {
+    const id = paramStr(req.params.id);
+    try {
+      const connector = await connectors.refreshRemoteMcpConnector(id);
+      if (!connector) {
+        res.status(404).json({ ok: false, error: "Connecteur MCP introuvable." });
+        return;
+      }
+      res.json({ ok: true, connector, connectors: connectors.listPublicConnectors() });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.patch("/api/connectors/:id", requireAuth, (req, res) => {
@@ -1344,6 +1664,96 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({ items: db.listActivity(limit) });
   });
 
+  // ---- Files & Artifacts API ----
+
+  app.get("/api/artifacts", requireAuth, (req, res) => {
+    const threadId =
+      typeof req.query.threadId === "string" && req.query.threadId.trim()
+        ? req.query.threadId.trim()
+        : undefined;
+    res.json({ artifacts: db.listArtifacts(threadId) });
+  });
+
+  app.get("/api/artifacts/:id/download", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    try {
+      const resolved = artifacts.resolveDownload(id);
+      if (!resolved) {
+        res.status(404).json({ error: "Artifact not found" });
+        return;
+      }
+      res.setHeader("Content-Type", resolved.artifact.mimeType);
+      res.setHeader("Content-Disposition", resolved.contentDisposition);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Length", String(resolved.sizeBytes));
+      const stream = fs.createReadStream(resolved.absPath);
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.status(500).json({ error: "Failed to read artifact" });
+        } else {
+          res.end();
+        }
+      });
+      stream.pipe(res);
+    } catch (err) {
+      res.status(403).json({ error: err instanceof Error ? err.message : "Artifact access blocked" });
+    }
+  });
+
+  app.delete("/api/artifacts/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const ok = db.deleteArtifact(id);
+    const list = db.listArtifacts();
+    if (ok) {
+      broadcast({ type: "artifacts:updated", artifacts: list });
+    }
+    res.json({ ok, artifacts: list });
+  });
+
+  // ---- Multi-ACP Engine Selector API ----
+
+  app.get("/api/engines", requireAuth, (_req, res) => {
+    const engines = detectAcpEngines(opts.engineDetector);
+    res.json({ active: activeEngineId, engines });
+  });
+
+  app.patch("/api/engines/active", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { id?: string };
+    const candidate = typeof body.id === "string" ? body.id.trim().toLowerCase() : "";
+    if (!candidate || !VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engines = detectAcpEngines(opts.engineDetector);
+    const target = engines.find((e) => e.id === candidate);
+    if (!target || (!target.installed && target.id !== "agy")) {
+      res.status(400).json({
+        ok: false,
+        error: `Le moteur '${candidate}' n'est pas installé sur ta VM.`,
+      });
+      return;
+    }
+
+    activeEngineId = target.id;
+    db.setMeta("active_acp_engine", activeEngineId);
+    const launch = resolveAcpEngineLaunch(activeEngineId, {
+      customDetector: opts.engineDetector,
+      defaultAgyCommand: opts.acpCommand,
+      defaultAgyArgs: opts.acpArgs,
+    });
+    await acp.configureEngine(launch.command, launch.args);
+
+    if (process.env.AGY_SKIP_WARMUP !== "1" && target.installed) {
+      void acp.ensureReady("main").catch((err) => {
+        console.error("[agy-hub] ACP restart warmup deferred:", err instanceof Error ? err.message : err);
+      });
+    }
+
+    broadcast({ type: "engines:updated", active: activeEngineId, engines });
+    res.json({ ok: true, active: activeEngineId, engines });
+  });
+
   app.get("/internal/connectors/tools", requireLoopback, (_req, res) => {
     res.json({ tools: connectors.listActiveMcpTools() });
   });
@@ -1416,9 +1826,20 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     );
     app.use(express.static(publicDir));
     app.get("*", (req, res, next) => {
-      if (req.path.startsWith("/api/") || req.path.startsWith("/live-browser")) {
+      if (
+        req.path.startsWith("/api/") ||
+        req.path.startsWith("/internal/") ||
+        req.path.startsWith("/live-browser")
+      ) {
         next();
         return;
+      }
+      if (req.path === "/app" || req.path.startsWith("/app/")) {
+        const appIndex = path.join(publicDir, "app", "index.html");
+        if (fs.existsSync(appIndex)) {
+          res.sendFile(appIndex);
+          return;
+        }
       }
       const indexFile = path.join(publicDir, "index.html");
       if (fs.existsSync(indexFile)) {
@@ -1492,6 +1913,8 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     acp,
     scheduler,
     vault,
+    artifacts,
+    connectors,
     port: actualPort,
     close: async () => {
       if (googleWatchTimer) {

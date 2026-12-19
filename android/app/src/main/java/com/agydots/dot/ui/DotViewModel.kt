@@ -8,7 +8,9 @@ import android.os.Build
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.agydots.dot.data.AcpEngineInfo
 import com.agydots.dot.data.ActivityLogRecord
+import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.BrowserTab
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.HealthResponse
@@ -19,7 +21,10 @@ import com.agydots.dot.data.HubWebSocketClient
 import com.agydots.dot.data.ImageAttachment
 import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.PairingUriParser
+import com.agydots.dot.data.PatchThreadRequest
+import com.agydots.dot.data.RoutinePreset
 import com.agydots.dot.data.RoutineRecord
+import com.agydots.dot.data.ThreadRecord
 import com.agydots.dot.data.ToolEventRecord
 import com.agydots.dot.data.WsConnectionState
 import com.agydots.dot.data.WsEvent
@@ -32,6 +37,8 @@ import com.agydots.dot.vault.EmailImapConfigRequest
 import com.agydots.dot.vault.EmailPreset
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.GpmExtensionPatchRequest
+import com.agydots.dot.vault.RemoteMcpConfigRequest
+import com.agydots.dot.vault.RemoteMcpPreset
 import com.agydots.dot.vault.VaultApprovalRequest
 import com.agydots.dot.vault.VaultChoiceOption
 import com.agydots.dot.vault.VaultCrypto
@@ -48,11 +55,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+
+data class PendingArtifactShare(
+    val file: File,
+    val mimeType: String,
+    val title: String
+)
 
 data class DotUiState(
     val config: HubConfig,
     val wsState: WsConnectionState = WsConnectionState.DISCONNECTED,
     val health: HealthResponse? = null,
+    val activeThreadId: String = "main",
+    val threads: List<ThreadRecord> = emptyList(),
     val messages: List<ChatMessage> = emptyList(),
     val streamingRunId: String? = null,
     val streamingText: String = "",
@@ -61,17 +77,29 @@ data class DotUiState(
     val pendingImages: List<ImageAttachment> = emptyList(),
     val browserTabs: List<BrowserTab> = emptyList(),
     val routines: List<RoutineRecord> = emptyList(),
+    val routinePresets: List<RoutinePreset> = emptyList(),
     val memories: List<MemoryRecord> = emptyList(),
     val activityLog: List<ActivityLogRecord> = emptyList(),
+    val artifacts: List<ArtifactRecord> = emptyList(),
+    val downloadingArtifactId: String? = null,
+    val pendingArtifactShare: PendingArtifactShare? = null,
+    val engines: List<AcpEngineInfo> = emptyList(),
+    val activeEngineId: String = "agy",
+    val isSwitchingEngine: Boolean = false,
+    val engineStatusMessage: String? = null,
+    val autoReadAloud: Boolean = false,
+    val pendingAutoReadMessage: ChatMessage? = null,
     val gpmConfig: GpmExtensionConfig = GpmExtensionConfig(),
     val connectedSites: List<ConnectedSiteRecord> = emptyList(),
     val activeConnectionTab: ActiveTabInfo? = null,
     val connectors: List<ConnectorView> = emptyList(),
     val emailPresets: List<EmailPreset> = emptyList(),
+    val remoteMcpPresets: List<RemoteMcpPreset> = emptyList(),
     val isBusyConnector: Boolean = false,
     val pendingOAuthLaunchUrl: String? = null,
     val pendingSharedText: String? = null,
     val isSending: Boolean = false,
+    val isThreadsOpen: Boolean = false,
     val isLiveBrowserOpen: Boolean = false,
     val isGoogleSignInFlow: Boolean = false,
     val isExtensionsOpen: Boolean = false,
@@ -102,6 +130,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(DotUiState(config = apiClient.config))
     val uiState: StateFlow<DotUiState> = _uiState.asStateFlow()
     private var pushPollJob: Job? = null
+    private val demoMessagesByThread = mutableMapOf<String, List<ChatMessage>>()
+    private var lastAutoReadMessageId: Long? = null
 
     @Volatile
     var isAppInForeground: Boolean = true
@@ -150,6 +180,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WsEvent.ChatStart -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
                 _uiState.update { state ->
                     val updatedMessages = if (
                         event.userMessage != null &&
@@ -172,6 +203,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WsEvent.ChatDelta -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
                 _uiState.update { state ->
                     state.copy(
                         streamingRunId = event.runId,
@@ -182,6 +214,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WsEvent.ChatThought -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
                 _uiState.update { state ->
                     state.copy(
                         streamingRunId = event.runId,
@@ -191,6 +224,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WsEvent.ChatTool -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
                 _uiState.update { state ->
                     val existingIdx = state.streamingTools.indexOfFirst { it.id == event.tool.id }
                     val updated = if (existingIdx >= 0) {
@@ -203,22 +237,34 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WsEvent.ChatDone -> {
-                _uiState.update { state ->
-                    val nextMessages = if (state.messages.none { it.id == event.message.id }) {
-                        state.messages + event.message
-                    } else {
-                        state.messages
+                if (event.threadId == _uiState.value.activeThreadId) {
+                    val shouldAutoRead = _uiState.value.autoReadAloud &&
+                        event.message.role != "user" &&
+                        event.message.text.isNotBlank() &&
+                        lastAutoReadMessageId != event.message.id
+                    if (shouldAutoRead) {
+                        lastAutoReadMessageId = event.message.id
                     }
-                    state.copy(
-                        messages = nextMessages,
-                        streamingRunId = null,
-                        streamingText = "",
-                        streamingThought = "",
-                        streamingTools = emptyList(),
-                        isSending = false
-                    )
+                    _uiState.update { state ->
+                        val nextMessages = if (state.messages.none { it.id == event.message.id }) {
+                            state.messages + event.message
+                        } else {
+                            state.messages
+                        }
+                        state.copy(
+                            messages = nextMessages,
+                            streamingRunId = null,
+                            streamingText = "",
+                            streamingThought = "",
+                            streamingTools = emptyList(),
+                            isSending = false,
+                            pendingAutoReadMessage = if (shouldAutoRead) event.message else state.pendingAutoReadMessage
+                        )
+                    }
                 }
                 refreshBrowserTabs()
+                refreshThreads()
+                refreshArtifacts()
                 if (!isAppInForeground && event.message.takeoverRequested) {
                     DotNotifications.showAlert(
                         getApplication(),
@@ -230,6 +276,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WsEvent.ChatError -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
                 _uiState.update {
                     it.copy(
                         streamingRunId = null,
@@ -244,7 +291,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
             is WsEvent.RoutineDone -> {
                 _uiState.update { state ->
-                    val nextMessages = if (state.messages.none { it.id == event.message.id }) {
+                    val belongsToActive = event.message.threadId == state.activeThreadId
+                    val nextMessages = if (belongsToActive && state.messages.none { it.id == event.message.id }) {
                         state.messages + event.message
                     } else {
                         state.messages
@@ -252,6 +300,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(messages = nextMessages)
                 }
                 refreshRoutines()
+                refreshThreads()
                 if (!isAppInForeground) {
                     DotNotifications.showAlert(
                         getApplication(),
@@ -346,17 +395,46 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(activityLog = event.items) }
             }
 
-            is WsEvent.ThreadReset -> {
-                _uiState.update {
-                    it.copy(
-                        messages = emptyList(),
-                        streamingRunId = null,
-                        streamingText = "",
-                        streamingThought = "",
-                        streamingTools = emptyList(),
-                        isSending = false
+            is WsEvent.ThreadsUpdated -> {
+                val activeStillExists = event.threads.any { it.id == _uiState.value.activeThreadId }
+                _uiState.update { state ->
+                    state.copy(
+                        threads = event.threads,
+                        activeThreadId = if (activeStillExists || event.threads.isEmpty()) state.activeThreadId else "main"
                     )
                 }
+                if (!activeStillExists && event.threads.isNotEmpty()) {
+                    refreshHealthAndMessages()
+                }
+            }
+
+            is WsEvent.ArtifactsUpdated -> {
+                _uiState.update { it.copy(artifacts = event.artifacts) }
+            }
+
+            is WsEvent.EnginesUpdated -> {
+                _uiState.update { state ->
+                    state.copy(
+                        activeEngineId = event.active.ifBlank { state.activeEngineId },
+                        engines = event.engines.ifEmpty { state.engines }
+                    )
+                }
+            }
+
+            is WsEvent.ThreadReset -> {
+                if (event.threadId == _uiState.value.activeThreadId) {
+                    _uiState.update {
+                        it.copy(
+                            messages = emptyList(),
+                            streamingRunId = null,
+                            streamingText = "",
+                            streamingThought = "",
+                            streamingTools = emptyList(),
+                            isSending = false
+                        )
+                    }
+                }
+                refreshThreads()
             }
 
             is WsEvent.Unknown -> Unit
@@ -372,13 +450,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         if (!canCallLiveHub()) return
         wsClient.ensureConnected()
         refreshHealthAndMessages()
+        refreshThreads()
         refreshBrowserTabs()
         refreshRoutines()
+        refreshRoutinePresets()
         refreshGpmExtension()
         refreshConnections()
         refreshConnectors()
         refreshMemories()
         refreshActivity()
+        refreshArtifacts()
+        refreshEngines()
         refreshPendingVaultApprovals()
     }
 
@@ -390,7 +472,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             connectors = resp.connectors,
-                            emailPresets = resp.emailPresets
+                            emailPresets = resp.emailPresets,
+                            remoteMcpPresets = resp.remoteMcpPresets.ifEmpty { it.remoteMcpPresets }
                         )
                     }
                 }
@@ -594,11 +677,121 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addRemoteMcpConnector(request: RemoteMcpConfigRequest) {
+        val cleanName = request.name.trim()
+        val cleanUrl = request.url.trim()
+        if (cleanName.isEmpty() || cleanUrl.isEmpty()) return
+
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val slug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "custom" }
+            val demoTools = when {
+                slug.contains("notion") -> listOf("search_pages", "read_page", "create_page", "update_database")
+                slug.contains("github") -> listOf("list_issues", "read_repo", "create_issue", "search_code")
+                slug.contains("linear") -> listOf("list_issues", "create_issue", "update_status")
+                slug.contains("slack") -> listOf("list_channels", "read_messages", "post_message")
+                slug.contains("zapier") -> listOf("list_actions", "run_zap")
+                else -> listOf("search", "read_resource", "run_action")
+            }
+            val added = ConnectorView(
+                id = "mcp_${slug}_${now % 1000}",
+                kind = "remote_mcp",
+                displayName = cleanName,
+                description = "Serveur MCP distant connecté en mode démo.",
+                connected = true,
+                enabled = true,
+                autonomy = request.autonomy,
+                accountLabel = cleanUrl.removePrefix("https://").substringBefore('/'),
+                authMode = if (request.authToken.isNullOrBlank()) "none" else "bearer",
+                remoteUrl = cleanUrl,
+                capabilities = demoTools,
+                toolsCount = demoTools.size,
+                updatedAt = now
+            )
+            _uiState.update { state ->
+                state.copy(
+                    connectors = state.connectors + added,
+                    extensionStatusMessage = "Serveur MCP « $cleanName » connecté · ${demoTools.size} outils découverts (démo)."
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isBusyConnector = true,
+                extensionStatusMessage = "Connexion au serveur MCP « $cleanName »…"
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.addRemoteMcpConnector(request) }
+                .onSuccess { resp ->
+                    val count = resp.connector?.toolsCount ?: resp.connector?.capabilities?.size ?: 0
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            connectors = resp.connectors.ifEmpty { it.connectors },
+                            extensionStatusMessage = "Serveur MCP « $cleanName » connecté ($count outils)."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = err.message ?: "Impossible de connecter le serveur MCP."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun refreshRemoteMcpConnector(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            _uiState.update { state ->
+                val target = state.connectors.firstOrNull { it.id == id }
+                state.copy(
+                    connectors = state.connectors.map { c ->
+                        if (c.id == id) c.copy(updatedAt = now) else c
+                    },
+                    extensionStatusMessage = "Outils de « ${target?.displayName ?: id} » actualisés (démo)."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = "Actualisation des outils MCP…") }
+        viewModelScope.launch {
+            runCatching { apiClient.refreshRemoteMcpConnector(id) }
+                .onSuccess { resp ->
+                    val count = resp.connector?.toolsCount ?: resp.connector?.capabilities?.size ?: 0
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            connectors = resp.connectors.ifEmpty { it.connectors },
+                            extensionStatusMessage = "Outils MCP actualisés ($count outils découverts)."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = err.message ?: "Actualisation MCP impossible."
+                        )
+                    }
+                }
+        }
+    }
+
     fun disconnectConnector(id: String) {
         if (_uiState.value.config.isDemoMode) {
             _uiState.update { state ->
-                state.copy(
-                    connectors = state.connectors.map { c ->
+                val target = state.connectors.firstOrNull { it.id == id }
+                val updated = if (target?.kind == "remote_mcp") {
+                    state.connectors.filterNot { it.id == id }
+                } else {
+                    state.connectors.map { c ->
                         if (c.id == id) {
                             c.copy(
                                 connected = c.id == "web_fetch",
@@ -606,7 +799,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                 accountLabel = if (c.id == "web_fetch") c.accountLabel else null
                             )
                         } else c
-                    },
+                    }
+                }
+                state.copy(
+                    connectors = updated,
                     extensionStatusMessage = "Connecteur déconnecté (démo)."
                 )
             }
@@ -678,6 +874,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             val replyText = when {
                 isSentinel && choiceId == "draft" ->
                     "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
+                isSentinel && choiceId == "approve_session" ->
+                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »*. Sentinel est autorisé pour cette tâche pendant **30 minutes**."
                 isSentinel ->
                     "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
                 else ->
@@ -689,17 +887,27 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     category = "sentinel",
                     toolName = "gmail_send",
                     title = if (choiceId == "draft") "Enregistré en brouillon Gmail" else "Email envoyé via Gmail",
-                    detail = "alex@exemple.fr · Point projet de demain",
+                    detail = if (choiceId == "approve_session") {
+                        "alex@exemple.fr · Autorisé pour cette tâche (30 min)"
+                    } else {
+                        "alex@exemple.fr · Point projet de demain"
+                    },
                     status = if (choiceId == "draft") "draft" else "approved",
                     createdAt = now
                 )
             } else null
+            val activeTid = _uiState.value.activeThreadId
+            val reply = ChatMessage(
+                id = now,
+                threadId = activeTid,
+                role = "assistant",
+                text = replyText,
+                createdAt = now
+            )
+            val shouldSpeak = _uiState.value.autoReadAloud
             _uiState.update { state ->
-                val reply = ChatMessage(
-                    id = now,
-                    role = "assistant",
-                    text = replyText
-                )
+                val nextMsgs = state.messages + reply
+                demoMessagesByThread[activeTid] = nextMsgs
                 state.copy(
                     activeVaultApproval = null,
                     approvalStep = "credentials",
@@ -707,7 +915,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     approvalFeedbackMessage = null,
                     isFulfillingApproval = false,
                     isSending = false,
-                    messages = state.messages + reply,
+                    messages = nextMsgs,
+                    threads = updateDemoThreadSummary(state.threads, activeTid, nextMsgs),
+                    pendingAutoReadMessage = if (shouldSpeak) reply else state.pendingAutoReadMessage,
                     activityLog = if (demoAct != null) listOf(demoAct) + state.activityLog else state.activityLog
                 )
             }
@@ -1307,14 +1517,221 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshHealthAndMessages() {
         if (!canCallLiveHub()) return
+        val threadId = _uiState.value.activeThreadId
         viewModelScope.launch {
             runCatching { apiClient.getHealth() }
                 .onSuccess { h -> _uiState.update { it.copy(health = h) } }
-            runCatching { apiClient.getMessages() }
-                .onSuccess { msgs -> _uiState.update { it.copy(messages = msgs) } }
+            runCatching { apiClient.getMessages(threadId) }
+                .onSuccess { msgs ->
+                    if (_uiState.value.activeThreadId == threadId) {
+                        _uiState.update { it.copy(messages = msgs) }
+                    }
+                }
                 .onFailure { err ->
                     _uiState.update { it.copy(errorMessage = err.message) }
                 }
+        }
+    }
+
+    // ---- Multi-Thread & Goals ----
+
+    fun setThreadsOpen(open: Boolean) {
+        _uiState.update { it.copy(isThreadsOpen = open) }
+        if (open && canCallLiveHub()) {
+            refreshThreads()
+        }
+    }
+
+    fun refreshThreads() {
+        if (!canCallLiveHub()) return
+        viewModelScope.launch {
+            runCatching { apiClient.getThreads() }
+                .onSuccess { list ->
+                    if (list.isNotEmpty()) {
+                        _uiState.update { it.copy(threads = list) }
+                    }
+                }
+        }
+    }
+
+    fun selectThread(threadId: String) {
+        val targetId = threadId.ifBlank { "main" }
+        if (_uiState.value.config.isDemoMode) {
+            val msgs = demoMessagesByThread[targetId].orEmpty()
+            _uiState.update {
+                it.copy(
+                    activeThreadId = targetId,
+                    messages = msgs,
+                    streamingRunId = null,
+                    streamingText = "",
+                    streamingThought = "",
+                    streamingTools = emptyList(),
+                    isSending = false,
+                    isThreadsOpen = false
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeThreadId = targetId,
+                messages = emptyList(),
+                streamingRunId = null,
+                streamingText = "",
+                streamingThought = "",
+                streamingTools = emptyList(),
+                isSending = false,
+                isThreadsOpen = false
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.getMessages(targetId) }
+                .onSuccess { msgs ->
+                    if (_uiState.value.activeThreadId == targetId) {
+                        _uiState.update { it.copy(messages = msgs) }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun createThread(title: String, kind: String = "chat", goalSummary: String = "") {
+        val cleanTitle = title.trim()
+        val cleanGoal = goalSummary.trim()
+        if (cleanTitle.isEmpty()) return
+
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val newId = "demo_${kind}_$now"
+            val initialMsgs = if (kind == "goal") {
+                listOf(
+                    ChatMessage(
+                        id = now,
+                        threadId = newId,
+                        role = "assistant",
+                        text = buildString {
+                            append("Objectif **« $cleanTitle »** créé (mode démo).")
+                            if (cleanGoal.isNotEmpty()) {
+                                append("\n\nBrief retenu : *$cleanGoal*")
+                            }
+                            append("\n\nDis-moi par quoi tu veux commencer ou active une veille proactive dédiée.")
+                        },
+                        createdAt = now
+                    )
+                )
+            } else {
+                emptyList()
+            }
+            demoMessagesByThread[newId] = initialMsgs
+            val created = ThreadRecord(
+                id = newId,
+                title = cleanTitle,
+                kind = kind,
+                status = "active",
+                goalSummary = cleanGoal,
+                pinned = false,
+                messageCount = initialMsgs.size,
+                lastMessagePreview = initialMsgs.lastOrNull()?.text?.take(90).orEmpty(),
+                createdAt = now,
+                updatedAt = now
+            )
+            _uiState.update { state ->
+                state.copy(
+                    threads = state.threads + created,
+                    activeThreadId = newId,
+                    messages = initialMsgs,
+                    isThreadsOpen = false
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            runCatching { apiClient.createThread(cleanTitle, kind, cleanGoal) }
+                .onSuccess { resp ->
+                    val newThreadId = resp.thread?.id ?: _uiState.value.activeThreadId
+                    _uiState.update { state ->
+                        state.copy(
+                            threads = resp.threads.ifEmpty {
+                                resp.thread?.let { state.threads + it } ?: state.threads
+                            },
+                            activeThreadId = newThreadId,
+                            messages = emptyList(),
+                            streamingRunId = null,
+                            streamingText = "",
+                            streamingThought = "",
+                            streamingTools = emptyList(),
+                            isSending = false,
+                            isThreadsOpen = false
+                        )
+                    }
+                    refreshHealthAndMessages()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Impossible de créer le fil.") }
+                }
+        }
+    }
+
+    fun renameThread(id: String, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty() || id == "main") return
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(
+                    threads = state.threads.map { t ->
+                        if (t.id == id) t.copy(title = clean, updatedAt = System.currentTimeMillis()) else t
+                    }
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.patchThread(id, PatchThreadRequest(title = clean)) }
+                .onSuccess { resp ->
+                    if (resp.threads.isNotEmpty()) {
+                        _uiState.update { it.copy(threads = resp.threads) }
+                    } else {
+                        refreshThreads()
+                    }
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun deleteThread(id: String) {
+        if (id == "main") return
+        if (_uiState.value.config.isDemoMode) {
+            demoMessagesByThread.remove(id)
+            val wasActive = _uiState.value.activeThreadId == id
+            _uiState.update { state ->
+                val remaining = state.threads.filterNot { it.id == id }
+                state.copy(
+                    threads = remaining,
+                    activeThreadId = if (wasActive) "main" else state.activeThreadId,
+                    messages = if (wasActive) demoMessagesByThread["main"].orEmpty() else state.messages
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.deleteThread(id) }
+                .onSuccess { resp ->
+                    val wasActive = _uiState.value.activeThreadId == id
+                    _uiState.update { state ->
+                        state.copy(
+                            threads = resp.threads.ifEmpty { state.threads.filterNot { it.id == id } },
+                            activeThreadId = if (wasActive) "main" else state.activeThreadId,
+                            messages = if (wasActive) emptyList() else state.messages
+                        )
+                    }
+                    if (wasActive) {
+                        refreshHealthAndMessages()
+                    }
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
@@ -1334,6 +1751,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshRoutinePresets() {
+        if (!canCallLiveHub()) return
+        viewModelScope.launch {
+            runCatching { apiClient.getRoutinePresets() }
+                .onSuccess { presets ->
+                    if (presets.isNotEmpty()) {
+                        _uiState.update { it.copy(routinePresets = presets) }
+                    }
+                }
+        }
+    }
+
     fun sendMessage(rawText: String) {
         val text = rawText.trim()
         val images = _uiState.value.pendingImages
@@ -1344,6 +1773,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val threadId = _uiState.value.activeThreadId
         _uiState.update {
             it.copy(
                 isSending = true,
@@ -1353,23 +1783,34 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             runCatching {
-                apiClient.sendMessage(text.ifEmpty { "(Image envoyée)" }, images)
+                apiClient.sendMessage(text.ifEmpty { "(Image envoyée)" }, images, threadId = threadId)
             }.onSuccess { resp ->
-                _uiState.update { state ->
-                    var next = state.messages
-                    if (next.none { it.id == resp.userMessage.id }) next = next + resp.userMessage
-                    if (next.none { it.id == resp.assistantMessage.id }) next = next + resp.assistantMessage
-                    state.copy(
-                        messages = next,
-                        isSending = false,
-                        streamingRunId = null,
-                        streamingText = "",
-                        streamingThought = "",
-                        streamingTools = emptyList()
-                    )
+                if (_uiState.value.activeThreadId == threadId) {
+                    val shouldAutoRead = _uiState.value.autoReadAloud &&
+                        resp.assistantMessage.text.isNotBlank() &&
+                        lastAutoReadMessageId != resp.assistantMessage.id
+                    if (shouldAutoRead) {
+                        lastAutoReadMessageId = resp.assistantMessage.id
+                    }
+                    _uiState.update { state ->
+                        var next = state.messages
+                        if (next.none { it.id == resp.userMessage.id }) next = next + resp.userMessage
+                        if (next.none { it.id == resp.assistantMessage.id }) next = next + resp.assistantMessage
+                        state.copy(
+                            messages = next,
+                            isSending = false,
+                            streamingRunId = null,
+                            streamingText = "",
+                            streamingThought = "",
+                            streamingTools = emptyList(),
+                            pendingAutoReadMessage = if (shouldAutoRead) resp.assistantMessage else state.pendingAutoReadMessage
+                        )
+                    }
                 }
                 refreshBrowserTabs()
                 refreshConnections()
+                refreshThreads()
+                refreshArtifacts()
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -1400,17 +1841,23 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun notifyTakeoverDone() {
+        val threadId = _uiState.value.activeThreadId
         _uiState.update { it.copy(isLiveBrowserOpen = false, isSending = true, errorMessage = null) }
         viewModelScope.launch {
-            runCatching { apiClient.notifyTakeoverDone() }
+            runCatching { apiClient.notifyTakeoverDone(threadId) }
                 .onSuccess { resp ->
-                    _uiState.update { state ->
-                        var next = state.messages
-                        if (next.none { it.id == resp.userMessage.id }) next = next + resp.userMessage
-                        if (next.none { it.id == resp.assistantMessage.id }) next = next + resp.assistantMessage
-                        state.copy(messages = next, isSending = false)
+                    if (_uiState.value.activeThreadId == threadId) {
+                        _uiState.update { state ->
+                            var next = state.messages
+                            if (next.none { it.id == resp.userMessage.id }) next = next + resp.userMessage
+                            if (next.none { it.id == resp.assistantMessage.id }) next = next + resp.assistantMessage
+                            state.copy(messages = next, isSending = false)
+                        }
+                    } else {
+                        _uiState.update { it.copy(isSending = false) }
                     }
                     refreshBrowserTabs()
+                    refreshThreads()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isSending = false, errorMessage = err.message) }
@@ -1466,7 +1913,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setRoutinesOpen(open: Boolean) {
         _uiState.update { it.copy(isRoutinesOpen = open) }
-        if (open && !_uiState.value.config.isDemoMode) refreshRoutines()
+        if (open && !_uiState.value.config.isDemoMode) {
+            refreshRoutines()
+            refreshRoutinePresets()
+        }
     }
 
     fun setMemoryActivityOpen(open: Boolean) {
@@ -1474,6 +1924,156 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         if (open && !_uiState.value.config.isDemoMode) {
             refreshMemories()
             refreshActivity()
+            refreshArtifacts()
+        }
+    }
+
+    // ---- Artifacts & Files ----
+
+    fun refreshArtifacts() {
+        if (!canCallLiveHub()) return
+        viewModelScope.launch {
+            runCatching { apiClient.getArtifacts() }
+                .onSuccess { list -> _uiState.update { it.copy(artifacts = list) } }
+        }
+    }
+
+    fun downloadAndShareArtifact(artifact: ArtifactRecord) {
+        val safeName = artifact.filename
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .ifBlank { "fichier_${artifact.id}" }
+        val cacheDir = File(getApplication<Application>().cacheDir, "artifacts")
+        val targetFile = File(cacheDir, safeName)
+
+        if (_uiState.value.config.isDemoMode) {
+            viewModelScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        cacheDir.mkdirs()
+                        targetFile.writeText(buildDemoArtifactContent(artifact), Charsets.UTF_8)
+                    }
+                    targetFile
+                }.onSuccess { file ->
+                    _uiState.update {
+                        it.copy(
+                            pendingArtifactShare = PendingArtifactShare(
+                                file = file,
+                                mimeType = artifact.mimeType.ifBlank { "text/plain" },
+                                title = artifact.title.ifBlank { artifact.filename }
+                            )
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Impossible de préparer le fichier.") }
+                }
+            }
+            return
+        }
+
+        _uiState.update { it.copy(downloadingArtifactId = artifact.id) }
+        viewModelScope.launch {
+            runCatching { apiClient.downloadArtifactToFile(artifact, targetFile) }
+                .onSuccess { file ->
+                    _uiState.update {
+                        it.copy(
+                            downloadingArtifactId = null,
+                            pendingArtifactShare = PendingArtifactShare(
+                                file = file,
+                                mimeType = artifact.mimeType.ifBlank { "application/octet-stream" },
+                                title = artifact.title.ifBlank { artifact.filename }
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            downloadingArtifactId = null,
+                            errorMessage = err.message ?: "Téléchargement impossible."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun consumePendingArtifactShare() {
+        _uiState.update { it.copy(pendingArtifactShare = null) }
+    }
+
+    fun deleteArtifact(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(artifacts = state.artifacts.filterNot { it.id == id })
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.deleteArtifact(id) }
+                .onSuccess { list -> _uiState.update { it.copy(artifacts = list) } }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    // ---- Hands-Free Voice & Multi-ACP Engines ----
+
+    fun toggleAutoReadAloud() {
+        _uiState.update { it.copy(autoReadAloud = !it.autoReadAloud) }
+    }
+
+    fun consumePendingAutoReadMessage() {
+        _uiState.update { it.copy(pendingAutoReadMessage = null) }
+    }
+
+    fun refreshEngines() {
+        if (!canCallLiveHub()) return
+        viewModelScope.launch {
+            runCatching { apiClient.getEngines() }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            activeEngineId = resp.active.ifBlank { it.activeEngineId },
+                            engines = resp.engines.ifEmpty { it.engines }
+                        )
+                    }
+                }
+        }
+    }
+
+    fun selectEngine(id: String) {
+        if (id == _uiState.value.activeEngineId) return
+        if (_uiState.value.config.isDemoMode) {
+            val chosen = _uiState.value.engines.firstOrNull { it.id == id }
+            if (chosen == null || (!chosen.installed && chosen.id != "agy")) return
+            _uiState.update {
+                it.copy(
+                    activeEngineId = id,
+                    engineStatusMessage = "Moteur basculé sur ${chosen.name} (mode démo)."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isSwitchingEngine = true, engineStatusMessage = "Bascule du moteur en cours…") }
+        viewModelScope.launch {
+            runCatching { apiClient.setActiveEngine(id) }
+                .onSuccess { resp ->
+                    val activeName = resp.engines.firstOrNull { it.id == resp.active }?.name ?: resp.active
+                    _uiState.update {
+                        it.copy(
+                            isSwitchingEngine = false,
+                            activeEngineId = resp.active.ifBlank { id },
+                            engines = resp.engines.ifEmpty { it.engines },
+                            engineStatusMessage = "Moteur actif : $activeName."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSwitchingEngine = false,
+                            engineStatusMessage = err.message ?: "Impossible de changer de moteur."
+                        )
+                    }
+                }
         }
     }
 
@@ -1545,7 +2145,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSettingsOpen(open: Boolean) {
-        _uiState.update { it.copy(isSettingsOpen = open, settingsTestStatus = null) }
+        _uiState.update { it.copy(isSettingsOpen = open, settingsTestStatus = null, engineStatusMessage = null) }
+        if (open && canCallLiveHub()) {
+            refreshEngines()
+        }
     }
 
     fun saveSettings(serverUrl: String, authToken: String) {
@@ -1707,11 +2310,211 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyDemoSeed() {
         val now = System.currentTimeMillis()
+        val mainWelcome = ChatMessage(
+            id = 1L,
+            threadId = "main",
+            role = "assistant",
+            text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste les **Fils & Objectifs**, la validation **Sentinel**, la **Veille proactive**, les serveurs **MCP distants**, tes **Fichiers** et le **Mode Voix** avec les raccourcis ci-dessous.",
+            createdAt = now - 300_000L
+        )
+        val japanArtifact = ArtifactRecord(
+            id = "demo_art_2",
+            threadId = "demo_goal_japan",
+            title = "Comparatif vols Paris → Tokyo",
+            filename = "comparatif-vols.csv",
+            mimeType = "text/csv",
+            sizeBytes = 1860L,
+            downloadUrl = "/api/artifacts/demo_art_2/download",
+            createdAt = now - 1_800_000L
+        )
+        val japanMessages = listOf(
+            ChatMessage(
+                id = 10L,
+                threadId = "demo_goal_japan",
+                role = "user",
+                text = "Surveille les vols directs Paris → Tokyo en octobre sous 850€ et prépare un comparatif CSV.",
+                createdAt = now - 3_600_000L
+            ),
+            ChatMessage(
+                id = 11L,
+                threadId = "demo_goal_japan",
+                role = "assistant",
+                text = "J'ai comparé 6 vols directs **Air France** et **ANA** pour octobre.\n\n- Meilleur tarif repéré : **812 € A/R** (ANA NH216, 12–26 oct.)\n- Le tableau complet est prêt dans l'onglet **Fichiers** (`comparatif-vols.csv`).\n\nJe continue la veille silencieuse toutes les 4h et je te préviens si un tarif passe sous 780 €.",
+                createdAt = now - 1_800_000L,
+                artifacts = listOf(japanArtifact)
+            )
+        )
+        demoMessagesByThread.clear()
+        demoMessagesByThread["main"] = listOf(mainWelcome)
+        demoMessagesByThread["demo_goal_japan"] = japanMessages
+
+        val demoThreads = listOf(
+            ThreadRecord(
+                id = "main",
+                title = "Fil principal",
+                kind = "chat",
+                status = "active",
+                goalSummary = "",
+                pinned = true,
+                messageCount = 1,
+                lastMessagePreview = "Bienvenue dans la démo Ruzu — teste Sentinel, Veille et MCP.",
+                createdAt = now - 86_400_000L,
+                updatedAt = now - 300_000L
+            ),
+            ThreadRecord(
+                id = "demo_goal_japan",
+                title = "Veille voyage Japon",
+                kind = "goal",
+                status = "active",
+                goalSummary = "Trouver un vol direct Paris-Tokyo en octobre sous 850€ et comparer les tarifs.",
+                pinned = false,
+                messageCount = 2,
+                lastMessagePreview = "Meilleur tarif repéré : 812 € A/R (ANA NH216, 12–26 oct.).",
+                createdAt = now - 7_200_000L,
+                updatedAt = now - 1_800_000L
+            )
+        )
+
+        val demoRoutinePresets = listOf(
+            RoutinePreset(
+                id = "proactive_inbox",
+                name = "Veille Emails importants",
+                description = "Vérifie tes emails non lus toutes les 15 min et te prévient uniquement en cas d'urgence.",
+                kind = "watcher",
+                cron = "*/15 * * * *",
+                notifyOnlyIfRelevant = true,
+                prompt = "Vérifie mes emails non lus récents. Alerte-moi uniquement s'il y a un email urgent ou actionnable avec un résumé court, sinon réponds [NOTHING_NEW].",
+                icon = "mail"
+            ),
+            RoutinePreset(
+                id = "calendar_heads_up",
+                name = "Rappel Agenda imminent",
+                description = "Te prévient avant chaque rendez-vous imminent avec un bref mémo de préparation.",
+                kind = "watcher",
+                cron = "*/15 * * * *",
+                notifyOnlyIfRelevant = true,
+                prompt = "Vérifie mes rendez-vous dans les 60 prochaines minutes. Si un événement approche et n'a pas encore été signalé, prépare un court brief. Sinon réponds [NOTHING_NEW].",
+                icon = "event"
+            ),
+            RoutinePreset(
+                id = "morning_brief",
+                name = "Brief matinal",
+                description = "Chaque matin ouvré à 8h : emails prioritaires, agenda et rappels clés.",
+                kind = "recurring",
+                cron = "0 8 * * 1-5",
+                notifyOnlyIfRelevant = false,
+                prompt = "Prépare mon brief matinal : emails importants, rendez-vous du jour et priorités.",
+                icon = "wb_sunny"
+            ),
+            RoutinePreset(
+                id = "web_watcher",
+                name = "Veille page web / prix",
+                description = "Surveille un tarif ou une page toutes les 4h et n'alerte qu'en cas de changement.",
+                kind = "watcher",
+                cron = "0 */4 * * *",
+                notifyOnlyIfRelevant = true,
+                prompt = "Vérifie la page suivie et compare avec l'état précédent. Alerte-moi uniquement si le prix ou le contenu a changé, sinon réponds [NOTHING_NEW].",
+                icon = "travel_explore"
+            )
+        )
+
+        val demoRemoteMcpPresets = listOf(
+            RemoteMcpPreset(
+                id = "notion",
+                name = "Notion",
+                description = "Pages, bases de données et notes Notion via MCP distant.",
+                defaultUrl = "https://mcp.notion.com/mcp",
+                authHint = "Jeton d'intégration Notion (ntn_…)"
+            ),
+            RemoteMcpPreset(
+                id = "github",
+                name = "GitHub",
+                description = "Issues, pull requests, dépôts et recherche de code.",
+                defaultUrl = "https://api.githubcopilot.com/mcp/",
+                authHint = "Personal Access Token GitHub (ghp_…)"
+            ),
+            RemoteMcpPreset(
+                id = "linear",
+                name = "Linear",
+                description = "Tickets, cycles et feuilles de route produit.",
+                defaultUrl = "https://mcp.linear.app/mcp",
+                authHint = "Clé API Linear (lin_api_…)"
+            ),
+            RemoteMcpPreset(
+                id = "slack",
+                name = "Slack",
+                description = "Canaux, messages et résumés d'équipe.",
+                defaultUrl = "https://mcp.slack.com/mcp",
+                authHint = "Jeton Bot ou Utilisateur Slack (xoxb-…)"
+            ),
+            RemoteMcpPreset(
+                id = "zapier",
+                name = "Zapier",
+                description = "Déclenche des milliers d'automatisations tierces.",
+                defaultUrl = "https://mcp.zapier.com/api/mcp/mcp",
+                authHint = "Clé MCP Zapier"
+            ),
+            RemoteMcpPreset(
+                id = "custom",
+                name = "Personnalisé",
+                description = "N'importe quel serveur MCP Streamable HTTP HTTPS.",
+                defaultUrl = "",
+                authHint = "Jeton Bearer optionnel"
+            )
+        )
+
+        val demoArtifacts = listOf(
+            ArtifactRecord(
+                id = "demo_art_1",
+                threadId = "main",
+                title = "Synthèse des emails prioritaires",
+                filename = "synthese-mails.md",
+                mimeType = "text/markdown",
+                sizeBytes = 3420L,
+                downloadUrl = "/api/artifacts/demo_art_1/download",
+                createdAt = now - 5_400_000L
+            ),
+            japanArtifact
+        )
+
+        val demoEngines = listOf(
+            AcpEngineInfo(
+                id = "agy",
+                name = "AGY (Antigravity)",
+                command = "agy",
+                installed = true,
+                description = "Moteur par défaut · navigation, connecteurs et tâches autonomes"
+            ),
+            AcpEngineInfo(
+                id = "claude",
+                name = "Claude Code",
+                command = "claude",
+                installed = true,
+                description = "Agent Anthropic ACP · analyse approfondie et code"
+            ),
+            AcpEngineInfo(
+                id = "codex",
+                name = "Codex CLI",
+                command = "codex",
+                installed = false,
+                description = "Agent OpenAI ACP · automatisation et scripts"
+            ),
+            AcpEngineInfo(
+                id = "opencode",
+                name = "OpenCode",
+                command = "opencode",
+                installed = false,
+                description = "Agent open-source ACP multi-modèles"
+            )
+        )
+
         _uiState.update { state ->
             state.copy(
                 config = state.config.copy(isDemoMode = true),
                 wsState = WsConnectionState.CONNECTED,
                 health = HealthResponse(ok = true, serverName = "Ruzu Démo", acpReady = true, browserReady = true),
+                activeThreadId = "main",
+                threads = demoThreads,
                 gpmConfig = GpmExtensionConfig(
                     enabled = true,
                     googleConnected = true,
@@ -1760,6 +2563,21 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         authMode = "none",
                         capabilities = listOf("HTML → Texte", "JSON", "Anti-SSRF"),
                         toolsCount = 1
+                    ),
+                    ConnectorView(
+                        id = "mcp_notion",
+                        kind = "remote_mcp",
+                        displayName = "Notion",
+                        description = "Pages et bases Notion connectées via MCP distant.",
+                        connected = true,
+                        enabled = true,
+                        autonomy = "ask_before_write",
+                        accountLabel = "mcp.notion.com",
+                        authMode = "bearer",
+                        remoteUrl = "https://mcp.notion.com/mcp",
+                        capabilities = listOf("search_pages", "read_page", "create_page", "update_database"),
+                        toolsCount = 4,
+                        updatedAt = now - 900_000L
                     )
                 ),
                 emailPresets = listOf(
@@ -1769,13 +2587,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     EmailPreset("ovh", "OVHcloud Mail", "ssl0.ovh.net", 993, true, "ssl0.ovh.net", 465, true),
                     EmailPreset("fastmail", "Fastmail", "imap.fastmail.com", 993, true, "smtp.fastmail.com", 465, true)
                 ),
-                messages = listOf(
-                    ChatMessage(
-                        id = 1L,
-                        role = "assistant",
-                        text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste la validation **Sentinel**, la connexion sans exposer tes mots de passe, ta **Mémoire** et le **Journal d'activité** avec les raccourcis ci-dessous."
-                    )
-                ),
+                remoteMcpPresets = demoRemoteMcpPresets,
+                messages = listOf(mainWelcome),
+                routinePresets = demoRoutinePresets,
                 routines = listOf(
                     RoutineRecord(
                         id = "demo_routine_1",
@@ -1783,11 +2597,30 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         cron = "0 8 * * 1-5",
                         prompt = "Résume mes emails prioritaires et mes rendez-vous du jour.",
                         enabled = true,
+                        kind = "recurring",
+                        notifyOnlyIfRelevant = false,
+                        threadId = "main",
                         lastRunAt = now - 7_200_000L,
                         lastStatus = "ok",
                         createdAt = now - 86_400_000L
+                    ),
+                    RoutineRecord(
+                        id = "demo_routine_2",
+                        name = "Veille vols Tokyo",
+                        cron = "0 */4 * * *",
+                        prompt = "Vérifie si un vol direct Paris-Tokyo passe sous 780€, sinon [NOTHING_NEW].",
+                        enabled = true,
+                        kind = "watcher",
+                        notifyOnlyIfRelevant = true,
+                        threadId = "demo_goal_japan",
+                        lastRunAt = now - 1_800_000L,
+                        lastStatus = "silent",
+                        createdAt = now - 43_200_000L
                     )
                 ),
+                artifacts = demoArtifacts,
+                engines = demoEngines,
+                activeEngineId = "agy",
                 memories = listOf(
                     MemoryRecord(
                         id = "demo_mem_1",
@@ -1833,10 +2666,15 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleDemoMessage(text: String) {
-        val userMsg = ChatMessage(id = System.currentTimeMillis(), role = "user", text = text)
+        val activeTid = _uiState.value.activeThreadId
+        val now = System.currentTimeMillis()
+        val userMsg = ChatMessage(id = now, threadId = activeTid, role = "user", text = text, createdAt = now)
         _uiState.update {
+            val nextMsgs = it.messages + userMsg
+            demoMessagesByThread[activeTid] = nextMsgs
             it.copy(
-                messages = it.messages + userMsg,
+                messages = nextMsgs,
+                threads = updateDemoThreadSummary(it.threads, activeTid, nextMsgs),
                 isSending = true,
                 pendingImages = emptyList(),
                 errorMessage = null
@@ -1863,6 +2701,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             id = "approve",
                             label = "Envoyer l'email",
                             description = "Envoi immédiat via API Gmail",
+                            secondary = false
+                        ),
+                        VaultChoiceOption(
+                            id = "approve_session",
+                            label = "Autoriser pour cette tâche (30 min)",
+                            description = "Ne plus redemander pendant 30 min",
                             secondary = false
                         ),
                         VaultChoiceOption(
@@ -1922,13 +2766,64 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } else {
+                val replyTs = System.currentTimeMillis() + 1
                 val reply = ChatMessage(
-                    id = System.currentTimeMillis() + 1,
+                    id = replyTs,
+                    threadId = activeTid,
                     role = "assistant",
-                    text = "Reçu en mode démo ! Sur ta propre VM **Ruzu**, je pilote ton navigateur en autonomie et j'exécute tes tâches en arrière-plan.\n\nAppuie sur **Connecter ma VM →** en haut pour scanner le QR code de ton serveur."
+                    text = "Reçu en mode démo ! Sur ta propre VM **Ruzu**, je pilote ton navigateur en autonomie et j'exécute tes tâches en arrière-plan.\n\nAppuie sur **Connecter ma VM →** en haut pour scanner le QR code de ton serveur.",
+                    createdAt = replyTs
                 )
-                _uiState.update { it.copy(isSending = false, messages = it.messages + reply) }
+                val shouldSpeak = _uiState.value.autoReadAloud
+                _uiState.update { state ->
+                    val nextMsgs = if (state.activeThreadId == activeTid) state.messages + reply else state.messages
+                    demoMessagesByThread[activeTid] = (demoMessagesByThread[activeTid].orEmpty()) + reply
+                    state.copy(
+                        isSending = false,
+                        messages = nextMsgs,
+                        threads = updateDemoThreadSummary(state.threads, activeTid, demoMessagesByThread[activeTid].orEmpty()),
+                        pendingAutoReadMessage = if (shouldSpeak && state.activeThreadId == activeTid) reply else state.pendingAutoReadMessage
+                    )
+                }
             }
+        }
+    }
+
+    private fun updateDemoThreadSummary(
+        threads: List<ThreadRecord>,
+        threadId: String,
+        messages: List<ChatMessage>
+    ): List<ThreadRecord> {
+        val last = messages.lastOrNull()
+        val preview = last?.text?.replace("\n", " ")?.take(90).orEmpty()
+        return threads.map { t ->
+            if (t.id == threadId) {
+                t.copy(
+                    messageCount = messages.size,
+                    lastMessagePreview = preview,
+                    updatedAt = last?.createdAt ?: System.currentTimeMillis()
+                )
+            } else t
+        }
+    }
+
+    private fun buildDemoArtifactContent(artifact: ArtifactRecord): String {
+        return when (artifact.filename) {
+            "comparatif-vols.csv" -> """
+                Compagnie,Vol,Depart,Arrivee,Prix_EUR,Escale
+                ANA,NH216,2026-10-12 20:00,2026-10-13 15:25,812,Direct
+                Air France,AF274,2026-10-12 21:55,2026-10-13 17:30,849,Direct
+                JAL,JL046,2026-10-13 19:15,2026-10-14 14:40,865,Direct
+            """.trimIndent()
+            else -> """
+                # ${artifact.title.ifBlank { artifact.filename }}
+
+                Document généré par Ruzu (mode démo hors ligne).
+
+                - 3 emails prioritaires identifiés aujourd'hui
+                - 1 action recommandée : confirmer le rendez-vous projet avec Alex
+                - Aucun email envoyé sans validation Sentinel
+            """.trimIndent()
         }
     }
 
@@ -1965,14 +2860,23 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetThread() {
+        val activeTid = _uiState.value.activeThreadId
         if (_uiState.value.config.isDemoMode) {
-            _uiState.update { it.copy(messages = emptyList(), isSettingsOpen = false) }
+            demoMessagesByThread[activeTid] = emptyList()
+            _uiState.update {
+                it.copy(
+                    messages = emptyList(),
+                    threads = updateDemoThreadSummary(it.threads, activeTid, emptyList()),
+                    isSettingsOpen = false
+                )
+            }
             return
         }
         viewModelScope.launch {
-            runCatching { apiClient.resetThread() }
+            runCatching { apiClient.resetThread(activeTid) }
                 .onSuccess {
                     _uiState.update { it.copy(messages = emptyList(), isSettingsOpen = false) }
+                    refreshThreads()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(errorMessage = err.message) }
@@ -1980,22 +2884,55 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createRoutine(name: String, cron: String, prompt: String) {
+    fun activateRoutinePreset(preset: RoutinePreset) {
+        createRoutine(
+            name = preset.name,
+            cron = preset.cron.ifBlank { "*/15 * * * *" },
+            prompt = preset.prompt.ifBlank { preset.description },
+            kind = preset.kind.ifBlank { "watcher" },
+            runAt = null,
+            notifyOnlyIfRelevant = preset.notifyOnlyIfRelevant
+        )
+    }
+
+    fun createRoutine(
+        name: String,
+        cron: String,
+        prompt: String,
+        kind: String = "recurring",
+        runAt: Long? = null,
+        notifyOnlyIfRelevant: Boolean = false
+    ) {
+        val threadId = _uiState.value.activeThreadId
         if (_uiState.value.config.isDemoMode) {
             val now = System.currentTimeMillis()
             val created = RoutineRecord(
                 id = "demo_routine_$now",
                 name = name,
-                cron = cron,
+                cron = if (kind == "once") "" else cron,
                 prompt = prompt,
                 enabled = true,
+                kind = kind,
+                runAt = if (kind == "once") runAt else null,
+                notifyOnlyIfRelevant = notifyOnlyIfRelevant || kind == "watcher",
+                threadId = threadId,
                 createdAt = now
             )
             _uiState.update { it.copy(routines = listOf(created) + it.routines) }
             return
         }
         viewModelScope.launch {
-            runCatching { apiClient.createRoutine(name, cron, prompt) }
+            runCatching {
+                apiClient.createRoutine(
+                    name = name,
+                    cron = if (kind == "once") "" else cron,
+                    prompt = prompt,
+                    kind = kind,
+                    runAt = if (kind == "once") runAt else null,
+                    notifyOnlyIfRelevant = notifyOnlyIfRelevant || kind == "watcher",
+                    threadId = threadId
+                )
+            }
                 .onSuccess { created ->
                     _uiState.update { it.copy(routines = listOf(created) + it.routines) }
                 }

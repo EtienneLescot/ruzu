@@ -11,6 +11,8 @@ public final class DotViewModel {
     public var wsState: WsConnectionState = .disconnected
     public var health: HealthResponse?
     public var messages: [ChatMessage] = []
+    public var threads: [ThreadRecord] = []
+    public var activeThreadId: String = "main"
     public var streamingRunId: String?
     public var streamingText = ""
     public var streamingThought = ""
@@ -18,21 +20,32 @@ public final class DotViewModel {
     public var pendingImages: [ImageAttachment] = []
     public var browserTabs: [BrowserTab] = []
     public var routines: [RoutineRecord] = []
+    public var routinePresets: [RoutinePreset] = []
     public var memories: [MemoryRecord] = []
     public var activityLog: [ActivityLogRecord] = []
+    public var artifacts: [ArtifactRecord] = []
+    public var engines: [AcpEngineInfo] = []
+    public var activeEngineId: String = "agy"
     public var gpmConfig = GpmExtensionConfig()
     public var connectedSites: [ConnectedSiteRecord] = []
     public var activeConnectionTab: ActiveTabInfo?
     public var connectors: [ConnectorView] = []
     public var emailPresets: [EmailPreset] = []
+    public var remoteMcpPresets: [RemoteMcpPreset] = []
     public var isBusyConnector = false
+    public var isBusyEngine = false
+    public var isDownloadingArtifactId: String?
     public var isSending = false
     public var isLiveBrowserOpen = false
     public var isGoogleSignInFlow = false
+    public var isThreadsOpen = false
     public var isExtensionsOpen = false
     public var isMemoryActivityOpen = false
+    public var memoryActivityInitialTab = 0
     public var isRoutinesOpen = false
     public var isSettingsOpen = false
+    public var voiceAutoReadEnabled = false
+    public var lastSpokenTriggerMessage: ChatMessage?
     public var activeVaultApproval: VaultApprovalRequest?
     public var approvalStep: String = "credentials"
     public var approvalPromptHint: String?
@@ -48,7 +61,16 @@ public final class DotViewModel {
     public var errorMessage: String?
 
     private let store = KeychainStore()
+    private var demoMessagesByThread: [String: [ChatMessage]] = [:]
     public let client: HubClient
+
+    public var activeThread: ThreadRecord? {
+        threads.first(where: { $0.id == activeThreadId })
+    }
+
+    public var activeThreadTitle: String {
+        activeThread?.title ?? "Fil principal"
+    }
 
     public init() {
         let loaded = KeychainStore().load()
@@ -60,8 +82,11 @@ public final class DotViewModel {
                 self?.wsState = state
                 if state == .connected {
                     await self?.refreshHealthAndMessages()
+                    await self?.refreshThreads()
                     await self?.refreshGpmExtension()
                     await self?.refreshConnectors()
+                    await self?.refreshArtifacts()
+                    await self?.refreshEngines()
                 }
             }
         }
@@ -80,15 +105,142 @@ public final class DotViewModel {
 
     public func refreshAll() async {
         guard config.isConfigured && !config.isDemoMode else { return }
+        await refreshThreads()
         await refreshHealthAndMessages()
         await refreshBrowserTabs()
         await refreshRoutines()
+        await refreshRoutinePresets()
         await refreshGpmExtension()
         await refreshConnections()
         await refreshConnectors()
         await refreshMemories()
         await refreshActivity()
+        await refreshArtifacts()
+        await refreshEngines()
         await refreshPendingVaultApprovals()
+    }
+
+    // MARK: - Multi-Thread & Autonomous Goals
+
+    public func refreshThreads() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let list = try? await client.getThreads() {
+            threads = list
+            if !list.isEmpty && !list.contains(where: { $0.id == activeThreadId }) {
+                activeThreadId = list.first?.id ?? "main"
+            }
+        }
+    }
+
+    public func selectThread(id: String) async {
+        guard id != activeThreadId || messages.isEmpty else { return }
+        activeThreadId = id
+        isSending = false
+        resetStreaming()
+        if config.isDemoMode {
+            messages = demoMessagesByThread[id] ?? []
+            return
+        }
+        do {
+            messages = try await client.getMessages(threadId: id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func createThread(title: String, kind: String = "chat", goalSummary: String? = nil) async {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return }
+        let cleanGoal = goalSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let newId = "demo_thread_\(now)"
+            let introText = kind == "goal"
+                ? "Objectif **\(cleanTitle)** créé (démo).\(cleanGoal.isEmpty ? "" : "\n\nContexte : \(cleanGoal)")\n\nJe suis prêt à travailler dessus en autonomie."
+                : "Nouveau fil **\(cleanTitle)** ouvert (démo). Comment puis-je t'aider ?"
+            let introMsg = ChatMessage(
+                id: now,
+                threadId: newId,
+                role: "assistant",
+                text: introText,
+                createdAt: now
+            )
+            let record = ThreadRecord(
+                id: newId,
+                title: cleanTitle,
+                kind: kind,
+                status: "active",
+                goalSummary: cleanGoal,
+                pinned: false,
+                messageCount: 1,
+                lastMessagePreview: String(introText.prefix(90)),
+                createdAt: now,
+                updatedAt: now
+            )
+            threads.insert(record, at: min(1, threads.count))
+            demoMessagesByThread[newId] = [introMsg]
+            activeThreadId = newId
+            messages = [introMsg]
+            return
+        }
+        do {
+            let resp = try await client.createThread(title: cleanTitle, kind: kind, goalSummary: cleanGoal.isEmpty ? nil : cleanGoal)
+            threads = resp.threads
+            if let created = resp.thread {
+                activeThreadId = created.id
+                messages = (try? await client.getMessages(threadId: created.id)) ?? []
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func togglePinThread(id: String) async {
+        guard let current = threads.first(where: { $0.id == id }) else { return }
+        let nextPinned = !current.pinned
+        if config.isDemoMode {
+            threads = threads.map { t in
+                guard t.id == id else { return t }
+                var copy = t
+                copy.pinned = nextPinned
+                return copy
+            }
+            return
+        }
+        do {
+            let resp = try await client.patchThread(id: id, patch: PatchThreadRequest(pinned: nextPinned))
+            threads = resp.threads
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func deleteThread(id: String) async {
+        if config.isDemoMode {
+            if id == "main" {
+                demoMessagesByThread["main"] = []
+                if activeThreadId == "main" { messages = [] }
+                updateDemoThreadMeta(threadId: "main")
+            } else {
+                threads.removeAll { $0.id == id }
+                demoMessagesByThread.removeValue(forKey: id)
+                if activeThreadId == id {
+                    activeThreadId = "main"
+                    messages = demoMessagesByThread["main"] ?? []
+                }
+            }
+            return
+        }
+        do {
+            let resp = try await client.deleteThread(id: id)
+            threads = resp.threads
+            if activeThreadId == id {
+                activeThreadId = "main"
+                messages = (try? await client.getMessages(threadId: "main")) ?? []
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     public func refreshMemories() async {
@@ -138,6 +290,168 @@ public final class DotViewModel {
         if let resp = try? await client.getConnectors() {
             connectors = resp.connectors
             emailPresets = resp.emailPresets
+            if let mcpPresets = resp.remoteMcpPresets {
+                remoteMcpPresets = mcpPresets
+            }
+        }
+    }
+
+    @discardableResult
+    public func addRemoteMcpConnector(
+        name: String,
+        url: String,
+        authToken: String? = nil,
+        headerName: String? = nil,
+        autonomy: String = "ask_before_write"
+    ) async -> Bool {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanToken = authToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, !cleanUrl.isEmpty else {
+            extensionStatusMessage = "Nom et URL HTTPS du serveur MCP requis."
+            return false
+        }
+
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let slug = cleanName.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+                .joined(separator: "_")
+            let id = "mcp_\(slug.isEmpty ? "\(now)" : slug)"
+            let created = ConnectorView(
+                id: id,
+                kind: "remote_mcp",
+                displayName: cleanName,
+                description: "Serveur MCP distant · \(cleanUrl)",
+                connected: true,
+                enabled: true,
+                autonomy: autonomy,
+                accountLabel: cleanUrl,
+                authMode: (cleanToken?.isEmpty ?? true) ? "none" : "bearer",
+                remoteUrl: cleanUrl,
+                capabilities: ["search", "read_page", "create_item"],
+                toolsCount: 3,
+                updatedAt: now
+            )
+            connectors.removeAll { $0.id == id }
+            connectors.append(created)
+            extensionStatusMessage = "Serveur MCP « \(cleanName) » connecté (mode démo · 3 outils découverts)."
+            return true
+        }
+
+        isBusyConnector = true
+        extensionStatusMessage = "Connexion au serveur MCP « \(cleanName) »…"
+        defer { isBusyConnector = false }
+        do {
+            let req = AddRemoteMcpRequest(
+                name: cleanName,
+                url: cleanUrl,
+                authToken: (cleanToken?.isEmpty ?? true) ? nil : cleanToken,
+                headerName: headerName,
+                autonomy: autonomy
+            )
+            let resp = try await client.addRemoteMcpConnector(req)
+            if let list = resp.connectors { connectors = list }
+            let count = resp.connector?.toolsCount ?? 0
+            extensionStatusMessage = "Serveur MCP « \(cleanName) » connecté · \(count) outils découverts."
+            return true
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func refreshRemoteMcpConnector(id: String) async {
+        if config.isDemoMode {
+            extensionStatusMessage = "Outils MCP actualisés (mode démo)."
+            return
+        }
+        isBusyConnector = true
+        extensionStatusMessage = "Actualisation des outils MCP…"
+        defer { isBusyConnector = false }
+        do {
+            let resp = try await client.refreshRemoteMcpConnector(id: id)
+            if let list = resp.connectors { connectors = list }
+            let count = resp.connector?.toolsCount ?? 0
+            extensionStatusMessage = "Serveur MCP actualisé · \(count) outils disponibles."
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Artifacts & Files
+
+    public func refreshArtifacts(threadId: String? = nil) async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let list = try? await client.getArtifacts(threadId: threadId) {
+            artifacts = list
+        }
+    }
+
+    public func downloadArtifactToTempFile(_ artifact: ArtifactRecord) async -> URL? {
+        isDownloadingArtifactId = artifact.id
+        defer { isDownloadingArtifactId = nil }
+
+        let safeName = Self.sanitizeFilename(artifact.filename, fallback: artifact.id)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruzu-artifacts", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let fileUrl = dir.appendingPathComponent(safeName)
+            let data: Data
+            if config.isDemoMode {
+                data = demoArtifactData(for: artifact)
+            } else {
+                data = try await client.downloadArtifactData(id: artifact.id)
+            }
+            try data.write(to: fileUrl, options: .atomic)
+            return fileUrl
+        } catch {
+            errorMessage = "Téléchargement impossible : \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    public func deleteArtifact(id: String) async {
+        if config.isDemoMode {
+            artifacts.removeAll { $0.id == id }
+            return
+        }
+        do {
+            artifacts = try await client.deleteArtifact(id: id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Multi-ACP Engines
+
+    public func refreshEngines() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let resp = try? await client.getEngines() {
+            activeEngineId = resp.active
+            engines = resp.engines
+        }
+    }
+
+    public func setActiveEngine(id: String) async {
+        if config.isDemoMode {
+            if let target = engines.first(where: { $0.id == id }), target.installed || id == "agy" {
+                activeEngineId = id
+                settingsTestStatus = "Moteur actif : \(target.name) (mode démo)"
+            }
+            return
+        }
+        isBusyEngine = true
+        defer { isBusyEngine = false }
+        do {
+            let resp = try await client.setActiveEngine(id: id)
+            activeEngineId = resp.active
+            engines = resp.engines
+            let label = engines.first(where: { $0.id == resp.active })?.name ?? resp.active
+            settingsTestStatus = "Moteur ACP basculé sur \(label)."
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -253,13 +567,17 @@ public final class DotViewModel {
 
     public func disconnectConnector(id: String) async {
         if config.isDemoMode {
-            connectors = connectors.map { c in
-                guard c.id == id else { return c }
-                var copy = c
-                copy.connected = (id == "web_fetch")
-                copy.enabled = false
-                if id != "web_fetch" { copy.accountLabel = nil }
-                return copy
+            if connectors.first(where: { $0.id == id })?.kind == "remote_mcp" {
+                connectors.removeAll { $0.id == id }
+            } else {
+                connectors = connectors.map { c in
+                    guard c.id == id else { return c }
+                    var copy = c
+                    copy.connected = (id == "web_fetch")
+                    copy.enabled = false
+                    if id != "web_fetch" { copy.accountLabel = nil }
+                    return copy
+                }
             }
             extensionStatusMessage = "Connecteur déconnecté (démo)."
             return
@@ -308,6 +626,8 @@ public final class DotViewModel {
             let replyText: String
             if isSentinel && choiceId == "draft" {
                 replyText = "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
+            } else if isSentinel && choiceId == "approve_session" {
+                replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* et autorisation accordée pour 30 min sur cette tâche."
             } else if isSentinel {
                 replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
             } else {
@@ -315,7 +635,7 @@ public final class DotViewModel {
             }
             let reply = ChatMessage(
                 id: now,
-                threadId: "main",
+                threadId: activeThreadId,
                 role: "assistant",
                 text: replyText,
                 images: [],
@@ -343,6 +663,9 @@ public final class DotViewModel {
             approvalPromptHint = nil
             isSending = false
             messages.append(reply)
+            demoMessagesByThread[activeThreadId] = messages
+            updateDemoThreadMeta(threadId: activeThreadId)
+            lastSpokenTriggerMessage = reply
             return
         }
         isFulfillingApproval = true
@@ -388,12 +711,17 @@ public final class DotViewModel {
     }
 
     public func refreshGpmExtension() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
         if let cfg = try? await client.getGpmExtension() {
             gpmConfig = cfg
         }
     }
 
     public func updateGpmExtension(_ patch: GpmExtensionPatch) async {
+        if config.isDemoMode {
+            if let enabled = patch.enabled { gpmConfig.enabled = enabled }
+            return
+        }
         do {
             gpmConfig = try await client.updateGpmExtension(patch)
         } catch {
@@ -659,23 +987,33 @@ public final class DotViewModel {
     }
 
     public func refreshHealthAndMessages() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
         do {
             health = try await client.getHealth()
-            messages = try await client.getMessages()
+            messages = try await client.getMessages(threadId: activeThreadId)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     public func refreshBrowserTabs() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
         if let tabs = try? await client.getBrowserTabs() {
             browserTabs = tabs
         }
     }
 
     public func refreshRoutines() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
         if let list = try? await client.listRoutines() {
             routines = list
+        }
+    }
+
+    public func refreshRoutinePresets() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let list = try? await client.getRoutinePresets() {
+            routinePresets = list
         }
     }
 
@@ -689,6 +1027,7 @@ public final class DotViewModel {
             return
         }
 
+        let targetThreadId = activeThreadId
         pendingImages = []
         isSending = true
         errorMessage = nil
@@ -696,13 +1035,18 @@ public final class DotViewModel {
         do {
             let resp = try await client.sendMessage(
                 text: text.isEmpty ? "(Image envoyée)" : text,
-                images: images
+                images: images,
+                threadId: targetThreadId
             )
-            appendUnique(resp.userMessage)
-            appendUnique(resp.assistantMessage)
+            if activeThreadId == targetThreadId {
+                appendUnique(resp.userMessage)
+                appendUnique(resp.assistantMessage)
+                lastSpokenTriggerMessage = resp.assistantMessage
+            }
             isSending = false
             resetStreaming()
             await refreshBrowserTabs()
+            await refreshThreads()
         } catch {
             isSending = false
             errorMessage = error.localizedDescription
@@ -710,6 +1054,11 @@ public final class DotViewModel {
     }
 
     public func cancelCurrentRun() async {
+        if config.isDemoMode {
+            isSending = false
+            resetStreaming()
+            return
+        }
         do {
             try await client.cancelRun()
             isSending = false
@@ -721,14 +1070,20 @@ public final class DotViewModel {
 
     public func notifyTakeoverDone() async {
         isLiveBrowserOpen = false
+        if config.isDemoMode { return }
+        let targetThreadId = activeThreadId
         isSending = true
         errorMessage = nil
         do {
-            let resp = try await client.notifyTakeoverDone()
-            appendUnique(resp.userMessage)
-            appendUnique(resp.assistantMessage)
+            let resp = try await client.notifyTakeoverDone(threadId: targetThreadId)
+            if activeThreadId == targetThreadId {
+                appendUnique(resp.userMessage)
+                appendUnique(resp.assistantMessage)
+                lastSpokenTriggerMessage = resp.assistantMessage
+            }
             isSending = false
             await refreshBrowserTabs()
+            await refreshThreads()
         } catch {
             isSending = false
             errorMessage = error.localizedDescription
@@ -854,6 +1209,15 @@ public final class DotViewModel {
         config = fresh
         client.config = fresh
         messages = []
+        threads = []
+        activeThreadId = "main"
+        demoMessagesByThread = [:]
+        artifacts = []
+        routinePresets = []
+        remoteMcpPresets = []
+        engines = []
+        activeEngineId = "agy"
+        lastSpokenTriggerMessage = nil
         activeVaultApproval = nil
         isSettingsOpen = false
         onboardingStatus = nil
@@ -862,7 +1226,9 @@ public final class DotViewModel {
     private func applyDemoSeed() {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         wsState = .connected
-        health = HealthResponse(ok: true, serverName: "Ruzu Démo", acpReady: true, browserReady: true, authMode: "demo", sessionId: nil, push: nil)
+        activeThreadId = "main"
+        lastSpokenTriggerMessage = nil
+        health = HealthResponse(ok: true, serverName: "Ruzu Démo", acpReady: true, browserReady: true, authMode: "demo", sessionId: nil, push: PushStatus(apnsConfigured: true, fcmConfigured: true))
         gpmConfig = GpmExtensionConfig(enabled: true, googleConnected: true, passwordsSyncEnabled: true, accountHint: "demo@ruzu.me")
         connectedSites = [
             ConnectedSiteRecord(domain: "google.com", lastUrl: "https://accounts.google.com", connectedAt: now - 3_600_000),
@@ -919,19 +1285,117 @@ public final class DotViewModel {
             EmailPreset(id: "ovh", label: "OVHcloud Mail", imapHost: "ssl0.ovh.net", imapPort: 993, imapSecure: true, smtpHost: "ssl0.ovh.net", smtpPort: 465, smtpSecure: true),
             EmailPreset(id: "fastmail", label: "Fastmail", imapHost: "imap.fastmail.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.fastmail.com", smtpPort: 465, smtpSecure: true)
         ]
-        messages = [
+        remoteMcpPresets = [
+            RemoteMcpPreset(id: "notion", name: "Notion", description: "Pages, bases de données et recherche workspace.", defaultUrl: "https://mcp.notion.com/mcp", authHint: "Token d'intégration interne Notion (ntn_…)", docsUrl: "https://developers.notion.com"),
+            RemoteMcpPreset(id: "github", name: "GitHub", description: "Dépôts, issues, pull requests et recherche code.", defaultUrl: "https://api.githubcopilot.com/mcp/", authHint: "Personal Access Token GitHub (ghp_…)", docsUrl: "https://github.com/settings/tokens"),
+            RemoteMcpPreset(id: "linear", name: "Linear", description: "Issues, projets, cycles et roadmaps produit.", defaultUrl: "https://mcp.linear.app/mcp", authHint: "Clé API Linear (lin_api_…)", docsUrl: "https://linear.app/settings/api"),
+            RemoteMcpPreset(id: "slack", name: "Slack", description: "Canaux, messages et recherche dans l'équipe.", defaultUrl: "https://mcp.slack.com/mcp", authHint: "Bot / User OAuth Token Slack (xoxb-…)", docsUrl: "https://api.slack.com"),
+            RemoteMcpPreset(id: "zapier", name: "Zapier", description: "Déclenche tes automatisations Zapier MCP.", defaultUrl: "https://mcp.zapier.com/api/mcp/mcp", authHint: "Clé Bearer MCP Zapier", docsUrl: "https://zapier.com/mcp"),
+            RemoteMcpPreset(id: "custom", name: "Personnalisé", description: "N'importe quel serveur MCP Streamable HTTP HTTPS.", defaultUrl: "https://", authHint: "Bearer token optionnel selon ton serveur", docsUrl: nil)
+        ]
+
+        let mainMessages = [
             ChatMessage(
                 id: 1,
                 threadId: "main",
                 role: "assistant",
-                text: "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste la validation **Sentinel**, la connexion sans exposer tes mots de passe, ta **Mémoire** et le **Journal d'activité** avec les raccourcis ci-dessous.",
+                text: "Bienvenue dans la démo **Ruzu v1.3** (`ruzu.me`).\n\nExplore le sélecteur de **Fils & Objectifs** en haut, la **Veille proactive** (1 tap), les **Serveurs MCP distants**, tes **Fichiers** et la **Lecture vocale** sur chaque réponse.",
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
                 takeoverRequested: false,
-                createdAt: now
+                createdAt: now - 300_000
             )
         ]
+        let japanMessages = [
+            ChatMessage(
+                id: 10,
+                threadId: "demo_goal_japan",
+                role: "assistant",
+                text: "Objectif actif : **Veille voyage Japon**.\n\nJ'ai comparé les vols directs Paris → Tokyo en octobre (à partir de **780 € A/R** avec Air France / JAL) et exporté le tableau **`comparatif-vols.csv`** dans ton onglet **Fichiers**.",
+                images: [],
+                toolEvents: [],
+                browserUrl: nil,
+                takeoverRequested: false,
+                createdAt: now - 1_800_000
+            )
+        ]
+        demoMessagesByThread = [
+            "main": mainMessages,
+            "demo_goal_japan": japanMessages
+        ]
+        messages = mainMessages
+
+        threads = [
+            ThreadRecord(
+                id: "main",
+                title: "Fil principal",
+                kind: "chat",
+                status: "active",
+                goalSummary: "",
+                pinned: true,
+                messageCount: mainMessages.count,
+                lastMessagePreview: "Bienvenue dans la démo Ruzu v1.3…",
+                createdAt: now - 86_400_000,
+                updatedAt: now - 300_000
+            ),
+            ThreadRecord(
+                id: "demo_goal_japan",
+                title: "Veille voyage Japon",
+                kind: "goal",
+                status: "active",
+                goalSummary: "Suivre les vols directs Paris → Tokyo en octobre et comparer les hôtels à Kyoto.",
+                pinned: false,
+                messageCount: japanMessages.count,
+                lastMessagePreview: "Comparatif vols Paris-Tokyo exporté dans Fichiers.",
+                createdAt: now - 43_200_000,
+                updatedAt: now - 1_800_000
+            )
+        ]
+
+        routinePresets = [
+            RoutinePreset(
+                id: "proactive_inbox",
+                name: "Veille Emails importants",
+                description: "Surveille les emails non lus toutes les 15 min et alerte uniquement en cas d'urgence.",
+                kind: "watcher",
+                cron: "*/15 * * * *",
+                notifyOnlyIfRelevant: true,
+                prompt: "Vérifie mes emails non lus récents. S'il y a un email urgent ou actionnable non déjà signalé, fais un résumé concis et propose une action. Sinon réponds exactement [NOTHING_NEW].",
+                icon: "mail"
+            ),
+            RoutinePreset(
+                id: "calendar_heads_up",
+                name: "Rappel Agenda imminent",
+                description: "Prépare tes réunions dans les 60 prochaines minutes sans jamais relancer deux fois.",
+                kind: "watcher",
+                cron: "*/15 * * * *",
+                notifyOnlyIfRelevant: true,
+                prompt: "Vérifie mon agenda des 60 prochaines minutes. Si un événement imminent n'a pas encore été préparé, donne un brief rapide. Sinon réponds [NOTHING_NEW].",
+                icon: "calendar"
+            ),
+            RoutinePreset(
+                id: "morning_brief",
+                name: "Brief matinal",
+                description: "Chaque matin ouvré à 8h : priorité emails, agenda du jour et points clés.",
+                kind: "recurring",
+                cron: "0 8 * * 1-5",
+                notifyOnlyIfRelevant: false,
+                prompt: "Prépare mon brief matinal concis : emails importants, rendez-vous du jour et priorités.",
+                icon: "sun"
+            ),
+            RoutinePreset(
+                id: "web_watcher",
+                name: "Veille page web / prix",
+                description: "Suit une page web toutes les 4h et ne te notifie que si quelque chose a changé.",
+                kind: "watcher",
+                cron: "0 */4 * * *",
+                notifyOnlyIfRelevant: true,
+                prompt: "Consulte la page suivie et compare avec le dernier état enregistré. Si un prix ou une disponibilité a changé, préviens-moi. Sinon réponds [NOTHING_NEW].",
+                icon: "globe"
+            )
+        ]
+
         routines = [
             RoutineRecord(
                 id: "demo_routine_1",
@@ -941,9 +1405,59 @@ public final class DotViewModel {
                 enabled: true,
                 lastRunAt: now - 7_200_000,
                 lastStatus: "ok",
-                createdAt: now - 86_400_000
+                createdAt: now - 86_400_000,
+                kind: "recurring",
+                runAt: nil,
+                notifyOnlyIfRelevant: false,
+                threadId: "main"
+            ),
+            RoutineRecord(
+                id: "demo_watcher_1",
+                name: "Veille Emails importants",
+                cron: "*/15 * * * *",
+                prompt: "Vérifie les emails urgents et réponds [NOTHING_NEW] si rien de nouveau.",
+                enabled: true,
+                lastRunAt: now - 900_000,
+                lastStatus: "silent",
+                createdAt: now - 43_200_000,
+                kind: "watcher",
+                runAt: nil,
+                notifyOnlyIfRelevant: true,
+                threadId: "main"
             )
         ]
+
+        artifacts = [
+            ArtifactRecord(
+                id: "demo_art_1",
+                threadId: "main",
+                title: "Synthèse emails prioritaires",
+                filename: "synthese-mails.md",
+                mimeType: "text/markdown",
+                sizeBytes: 1_842,
+                downloadUrl: "/api/artifacts/demo_art_1/download",
+                createdAt: now - 3_600_000
+            ),
+            ArtifactRecord(
+                id: "demo_art_2",
+                threadId: "demo_goal_japan",
+                title: "Comparatif vols Paris–Tokyo",
+                filename: "comparatif-vols.csv",
+                mimeType: "text/csv",
+                sizeBytes: 2_460,
+                downloadUrl: "/api/artifacts/demo_art_2/download",
+                createdAt: now - 1_800_000
+            )
+        ]
+
+        activeEngineId = "agy"
+        engines = [
+            AcpEngineInfo(id: "agy", name: "AGY", command: "agy", installed: true, description: "Moteur Antigravity par défaut (optimisé Ruzu)"),
+            AcpEngineInfo(id: "claude", name: "Claude Code", command: "claude", installed: true, description: "Agent Anthropic Claude via ACP"),
+            AcpEngineInfo(id: "codex", name: "Codex", command: "codex", installed: false, description: "Agent OpenAI Codex CLI via ACP"),
+            AcpEngineInfo(id: "opencode", name: "OpenCode", command: "opencode", installed: false, description: "Agent open-source multi-modèles via ACP")
+        ]
+
         memories = [
             MemoryRecord(
                 id: "demo_mem_1",
@@ -986,11 +1500,14 @@ public final class DotViewModel {
 
     private func handleDemoMessage(_ text: String) async {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let tid = activeThreadId
         messages.append(
-            ChatMessage(id: now, threadId: "main", role: "user", text: text, images: [], toolEvents: [], browserUrl: nil, takeoverRequested: false, createdAt: now)
+            ChatMessage(id: now, threadId: tid, role: "user", text: text, images: [], toolEvents: [], browserUrl: nil, takeoverRequested: false, createdAt: now)
         )
+        demoMessagesByThread[tid] = messages
+        updateDemoThreadMeta(threadId: tid)
         isSending = true
-        try? await Task.sleep(for: .milliseconds(800))
+        try? await Task.sleep(for: .milliseconds(700))
         let lower = text.lowercased()
         if lower.contains("mail") || lower.contains("gmail") {
             isSending = false
@@ -1006,6 +1523,7 @@ public final class DotViewModel {
                 digits: nil,
                 choices: [
                     VaultChoiceOption(id: "approve", label: "Envoyer l'email", description: "Envoi immédiat via API Gmail", secondary: false),
+                    VaultChoiceOption(id: "approve_session", label: "Autoriser pour cette tâche (30 min)", description: "Ne plus redemander pendant 30 min", secondary: false),
                     VaultChoiceOption(id: "draft", label: "Enregistrer en brouillon", description: "Aucun envoi — tu pourras relire avant", secondary: false)
                 ],
                 previewFields: [
@@ -1055,19 +1573,21 @@ public final class DotViewModel {
             approvalPromptHint = "Choisis ta méthode de connexion :"
         } else {
             isSending = false
-            messages.append(
-                ChatMessage(
-                    id: now + 1,
-                    threadId: "main",
-                    role: "assistant",
-                    text: "Reçu en mode démo ! Sur ta propre VM **Ruzu**, je pilote ton navigateur en autonomie.\n\nAppuie sur **Connecter ma VM →** en haut pour scanner ton QR code.",
-                    images: [],
-                    toolEvents: [],
-                    browserUrl: nil,
-                    takeoverRequested: false,
-                    createdAt: now + 1
-                )
+            let reply = ChatMessage(
+                id: now + 1,
+                threadId: tid,
+                role: "assistant",
+                text: "Reçu en mode démo dans **\(activeThreadTitle)** ! Sur ta propre VM **Ruzu**, j'agis en autonomie avec tes connecteurs et tes serveurs MCP.\n\nAppuie sur **Connecter ma VM →** en haut pour scanner ton QR code.",
+                images: [],
+                toolEvents: [],
+                browserUrl: nil,
+                takeoverRequested: false,
+                createdAt: now + 1
             )
+            messages.append(reply)
+            demoMessagesByThread[tid] = messages
+            updateDemoThreadMeta(threadId: tid)
+            lastSpokenTriggerMessage = reply
         }
     }
 
@@ -1096,30 +1616,102 @@ public final class DotViewModel {
     }
 
     public func resetThread() async {
+        let tid = activeThreadId
         if config.isDemoMode {
             messages = []
+            demoMessagesByThread[tid] = []
+            updateDemoThreadMeta(threadId: tid)
             isSettingsOpen = false
             return
         }
         do {
-            try await client.resetThread()
+            try await client.resetThread(threadId: tid)
             messages = []
             isSettingsOpen = false
+            await refreshThreads()
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    public func createRoutine(name: String, cron: String, prompt: String) async {
+    public func createRoutine(
+        name: String,
+        cron: String,
+        prompt: String,
+        kind: String = "recurring",
+        runAt: Int64? = nil,
+        notifyOnlyIfRelevant: Bool = false,
+        threadId: String? = nil
+    ) async {
+        let resolvedThreadId = threadId ?? activeThreadId
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let created = RoutineRecord(
+                id: "demo_routine_\(now)",
+                name: name,
+                cron: kind == "once" ? "" : cron,
+                prompt: prompt,
+                enabled: true,
+                lastRunAt: nil,
+                lastStatus: nil,
+                createdAt: now,
+                kind: kind,
+                runAt: runAt,
+                notifyOnlyIfRelevant: notifyOnlyIfRelevant,
+                threadId: resolvedThreadId
+            )
+            routines.insert(created, at: 0)
+            return
+        }
         do {
-            let created = try await client.createRoutine(name: name, cron: cron, prompt: prompt)
+            let created = try await client.createRoutine(
+                name: name,
+                cron: kind == "once" ? "" : cron,
+                prompt: prompt,
+                kind: kind,
+                runAt: runAt,
+                notifyOnlyIfRelevant: notifyOnlyIfRelevant,
+                threadId: resolvedThreadId
+            )
             routines.insert(created, at: 0)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
+    public func enableRoutinePreset(_ preset: RoutinePreset) async {
+        await createRoutine(
+            name: preset.name,
+            cron: preset.cron,
+            prompt: preset.prompt,
+            kind: preset.kind,
+            runAt: nil,
+            notifyOnlyIfRelevant: preset.notifyOnlyIfRelevant,
+            threadId: activeThreadId
+        )
+    }
+
     public func toggleRoutine(id: String, enabled: Bool) async {
+        if config.isDemoMode {
+            if let idx = routines.firstIndex(where: { $0.id == id }) {
+                let r = routines[idx]
+                routines[idx] = RoutineRecord(
+                    id: r.id,
+                    name: r.name,
+                    cron: r.cron,
+                    prompt: r.prompt,
+                    enabled: enabled,
+                    lastRunAt: r.lastRunAt,
+                    lastStatus: r.lastStatus,
+                    createdAt: r.createdAt,
+                    kind: r.kind,
+                    runAt: r.runAt,
+                    notifyOnlyIfRelevant: r.notifyOnlyIfRelevant,
+                    threadId: r.threadId
+                )
+            }
+            return
+        }
         do {
             let updated = try await client.toggleRoutine(id: id, enabled: enabled)
             if let idx = routines.firstIndex(where: { $0.id == id }) {
@@ -1131,6 +1723,39 @@ public final class DotViewModel {
     }
 
     public func runRoutineNow(id: String) async {
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            if let idx = routines.firstIndex(where: { $0.id == id }) {
+                let r = routines[idx]
+                routines[idx] = RoutineRecord(
+                    id: r.id,
+                    name: r.name,
+                    cron: r.cron,
+                    prompt: r.prompt,
+                    enabled: r.kind == "once" ? false : r.enabled,
+                    lastRunAt: now,
+                    lastStatus: r.notifyOnlyIfRelevant ? "silent" : "ok",
+                    createdAt: r.createdAt,
+                    kind: r.kind,
+                    runAt: r.runAt,
+                    notifyOnlyIfRelevant: r.notifyOnlyIfRelevant,
+                    threadId: r.threadId
+                )
+                if !r.notifyOnlyIfRelevant {
+                    let msg = ChatMessage(
+                        id: now,
+                        threadId: activeThreadId,
+                        role: "routine",
+                        text: "**\(r.name)** exécutée (démo) : aucune action bloquante détectée.",
+                        createdAt: now
+                    )
+                    messages.append(msg)
+                    demoMessagesByThread[activeThreadId] = messages
+                    updateDemoThreadMeta(threadId: activeThreadId)
+                }
+            }
+            return
+        }
         do {
             try await client.runRoutineNow(id: id)
             await refreshRoutines()
@@ -1141,6 +1766,10 @@ public final class DotViewModel {
     }
 
     public func deleteRoutine(id: String) async {
+        if config.isDemoMode {
+            routines.removeAll { $0.id == id }
+            return
+        }
         do {
             try await client.deleteRoutine(id: id)
             routines.removeAll { $0.id == id }
@@ -1164,38 +1793,55 @@ public final class DotViewModel {
                 sessionId: health?.sessionId,
                 push: health?.push
             )
-        case let .chatStart(runId, userMessage):
+        case let .chatStart(runId, threadId, userMessage):
+            guard threadId == activeThreadId else { return }
             if let userMessage { appendUnique(userMessage) }
             streamingRunId = runId
             streamingText = ""
             streamingThought = ""
             streamingTools = []
             isSending = true
-        case let .chatDelta(runId, delta):
+        case let .chatDelta(runId, threadId, delta):
+            guard threadId == activeThreadId else { return }
             streamingRunId = runId
             streamingText += delta
             isSending = true
-        case let .chatThought(runId, delta):
+        case let .chatThought(runId, threadId, delta):
+            guard threadId == activeThreadId else { return }
             streamingRunId = runId
             streamingThought = String((streamingThought + delta).suffix(600))
-        case let .chatTool(_, tool):
+        case let .chatTool(_, threadId, tool):
+            guard threadId == activeThreadId else { return }
             if let idx = streamingTools.firstIndex(where: { $0.id == tool.id }) {
                 streamingTools[idx] = tool
             } else {
                 streamingTools.append(tool)
             }
-        case let .chatDone(_, message):
-            appendUnique(message)
-            isSending = false
-            resetStreaming()
-            Task { await refreshBrowserTabs() }
-        case let .chatError(_, error):
+        case let .chatDone(_, threadId, message):
+            if threadId == activeThreadId || message.threadId == activeThreadId {
+                appendUnique(message)
+                lastSpokenTriggerMessage = message
+                isSending = false
+                resetStreaming()
+            }
+            Task {
+                await refreshBrowserTabs()
+                await refreshThreads()
+            }
+        case let .chatError(_, threadId, error):
+            guard threadId == activeThreadId else { return }
             isSending = false
             resetStreaming()
             errorMessage = error
         case let .routineDone(message, _):
-            appendUnique(message)
-            Task { await refreshRoutines() }
+            if message.threadId == activeThreadId {
+                appendUnique(message)
+                lastSpokenTriggerMessage = message
+            }
+            Task {
+                await refreshRoutines()
+                await refreshThreads()
+            }
         case let .vaultApprovalRequested(approval):
             let step = stepForApprovalKind(approval.kind)
             activeVaultApproval = approval
@@ -1229,13 +1875,73 @@ public final class DotViewModel {
             routines = list
         case let .activityUpdated(items):
             activityLog = items
-        case .threadReset:
-            messages = []
-            isSending = false
-            resetStreaming()
+        case let .threadsUpdated(list):
+            threads = list
+            if !list.isEmpty && !list.contains(where: { $0.id == activeThreadId }) {
+                Task { await selectThread(id: "main") }
+            }
+        case let .artifactsUpdated(list):
+            artifacts = list
+        case let .enginesUpdated(active, list):
+            activeEngineId = active
+            engines = list
+        case let .threadReset(threadId):
+            if threadId == activeThreadId {
+                messages = []
+                isSending = false
+                resetStreaming()
+            }
+            Task { await refreshThreads() }
         case .unknown:
             break
         }
+    }
+
+    private func updateDemoThreadMeta(threadId: String) {
+        let msgs = demoMessagesByThread[threadId] ?? []
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let preview = msgs.last?.text.replacingOccurrences(of: "\n", with: " ") ?? ""
+        threads = threads.map { t in
+            guard t.id == threadId else { return t }
+            var copy = t
+            copy.messageCount = msgs.count
+            copy.lastMessagePreview = String(preview.prefix(90))
+            copy.updatedAt = now
+            return copy
+        }
+    }
+
+    private func demoArtifactData(for artifact: ArtifactRecord) -> Data {
+        if artifact.filename.hasSuffix(".csv") {
+            let csv = """
+            Compagnie,Trajet,Dates,Escales,Prix_EUR
+            Air France,CDG -> HND,12 Oct - 24 Oct,Direct,845
+            Japan Airlines,CDG -> HND,13 Oct - 25 Oct,Direct,780
+            ANA,CDG -> HND,14 Oct - 26 Oct,Direct,815
+            """
+            return Data(csv.utf8)
+        }
+        let md = """
+        # \(artifact.title)
+
+        Généré par Ruzu (mode démo).
+
+        - **Alex (Projet)** — Confirmation appel demain à 10h
+        - **Facture Cloud** — Échéance dans 5 jours (aucune action urgente)
+        - **Agenda** — 2 réunions préparées dans Google Calendar
+        """
+        return Data(md.utf8)
+    }
+
+    private static func sanitizeFilename(_ raw: String, fallback: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty || base == "." || base == ".." {
+            return "\(fallback).bin"
+        }
+        return base
     }
 
     private func appendUnique(_ message: ChatMessage) {

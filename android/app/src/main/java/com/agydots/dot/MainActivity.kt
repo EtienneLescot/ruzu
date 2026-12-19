@@ -1,6 +1,7 @@
 package com.agydots.dot
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -22,9 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import com.agydots.dot.notifications.DotNotifications
 import com.agydots.dot.ui.DotViewModel
+import com.agydots.dot.ui.VoiceSpeaker
 import com.agydots.dot.ui.screens.ExtensionsSheet
 import com.agydots.dot.ui.screens.LiveBrowserDialog
 import com.agydots.dot.ui.screens.MemoryActivitySheet
@@ -33,6 +36,7 @@ import com.agydots.dot.ui.screens.OnboardingScreen
 import com.agydots.dot.ui.screens.RoutinesSheet
 import com.agydots.dot.ui.screens.SettingsSheet
 import com.agydots.dot.ui.screens.ThreadScreen
+import com.agydots.dot.ui.screens.ThreadsSheet
 import com.agydots.dot.ui.screens.VaultApprovalDialog
 import com.agydots.dot.ui.theme.RuzuTheme
 import com.agydots.dot.vault.BiometricHelper
@@ -43,6 +47,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val viewModel: DotViewModel by viewModels()
+    private lateinit var voiceSpeaker: VoiceSpeaker
 
     private val notificationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -50,6 +55,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        voiceSpeaker = VoiceSpeaker(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -59,6 +65,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             RuzuTheme {
                 val state by viewModel.uiState.collectAsState()
+                val speakingMessageId by voiceSpeaker.speakingMessageId.collectAsState()
                 val scope = rememberCoroutineScope()
                 var draftText by remember { mutableStateOf("") }
 
@@ -88,6 +95,33 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                LaunchedEffect(state.pendingAutoReadMessage) {
+                    val msg = state.pendingAutoReadMessage ?: return@LaunchedEffect
+                    voiceSpeaker.speak(msg.id, msg.text)
+                    viewModel.consumePendingAutoReadMessage()
+                }
+
+                LaunchedEffect(state.pendingArtifactShare) {
+                    val share = state.pendingArtifactShare ?: return@LaunchedEffect
+                    viewModel.consumePendingArtifactShare()
+                    runCatching {
+                        val uri = FileProvider.getUriForFile(
+                            this@MainActivity,
+                            "${BuildConfig.APPLICATION_ID}.fileprovider",
+                            share.file
+                        )
+                        val mime = share.mimeType.ifBlank { "*/*" }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = mime
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, share.title)
+                            clipData = ClipData.newRawUri(share.title, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(sendIntent, "Ouvrir ou partager ${share.title}"))
+                    }
+                }
+
                 LaunchedEffect(state.config.isConfigured, state.config.isDemoMode) {
                     if (state.config.isConfigured && !state.config.isDemoMode) {
                         maybeRequestNotificationsPermission()
@@ -113,6 +147,7 @@ class MainActivity : FragmentActivity() {
                     ThreadScreen(
                         state = state,
                         draftText = draftText,
+                        speakingMessageId = speakingMessageId,
                         onDraftChange = { draftText = it },
                         onSend = { text ->
                             draftText = ""
@@ -125,6 +160,7 @@ class MainActivity : FragmentActivity() {
                             )
                         },
                         onVoiceInput = {
+                            voiceSpeaker.stop()
                             val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(
                                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -135,7 +171,19 @@ class MainActivity : FragmentActivity() {
                             }
                             runCatching { voiceLauncher.launch(speechIntent) }
                         },
+                        onToggleAutoRead = {
+                            if (state.autoReadAloud) {
+                                voiceSpeaker.stop()
+                            }
+                            viewModel.toggleAutoReadAloud()
+                        },
+                        onToggleSpeakMessage = { msg ->
+                            voiceSpeaker.toggleSpeak(msg.id, msg.text)
+                        },
+                        onStopSpeaking = { voiceSpeaker.stop() },
+                        onOpenArtifact = viewModel::downloadAndShareArtifact,
                         onRemovePendingImage = viewModel::removePendingImage,
+                        onOpenThreads = { viewModel.setThreadsOpen(true) },
                         onOpenLiveBrowser = { viewModel.setLiveBrowserOpen(true) },
                         onOpenExtensions = { viewModel.setExtensionsOpen(true) },
                         onOpenMemoryActivity = { viewModel.setMemoryActivityOpen(true) },
@@ -143,6 +191,24 @@ class MainActivity : FragmentActivity() {
                         onOpenSettings = { viewModel.setSettingsOpen(true) },
                         onExitDemoToConnect = viewModel::exitToOnboarding,
                         onClearError = viewModel::clearError
+                    )
+                }
+
+                if (state.isThreadsOpen) {
+                    ThreadsSheet(
+                        threads = state.threads,
+                        activeThreadId = state.activeThreadId,
+                        onDismiss = { viewModel.setThreadsOpen(false) },
+                        onSelectThread = { threadId ->
+                            voiceSpeaker.stop()
+                            viewModel.selectThread(threadId)
+                        },
+                        onCreateThread = { title, kind, goalSummary ->
+                            voiceSpeaker.stop()
+                            viewModel.createThread(title, kind, goalSummary)
+                        },
+                        onRenameThread = viewModel::renameThread,
+                        onDeleteThread = viewModel::deleteThread
                     )
                 }
 
@@ -178,6 +244,7 @@ class MainActivity : FragmentActivity() {
                         serverUrl = state.config.serverUrl,
                         connectors = state.connectors,
                         emailPresets = state.emailPresets,
+                        remoteMcpPresets = state.remoteMcpPresets,
                         isBusyConnector = state.isBusyConnector,
                         gpmConfig = state.gpmConfig,
                         isActivatingGpm = state.isConnectingGoogle,
@@ -186,6 +253,8 @@ class MainActivity : FragmentActivity() {
                         onDismiss = { viewModel.setExtensionsOpen(false) },
                         onStartGoogleOAuth = viewModel::startGoogleConnector,
                         onConfigureEmailImap = viewModel::configureEmailImap,
+                        onAddRemoteMcp = viewModel::addRemoteMcpConnector,
+                        onRefreshRemoteMcp = viewModel::refreshRemoteMcpConnector,
                         onUpdateConnector = viewModel::updateConnector,
                         onDisconnectConnector = viewModel::disconnectConnector,
                         onActivateGpm = viewModel::activateGooglePasswordManager,
@@ -270,16 +339,22 @@ class MainActivity : FragmentActivity() {
                     MemoryActivitySheet(
                         memories = state.memories,
                         activityLog = state.activityLog,
+                        artifacts = state.artifacts,
+                        downloadingArtifactId = state.downloadingArtifactId,
                         onDismiss = { viewModel.setMemoryActivityOpen(false) },
                         onAddMemory = viewModel::addMemory,
-                        onDeleteMemory = viewModel::deleteMemory
+                        onDeleteMemory = viewModel::deleteMemory,
+                        onOpenArtifact = viewModel::downloadAndShareArtifact,
+                        onDeleteArtifact = viewModel::deleteArtifact
                     )
                 }
 
                 if (state.isRoutinesOpen) {
                     RoutinesSheet(
                         routines = state.routines,
+                        presets = state.routinePresets,
                         onDismiss = { viewModel.setRoutinesOpen(false) },
+                        onActivatePreset = viewModel::activateRoutinePreset,
                         onCreate = viewModel::createRoutine,
                         onToggle = viewModel::toggleRoutine,
                         onRunNow = viewModel::runRoutineNow,
@@ -292,6 +367,11 @@ class MainActivity : FragmentActivity() {
                         config = state.config,
                         health = state.health,
                         testStatus = state.settingsTestStatus,
+                        engines = state.engines,
+                        activeEngineId = state.activeEngineId,
+                        isSwitchingEngine = state.isSwitchingEngine,
+                        engineStatusMessage = state.engineStatusMessage,
+                        onSelectEngine = viewModel::selectEngine,
                         onDismiss = { viewModel.setSettingsOpen(false) },
                         onTest = viewModel::testConnection,
                         onSave = viewModel::saveSettings,
@@ -323,6 +403,13 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         viewModel.isAppInForeground = false
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (::voiceSpeaker.isInitialized) {
+            voiceSpeaker.shutdown()
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

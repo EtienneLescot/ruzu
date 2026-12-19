@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import cron from "node-cron";
+import type { ArtifactManager } from "../artifacts.js";
 import type {
   ActivityCategory,
   ActivityStatus,
@@ -38,6 +39,20 @@ import {
   type GoogleWorkspaceSecrets,
   type PendingGoogleOAuth,
 } from "./google-workspace.js";
+import {
+  assertSafePublicUrl,
+  callRemoteMcpTool,
+  discoverRemoteMcpTools,
+  isMutatingRemoteTool,
+  REMOTE_MCP_PRESETS,
+  sanitizeHeaderName,
+  slugifyRemoteMcpName,
+  type RemoteMcpClientOptions,
+  type RemoteMcpConfig,
+  type RemoteMcpPreset,
+  type RemoteMcpSecrets,
+  type RemoteMcpToolDefinition,
+} from "./remote-mcp.js";
 import { runWebFetch } from "./web-fetch.js";
 
 export interface McpToolSpec {
@@ -55,7 +70,8 @@ export interface PublicConnectorView {
   enabled: boolean;
   autonomy: ConnectorAutonomy;
   accountLabel: string | null;
-  authMode?: "byo" | "relay" | "imap_smtp" | "none";
+  authMode?: "byo" | "relay" | "imap_smtp" | "remote_mcp" | "none";
+  remoteUrl?: string | null;
   capabilities: string[];
   toolsCount: number;
   updatedAt: number;
@@ -389,17 +405,101 @@ const ROUTINE_TOOLS: McpToolSpec[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "reminder_create",
+    description:
+      "Crée un rappel ponctuel unique qui se déclenchera automatiquement à une date/heure précise puis se désactivera.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nom court lisible du rappel." },
+        runAtIso: { type: "string", description: "Date/heure cible au format ISO 8601 (ex: 2026-12-20T18:00:00+01:00)." },
+        prompt: { type: "string", description: "Instruction ou message à rappeler au moment prévu." },
+        threadId: { type: "string", description: "Fil cible optionnel (défaut: 'main')." },
+      },
+      required: ["name", "runAtIso", "prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "watcher_create",
+    description:
+      "Crée une veille proactive silencieuse qui s'exécute périodiquement et ne prévient l'utilisateur que si quelque chose de nouveau ou d'important survient (sinon répond [NOTHING_NEW]).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nom court de la veille (ex: 'Veille Emails importants')." },
+        cron: { type: "string", description: "Expression cron 5 champs (ex: '*/15 * * * *' ou '0 */4 * * *')." },
+        prompt: { type: "string", description: "Instruction de veille utilisant watcher_get_state et watcher_save_state." },
+        threadId: { type: "string", description: "Fil cible optionnel (défaut: 'main')." },
+      },
+      required: ["name", "cron", "prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "watcher_get_state",
+    description:
+      "Lit l'état persistant (repères/watermarks) d'une veille proactive pour éviter les alertes en double.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        routineId: { type: "string", description: "Identifiant de la routine/veille." },
+      },
+      required: ["routineId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "watcher_save_state",
+    description:
+      "Sauvegarde l'état persistant (ex: derniers IDs d'emails, événements ou prix vus) d'une veille proactive.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        routineId: { type: "string", description: "Identifiant de la routine/veille." },
+        state: { type: "object", description: "Objet JSON contenant les repères sauvegardés." },
+      },
+      required: ["routineId", "state"],
+      additionalProperties: false,
+    },
+  },
+];
+
+const ARTIFACT_TOOLS: McpToolSpec[] = [
+  {
+    name: "artifact_publish",
+    description:
+      "Publie un fichier généré dans l'espace de travail (Markdown, CSV, PDF, image, archive…) pour que l'utilisateur puisse le télécharger directement depuis son mobile ou le web.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Chemin du fichier dans l'espace de travail (sans '..')." },
+        title: { type: "string", description: "Titre lisible optionnel." },
+        threadId: { type: "string", description: "Identifiant du fil associé (défaut: 'main')." },
+      },
+      required: ["filePath"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export interface ConnectorManagerHooks {
   onMemoriesChanged?: () => void;
   onRoutinesChanged?: () => void;
   onActivity?: () => void;
+  artifacts?: ArtifactManager;
+  remoteMcpOptions?: RemoteMcpClientOptions;
+  sessionApprovalTtlMs?: number;
 }
+
+const DEFAULT_SESSION_APPROVAL_TTL_MS = 30 * 60_000;
 
 export class ConnectorManager {
   private readonly cipher: ConnectorSecretCipher;
   private readonly pendingGoogleOAuth = new Map<string, PendingGoogleOAuth>();
+  private readonly sessionApprovals = new Map<string, number>();
+  private readonly sessionApprovalTtlMs: number;
 
   constructor(
     private readonly db: HubDatabase,
@@ -409,6 +509,7 @@ export class ConnectorManager {
     private readonly hooks?: ConnectorManagerHooks
   ) {
     this.cipher = new ConnectorSecretCipher(dataDir);
+    this.sessionApprovalTtlMs = hooks?.sessionApprovalTtlMs ?? DEFAULT_SESSION_APPROVAL_TTL_MS;
     this.ensureDefaults();
   }
 
@@ -444,19 +545,33 @@ export class ConnectorManager {
 
   private isConnectedRecord(rec: StoredConnectorRecord | null): boolean {
     if (!rec) return false;
-    if (rec.kind === "web_fetch") return true;
+    if (rec.kind === "web_fetch" || rec.kind === "remote_mcp") return true;
     return Boolean(rec.secretsEnc);
   }
 
+  private parseRemoteConfig(rec: StoredConnectorRecord): RemoteMcpConfig {
+    try {
+      const parsed = JSON.parse(rec.configJson || "{}") as Partial<RemoteMcpConfig>;
+      return {
+        url: typeof parsed.url === "string" ? parsed.url : "",
+        headerName: typeof parsed.headerName === "string" ? parsed.headerName : "Authorization",
+        tools: Array.isArray(parsed.tools) ? (parsed.tools as RemoteMcpToolDefinition[]) : [],
+      };
+    } catch {
+      return { url: "", headerName: "Authorization", tools: [] };
+    }
+  }
+
   listPublicConnectors(): PublicConnectorView[] {
-    const byId = new Map(this.db.listConnectors().map((r) => [r.id, r]));
+    const allRecords = this.db.listConnectors();
+    const byId = new Map(allRecords.map((r) => [r.id, r]));
 
     const google = byId.get("google_workspace") ?? null;
     const googleCfg = google ? (JSON.parse(google.configJson || "{}") as { mode?: "byo" | "relay" }) : {};
     const email = byId.get("email_imap") ?? null;
     const webFetch = byId.get("web_fetch") ?? null;
 
-    return [
+    const list: PublicConnectorView[] = [
       {
         id: "google_workspace",
         kind: "google_workspace",
@@ -467,6 +582,7 @@ export class ConnectorManager {
         autonomy: google?.autonomy ?? "ask_before_write",
         accountLabel: google?.accountLabel ?? null,
         authMode: googleCfg.mode ?? (process.env.GOOGLE_OAUTH_CLIENT_ID ? "byo" : "relay"),
+        remoteUrl: null,
         capabilities: ["Gmail", "Calendar", "Drive", "Docs", "Sheets"],
         toolsCount: GOOGLE_WORKSPACE_TOOLS.length,
         updatedAt: google?.updatedAt ?? 0,
@@ -481,6 +597,7 @@ export class ConnectorManager {
         autonomy: email?.autonomy ?? "ask_before_write",
         accountLabel: email?.accountLabel ?? null,
         authMode: "imap_smtp",
+        remoteUrl: null,
         capabilities: ["Recherche", "Lecture", "Brouillons", "Envoi SMTP"],
         toolsCount: EMAIL_IMAP_TOOLS.length,
         updatedAt: email?.updatedAt ?? 0,
@@ -495,15 +612,50 @@ export class ConnectorManager {
         autonomy: "autonomous",
         accountLabel: "Intégré · Zéro configuration",
         authMode: "none",
+        remoteUrl: null,
         capabilities: ["HTML → Texte", "JSON", "Anti-SSRF"],
         toolsCount: WEB_FETCH_TOOLS.length,
         updatedAt: webFetch?.updatedAt ?? 0,
       },
     ];
+
+    for (const rec of allRecords) {
+      if (rec.kind !== "remote_mcp") continue;
+      const cfg = this.parseRemoteConfig(rec);
+      let hostLabel = rec.accountLabel;
+      if (!hostLabel && cfg.url) {
+        try {
+          hostLabel = new URL(cfg.url).hostname;
+        } catch {
+          hostLabel = cfg.url;
+        }
+      }
+      list.push({
+        id: rec.id,
+        kind: "remote_mcp",
+        displayName: rec.displayName,
+        description: `Serveur MCP distant · ${hostLabel || cfg.url}`,
+        connected: true,
+        enabled: rec.enabled,
+        autonomy: rec.autonomy,
+        accountLabel: hostLabel,
+        authMode: "remote_mcp",
+        remoteUrl: cfg.url || null,
+        capabilities: cfg.tools.map((t) => t.name),
+        toolsCount: cfg.tools.length,
+        updatedAt: rec.updatedAt,
+      });
+    }
+
+    return list;
   }
 
   getEmailPresets() {
     return Object.values(EMAIL_PRESETS);
+  }
+
+  getRemoteMcpPresets(): RemoteMcpPreset[] {
+    return REMOTE_MCP_PRESETS;
   }
 
   updateConnector(
@@ -517,6 +669,10 @@ export class ConnectorManager {
         ? patch.autonomy
         : existing.autonomy;
     const enabled = typeof patch.enabled === "boolean" ? patch.enabled : existing.enabled;
+    // Clear any cached 30-min session approval if autonomy changed or connector disabled
+    if (patch.autonomy !== undefined || enabled === false) {
+      this.sessionApprovals.delete(id);
+    }
     this.db.upsertConnector({
       id: existing.id,
       kind: existing.kind,
@@ -532,6 +688,7 @@ export class ConnectorManager {
   }
 
   disconnectConnector(id: string): boolean {
+    this.sessionApprovals.delete(id);
     if (id === "web_fetch") {
       this.updateConnector("web_fetch", { enabled: false });
       return true;
@@ -539,6 +696,127 @@ export class ConnectorManager {
     const ok = this.db.deleteConnector(id);
     if (ok) this.onChanged?.();
     return ok;
+  }
+
+  // ---- Remote MCP Connectors (Streamable HTTP JSON-RPC 2.0 + SSRF Protection) ----
+
+  async addRemoteMcpConnector(input: {
+    name: string;
+    url: string;
+    authToken?: string;
+    headerName?: string;
+    autonomy?: ConnectorAutonomy;
+    skipVerify?: boolean;
+    tools?: RemoteMcpToolDefinition[];
+  }): Promise<PublicConnectorView> {
+    const displayName = (input.name || "").trim().slice(0, 80);
+    const rawUrl = (input.url || "").trim();
+    if (!displayName) {
+      throw new Error("Nom du serveur MCP requis.");
+    }
+    if (!rawUrl) {
+      throw new Error("URL du serveur MCP requise.");
+    }
+
+    // ALWAYS enforce SSRF protection before storing or connecting (even when skipVerify is true)
+    const assertUrl = this.hooks?.remoteMcpOptions?.assertUrl ?? assertSafePublicUrl;
+    const parsedUrl = await assertUrl(rawUrl);
+    const headerName = sanitizeHeaderName(input.headerName);
+    const authToken = typeof input.authToken === "string" ? input.authToken.trim() : "";
+
+    let discoveredTools: RemoteMcpToolDefinition[] = Array.isArray(input.tools) ? input.tools : [];
+    if (!input.skipVerify) {
+      discoveredTools = await discoverRemoteMcpTools(
+        { url: parsedUrl.toString(), authToken: authToken || undefined, headerName },
+        this.hooks?.remoteMcpOptions
+      );
+    }
+
+    const baseSlug = slugifyRemoteMcpName(displayName);
+    let id = `mcp_${baseSlug}`;
+    if (this.db.getConnector(id)) {
+      id = `mcp_${baseSlug}-${crypto.randomBytes(2).toString("hex")}`;
+    }
+
+    const autonomy: ConnectorAutonomy =
+      input.autonomy === "readonly" || input.autonomy === "autonomous"
+        ? input.autonomy
+        : "ask_before_write";
+
+    const secretsEnc = authToken
+      ? this.cipher.encryptJson({ authToken, headerName } satisfies RemoteMcpSecrets as unknown as Record<string, unknown>)
+      : null;
+
+    const config: RemoteMcpConfig = {
+      url: parsedUrl.toString(),
+      headerName,
+      tools: discoveredTools,
+    };
+
+    this.db.upsertConnector({
+      id,
+      kind: "remote_mcp",
+      displayName,
+      enabled: true,
+      autonomy,
+      accountLabel: parsedUrl.hostname,
+      configJson: JSON.stringify(config),
+      secretsEnc,
+    });
+
+    this.recordActivity(
+      "connector",
+      "remote_mcp_connect",
+      `MCP connecté · ${displayName}`,
+      `${parsedUrl.hostname} (${discoveredTools.length} outil(s))`,
+      "ok"
+    );
+    this.onChanged?.();
+    return this.listPublicConnectors().find((c) => c.id === id)!;
+  }
+
+  async refreshRemoteMcpConnector(id: string): Promise<PublicConnectorView | null> {
+    const rec = this.db.getConnector(id);
+    if (!rec || rec.kind !== "remote_mcp") {
+      return null;
+    }
+    const cfg = this.parseRemoteConfig(rec);
+    if (!cfg.url) {
+      throw new Error("URL du serveur MCP manquante.");
+    }
+    const secrets = rec.secretsEnc ? this.cipher.decryptJson<RemoteMcpSecrets>(rec.secretsEnc) : null;
+    const tools = await discoverRemoteMcpTools(
+      {
+        url: cfg.url,
+        authToken: secrets?.authToken,
+        headerName: secrets?.headerName || cfg.headerName,
+      },
+      this.hooks?.remoteMcpOptions
+    );
+    const updatedCfg: RemoteMcpConfig = {
+      url: cfg.url,
+      headerName: cfg.headerName,
+      tools,
+    };
+    this.db.upsertConnector({
+      id: rec.id,
+      kind: rec.kind,
+      displayName: rec.displayName,
+      enabled: rec.enabled,
+      autonomy: rec.autonomy,
+      accountLabel: rec.accountLabel,
+      configJson: JSON.stringify(updatedCfg),
+      secretsEnc: rec.secretsEnc,
+    });
+    this.recordActivity(
+      "connector",
+      "remote_mcp_refresh",
+      `MCP synchronisé · ${rec.displayName}`,
+      `${tools.length} outil(s) découvert(s)`,
+      "ok"
+    );
+    this.onChanged?.();
+    return this.listPublicConnectors().find((c) => c.id === id) ?? null;
   }
 
   // ---- Google Workspace OAuth (supports BOTH BYO per-user Client ID AND stateless auth.ruzu.me relay) ----
@@ -652,8 +930,9 @@ export class ConnectorManager {
   // ---- Dynamic MCP Tools Exposure (Zero Context Bloat) ----
 
   listActiveMcpTools(): McpToolSpec[] {
-    const tools: McpToolSpec[] = [...MEMORY_TOOLS, ...ROUTINE_TOOLS];
-    const byId = new Map(this.db.listConnectors().map((r) => [r.id, r]));
+    const tools: McpToolSpec[] = [...MEMORY_TOOLS, ...ROUTINE_TOOLS, ...ARTIFACT_TOOLS];
+    const allRecords = this.db.listConnectors();
+    const byId = new Map(allRecords.map((r) => [r.id, r]));
 
     const wf = byId.get("web_fetch");
     if (!wf || wf.enabled) {
@@ -666,6 +945,18 @@ export class ConnectorManager {
     const em = byId.get("email_imap");
     if (em?.enabled && em.secretsEnc) {
       tools.push(...EMAIL_IMAP_TOOLS);
+    }
+
+    for (const rec of allRecords) {
+      if (rec.kind !== "remote_mcp" || !rec.enabled) continue;
+      const cfg = this.parseRemoteConfig(rec);
+      for (const remoteTool of cfg.tools) {
+        tools.push({
+          name: `${rec.id}__${remoteTool.name}`,
+          description: `[${rec.displayName}] ${remoteTool.description || remoteTool.name}`,
+          inputSchema: remoteTool.inputSchema || { type: "object", properties: {} },
+        });
+      }
     }
     return tools;
   }
@@ -687,11 +978,26 @@ export class ConnectorManager {
     if (input.connector.autonomy === "autonomous") {
       return "proceed";
     }
+
+    // Check active 30-min task-scoped session approval grant for this connector
+    const grantedUntil = this.sessionApprovals.get(input.connector.id);
+    if (grantedUntil !== undefined) {
+      if (grantedUntil > Date.now()) {
+        return "proceed";
+      }
+      this.sessionApprovals.delete(input.connector.id);
+    }
+
     const options = [
       {
         id: "approve",
         label: input.primaryLabel,
         description: input.primaryDescription,
+      },
+      {
+        id: "approve_session",
+        label: "Autoriser pour cette tâche (30 min)",
+        description: "Ne plus redemander pendant 30 min",
       },
       ...(input.allowDraftFallback
         ? [
@@ -712,6 +1018,10 @@ export class ConnectorManager {
     });
     if (!decision.ok || decision.status !== "choice_selected") {
       return "blocked";
+    }
+    if (decision.selectedId === "approve_session") {
+      this.sessionApprovals.set(input.connector.id, Date.now() + this.sessionApprovalTtlMs);
+      return "proceed";
     }
     return decision.selectedId === "draft" ? "draft" : "proceed";
   }
@@ -825,6 +1135,95 @@ export class ConnectorManager {
         this.recordActivity("routine", "routine_delete", `Routine supprimée · ${existing?.name || id}`, "", "ok");
       }
       return { ok: deleted, id };
+    }
+    if (name === "reminder_create") {
+      const rName = String(args.name || "").trim();
+      const runAtIso = String(args.runAtIso || "").trim();
+      const rPrompt = String(args.prompt || "").trim();
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      if (!rName || !runAtIso || !rPrompt) {
+        throw new Error("Nom, date ISO (runAtIso) et instruction requis.");
+      }
+      const runAt = Date.parse(runAtIso);
+      if (!Number.isFinite(runAt)) {
+        throw new Error(`Date ISO invalide : ${runAtIso}`);
+      }
+      const routine = this.db.createRoutine({
+        id: crypto.randomUUID(),
+        name: rName,
+        cron: "",
+        prompt: rPrompt,
+        enabled: true,
+        kind: "once",
+        run_at: runAt,
+        notify_only_if_relevant: false,
+        thread_id: threadId,
+      });
+      this.hooks?.onRoutinesChanged?.();
+      this.recordActivity("routine", "reminder_create", `Rappel programmé · ${rName}`, runAtIso, "ok");
+      return { ok: true, routine };
+    }
+    if (name === "watcher_create") {
+      const rName = String(args.name || "").trim();
+      const rCron = String(args.cron || "").trim();
+      const rPrompt = String(args.prompt || "").trim();
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      if (!rName || !rCron || !rPrompt) {
+        throw new Error("Nom, expression cron et instruction requis.");
+      }
+      if (!cron.validate(rCron)) {
+        throw new Error(`Expression cron invalide : ${rCron}`);
+      }
+      const routine = this.db.createRoutine({
+        id: crypto.randomUUID(),
+        name: rName,
+        cron: rCron,
+        prompt: rPrompt,
+        enabled: true,
+        kind: "watcher",
+        notify_only_if_relevant: true,
+        thread_id: threadId,
+      });
+      this.hooks?.onRoutinesChanged?.();
+      this.recordActivity("routine", "watcher_create", `Veille créée · ${rName}`, rCron, "ok");
+      return { ok: true, routine };
+    }
+    if (name === "watcher_get_state") {
+      const routineId = String(args.routineId || "").trim();
+      if (!routineId) throw new Error("routineId requis.");
+      const routine = this.db.getRoutine(routineId);
+      if (!routine) throw new Error(`Veille introuvable : ${routineId}`);
+      return { ok: true, routineId, state: this.db.getRoutineState(routineId) };
+    }
+    if (name === "watcher_save_state") {
+      const routineId = String(args.routineId || "").trim();
+      if (!routineId) throw new Error("routineId requis.");
+      const state =
+        args.state && typeof args.state === "object" && !Array.isArray(args.state)
+          ? (args.state as Record<string, unknown>)
+          : {};
+      const updated = this.db.setRoutineState(routineId, state);
+      if (!updated) throw new Error(`Veille introuvable : ${routineId}`);
+      return { ok: true, routineId, state };
+    }
+
+    // ---- Artifacts & Deliverables Tool (Always Available) ----
+    if (name === "artifact_publish") {
+      if (!this.hooks?.artifacts) {
+        throw new Error("Le gestionnaire de fichiers n'est pas configuré.");
+      }
+      const filePath = String(args.filePath || "").trim();
+      const title = typeof args.title === "string" ? args.title : undefined;
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      const artifact = this.hooks.artifacts.publish({ filePath, title, threadId });
+      this.recordActivity(
+        "connector",
+        "artifact_publish",
+        `Fichier publié · ${artifact.title}`,
+        `${artifact.filename} (${artifact.sizeBytes} o)`,
+        "ok"
+      );
+      return { ok: true, artifact };
     }
 
     if (name === "web_fetch") {
@@ -1097,6 +1496,94 @@ export class ConnectorManager {
         const sent = await emailSend(secrets, { to, subject, body, cc });
         this.recordActivity("sentinel", name, "Email envoyé (SMTP)", `${to} · ${subject}`, rec.autonomy === "autonomous" ? "ok" : "approved");
         return sent;
+      }
+    }
+
+    // ---- Remote MCP Connectors (`mcp_<slug>__<toolName>`) ----
+    if (name.startsWith("mcp_") && name.includes("__")) {
+      const sepIdx = name.indexOf("__");
+      const connectorId = name.slice(0, sepIdx);
+      const remoteToolName = name.slice(sepIdx + 2);
+      const rec = this.db.getConnector(connectorId);
+      if (!rec || rec.kind !== "remote_mcp" || !rec.enabled) {
+        throw new Error(`Le connecteur distant '${connectorId}' n'est pas actif.`);
+      }
+      const cfg = this.parseRemoteConfig(rec);
+      if (!cfg.url) {
+        throw new Error(`URL manquante pour le connecteur '${rec.displayName}'.`);
+      }
+
+      const mutating = isMutatingRemoteTool(remoteToolName);
+      const argSummary = Object.entries(args || {})
+        .slice(0, 3)
+        .map(([k, v]) => `${k}=${typeof v === "string" ? v.slice(0, 80) : JSON.stringify(v).slice(0, 80)}`)
+        .join(" · ");
+
+      if (mutating) {
+        const previewFields: PreviewField[] = [
+          { label: "Service", value: rec.displayName },
+          { label: "Action", value: remoteToolName },
+          ...Object.entries(args || {})
+            .slice(0, 4)
+            .map(([k, v]) => ({
+              label: k.slice(0, 36),
+              value: (typeof v === "string" ? v : JSON.stringify(v)).slice(0, 300),
+            })),
+        ];
+        const decision = await this.enforceWritePolicy({
+          connector: rec,
+          title: `Autoriser ${rec.displayName} ?`,
+          message: `Action externe : ${remoteToolName}`,
+          previewFields,
+          primaryLabel: "Autoriser l'action",
+          primaryDescription: `Via ${rec.displayName}`,
+        });
+        if (decision === "blocked") {
+          this.recordActivity(
+            "sentinel",
+            name,
+            `${rec.displayName} · ${remoteToolName} refusé`,
+            argSummary || "Bloqué par Sentinel",
+            rec.autonomy === "readonly" ? "blocked" : "denied"
+          );
+          return {
+            ok: false,
+            blocked: true,
+            reason: "Action refusée par l'utilisateur ou connecteur en mode Lecture seule.",
+          };
+        }
+      }
+
+      const secrets = rec.secretsEnc ? this.cipher.decryptJson<RemoteMcpSecrets>(rec.secretsEnc) : null;
+      try {
+        const result = await callRemoteMcpTool(
+          {
+            url: cfg.url,
+            authToken: secrets?.authToken,
+            headerName: secrets?.headerName || cfg.headerName,
+            toolName: remoteToolName,
+            args,
+          },
+          this.hooks?.remoteMcpOptions
+        );
+        this.recordActivity(
+          mutating ? "sentinel" : "connector",
+          name,
+          `${rec.displayName} · ${remoteToolName}`,
+          argSummary,
+          mutating ? (rec.autonomy === "autonomous" ? "ok" : "approved") : "ok"
+        );
+        return { ok: true, connector: rec.id, tool: remoteToolName, result };
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        this.recordActivity(
+          mutating ? "sentinel" : "connector",
+          name,
+          `Erreur ${rec.displayName} · ${remoteToolName}`,
+          errMsg.slice(0, 240),
+          "error"
+        );
+        throw err;
       }
     }
 

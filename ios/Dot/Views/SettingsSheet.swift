@@ -20,6 +20,73 @@ struct SettingsSheet: View {
                     .tint(RuzuTheme.jade)
                 }
 
+                // MARK: - Multi-ACP Engine Selector
+                Section {
+                    if viewModel.engines.isEmpty {
+                        Text("Chargement des moteurs disponibles sur ta VM…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.engines) { engine in
+                            let isActive = engine.id == viewModel.activeEngineId
+                            let isSelectable = (engine.installed || engine.id == "agy") && !isActive && !viewModel.isBusyEngine
+                            Button {
+                                Task { await viewModel.setActiveEngine(id: engine.id) }
+                            } label: {
+                                HStack(alignment: .center, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(engine.name)
+                                            .font(.headline)
+                                            .foregroundStyle(engine.installed || engine.id == "agy" ? RuzuTheme.textHi : RuzuTheme.textMuted)
+                                        if !engine.description.isEmpty {
+                                            Text(engine.description)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if isActive {
+                                        Label("Actif", systemImage: "checkmark.circle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(RuzuTheme.positiveTint)
+                                            .foregroundStyle(RuzuTheme.jade)
+                                            .clipShape(Capsule())
+                                    } else if engine.installed {
+                                        Text("Installé")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(RuzuTheme.elevated)
+                                            .foregroundStyle(RuzuTheme.textHi)
+                                            .clipShape(Capsule())
+                                    } else {
+                                        Text("Non installé")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            .disabled(!isSelectable)
+                        }
+
+                        if viewModel.isBusyEngine {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("Bascule du moteur ACP sur ta VM…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Moteur d'agent (ACP)")
+                } footer: {
+                    Text("Choisis ton moteur (AGY, Claude Code, Codex ou OpenCode) en 1 tap. Tes connecteurs, ta mémoire et Sentinel restent partagés.")
+                }
+
                 Section("Ta VM Ruzu") {
                     TextField("URL HTTPS (sslip.io, Tailscale ou domaine)", text: $serverUrl)
                         .keyboardType(.URL)
@@ -41,7 +108,7 @@ struct SettingsSheet: View {
                     Section {
                         Text(status)
                             .font(.footnote)
-                            .foregroundStyle(status.hasPrefix("Connexion réussie") ? RuzuTheme.jade : .secondary)
+                            .foregroundStyle(status.hasPrefix("Connexion réussie") || status.hasPrefix("Moteur") ? RuzuTheme.jade : .secondary)
                     }
                 }
 
@@ -67,12 +134,17 @@ struct SettingsSheet: View {
                     Button("Nouveau fil (effacer l'historique)", role: .destructive) {
                         Task { await viewModel.resetThread() }
                     }
+                } footer: {
+                    Text("Ruzu iOS v1.3.0")
                 }
             }
             .navigationTitle("Réglages Ruzu")
             .onAppear {
                 serverUrl = viewModel.config.serverUrl
                 authToken = viewModel.config.authToken
+            }
+            .task {
+                await viewModel.refreshEngines()
             }
             .sheet(isPresented: $viewModel.isQrScannerOpen) {
                 QrScannerSheet { code in

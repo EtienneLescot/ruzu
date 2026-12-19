@@ -14,6 +14,7 @@ import com.agydots.dot.vault.GoogleOAuthStartResponse
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.GpmExtensionPatchRequest
 import com.agydots.dot.vault.GpmExtensionResponse
+import com.agydots.dot.vault.RemoteMcpConfigRequest
 import com.agydots.dot.vault.SingleApprovalResponse
 import com.agydots.dot.vault.StartAgentConnectionResponse
 import com.agydots.dot.vault.StartConnectionRequest
@@ -34,6 +35,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -73,28 +75,66 @@ class HubApiClient {
         return executeJson(req)
     }
 
-    suspend fun getMessages(): List<ChatMessage> {
-        val resp: MessagesResponse = executeJson(requestBuilder("/api/messages").get().build())
+    suspend fun getMessages(threadId: String = "main"): List<ChatMessage> {
+        val encoded = encodeQueryComponent(threadId.ifBlank { "main" })
+        val resp: MessagesResponse = executeJson(requestBuilder("/api/messages?threadId=$encoded").get().build())
         return resp.messages
     }
 
-    suspend fun resetThread() {
-        executeEmpty(requestBuilder("/api/messages").delete().build())
+    suspend fun resetThread(threadId: String = "main") {
+        val encoded = encodeQueryComponent(threadId.ifBlank { "main" })
+        executeEmpty(requestBuilder("/api/messages?threadId=$encoded").delete().build())
     }
 
-    suspend fun sendMessage(text: String, images: List<ImageAttachment>): SendMessageResponse {
-        val body = hubJson.encodeToString(SendMessageRequest(text = text, images = images))
-            .toRequestBody(JSON_MEDIA_TYPE)
+    suspend fun sendMessage(
+        text: String,
+        images: List<ImageAttachment>,
+        threadId: String = "main"
+    ): SendMessageResponse {
+        val body = hubJson.encodeToString(
+            SendMessageRequest(text = text, images = images, threadId = threadId.ifBlank { "main" })
+        ).toRequestBody(JSON_MEDIA_TYPE)
         return executeJson(requestBuilder("/api/messages").post(body).build())
+    }
+
+    // ---- Multi-Thread & Goals ----
+
+    suspend fun getThreads(): List<ThreadRecord> {
+        val resp: ThreadsResponse = executeJson(requestBuilder("/api/threads").get().build())
+        return resp.threads
+    }
+
+    suspend fun createThread(
+        title: String,
+        kind: String = "chat",
+        goalSummary: String = ""
+    ): ThreadMutationResponse {
+        val body = hubJson.encodeToString(
+            CreateThreadRequest(title = title.trim(), kind = kind, goalSummary = goalSummary.trim())
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/threads").post(body).build())
+    }
+
+    suspend fun patchThread(id: String, patch: PatchThreadRequest): ThreadMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(patch).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/threads/$encoded").patch(body).build())
+    }
+
+    suspend fun deleteThread(id: String): ThreadMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(requestBuilder("/api/threads/$encoded").delete().build())
     }
 
     suspend fun cancelRun() {
         executeEmpty(requestBuilder("/api/cancel").post("{}".toRequestBody(JSON_MEDIA_TYPE)).build())
     }
 
-    suspend fun notifyTakeoverDone(): SendMessageResponse {
+    suspend fun notifyTakeoverDone(threadId: String = "main"): SendMessageResponse {
+        val body = hubJson.encodeToString(TakeoverDoneRequest(threadId = threadId.ifBlank { "main" }))
+            .toRequestBody(JSON_MEDIA_TYPE)
         return executeJson(
-            requestBuilder("/api/takeover/done").post("{}".toRequestBody(JSON_MEDIA_TYPE)).build()
+            requestBuilder("/api/takeover/done").post(body).build()
         )
     }
 
@@ -108,9 +148,42 @@ class HubApiClient {
         return resp.routines
     }
 
-    suspend fun createRoutine(name: String, cron: String, prompt: String): RoutineRecord {
-        val body = hubJson.encodeToString(CreateRoutineRequest(name = name, cron = cron, prompt = prompt))
-            .toRequestBody(JSON_MEDIA_TYPE)
+    suspend fun getRoutinePresets(): List<RoutinePreset> = withContext(Dispatchers.IO) {
+        val request = requestBuilder("/api/routines/presets").get().build()
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException(extractError(response.code, raw))
+            }
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                hubJson.decodeFromString<List<RoutinePreset>>(trimmed)
+            } else {
+                hubJson.decodeFromString<RoutinePresetsResponse>(trimmed).presets
+            }
+        }
+    }
+
+    suspend fun createRoutine(
+        name: String,
+        cron: String,
+        prompt: String,
+        kind: String = "recurring",
+        runAt: Long? = null,
+        notifyOnlyIfRelevant: Boolean = false,
+        threadId: String = "main"
+    ): RoutineRecord {
+        val body = hubJson.encodeToString(
+            CreateRoutineRequest(
+                name = name,
+                cron = cron,
+                prompt = prompt,
+                kind = kind,
+                runAt = runAt,
+                notifyOnlyIfRelevant = notifyOnlyIfRelevant,
+                threadId = threadId.ifBlank { "main" }
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
         val resp: RoutineSingleResponse = executeJson(requestBuilder("/api/routines").post(body).build())
         return resp.routine
     }
@@ -372,6 +445,74 @@ class HubApiClient {
     suspend fun configureEmailImap(request: EmailImapConfigRequest): ConnectorMutationResponse {
         val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
         return executeJson(requestBuilder("/api/connectors/email/configure").post(body).build())
+    }
+
+    suspend fun addRemoteMcpConnector(request: RemoteMcpConfigRequest): ConnectorMutationResponse {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/remote-mcp").post(body).build())
+    }
+
+    suspend fun refreshRemoteMcpConnector(id: String): ConnectorMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(
+            requestBuilder("/api/connectors/remote-mcp/$encoded/refresh")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    // ---- Artifacts & Files ----
+
+    suspend fun getArtifacts(threadId: String? = null): List<ArtifactRecord> {
+        val path = if (threadId.isNullOrBlank()) {
+            "/api/artifacts"
+        } else {
+            "/api/artifacts?threadId=${encodeQueryComponent(threadId.trim())}"
+        }
+        val resp: ArtifactsResponse = executeJson(requestBuilder(path).get().build())
+        return resp.artifacts
+    }
+
+    suspend fun deleteArtifact(id: String): List<ArtifactRecord> {
+        val encoded = encodeQueryComponent(id.trim())
+        val resp: ArtifactMutationResponse = executeJson(
+            requestBuilder("/api/artifacts/$encoded").delete().build()
+        )
+        return resp.artifacts
+    }
+
+    suspend fun downloadArtifactToFile(artifact: ArtifactRecord, targetFile: File): File =
+        withContext(Dispatchers.IO) {
+            val downloadPath = artifact.downloadUrl
+                .takeIf { it.startsWith("/") }
+                ?: "/api/artifacts/${encodeQueryComponent(artifact.id)}/download"
+            val request = requestBuilder(downloadPath).get().build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val raw = response.body?.string().orEmpty()
+                    throw IOException(extractError(response.code, raw))
+                }
+                val body = response.body ?: throw IOException("Fichier vide")
+                targetFile.parentFile?.mkdirs()
+                body.byteStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            targetFile
+        }
+
+    // ---- Multi-ACP Engines ----
+
+    suspend fun getEngines(): EnginesResponse {
+        return executeJson(requestBuilder("/api/engines").get().build())
+    }
+
+    suspend fun setActiveEngine(id: String): EnginesResponse {
+        val body = hubJson.encodeToString(SetActiveEngineRequest(id = id.trim()))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/engines/active").patch(body).build())
     }
 
     fun buildLiveBrowserUrl(): String {

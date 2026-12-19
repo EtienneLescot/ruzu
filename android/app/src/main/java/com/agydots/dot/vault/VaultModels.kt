@@ -128,9 +128,30 @@ data class ConnectorView(
     val autonomy: String = "ask_before_write",
     val accountLabel: String? = null,
     val authMode: String? = null,
+    val remoteUrl: String? = null,
     val capabilities: List<String> = emptyList(),
     val toolsCount: Int = 0,
     val updatedAt: Long = 0L
+)
+
+@Serializable
+data class RemoteMcpPreset(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val defaultUrl: String = "",
+    val authHint: String = "",
+    val docsUrl: String? = null
+)
+
+@Serializable
+data class RemoteMcpConfigRequest(
+    val name: String,
+    val url: String,
+    val authToken: String? = null,
+    val headerName: String? = null,
+    val autonomy: String = "ask_before_write",
+    val skipVerify: Boolean = false
 )
 
 @Serializable
@@ -148,7 +169,8 @@ data class EmailPreset(
 @Serializable
 data class ConnectorsListResponse(
     val connectors: List<ConnectorView> = emptyList(),
-    val emailPresets: List<EmailPreset> = emptyList()
+    val emailPresets: List<EmailPreset> = emptyList(),
+    val remoteMcpPresets: List<RemoteMcpPreset> = emptyList()
 )
 
 @Serializable

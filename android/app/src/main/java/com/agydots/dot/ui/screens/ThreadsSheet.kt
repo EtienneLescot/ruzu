@@ -1,0 +1,506 @@
+package com.agydots.dot.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.agydots.dot.data.ThreadRecord
+import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.theme.DotBorder
+import com.agydots.dot.ui.theme.DotEmerald
+import com.agydots.dot.ui.theme.DotError
+import com.agydots.dot.ui.theme.DotSurface
+import com.agydots.dot.ui.theme.DotSurfaceVariant
+import com.agydots.dot.ui.theme.DotText
+import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.RuzuAccentSoft
+import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuOnInk
+import com.agydots.dot.ui.theme.RuzuPositiveTint
+import com.agydots.dot.ui.theme.RuzuTextHi
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ThreadsSheet(
+    threads: List<ThreadRecord>,
+    activeThreadId: String,
+    onDismiss: () -> Unit,
+    onSelectThread: (String) -> Unit,
+    onCreateThread: (title: String, kind: String, goalSummary: String) -> Unit,
+    onRenameThread: (id: String, newTitle: String) -> Unit,
+    onDeleteThread: (id: String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showCreateForm by rememberSaveable { mutableStateOf(false) }
+    var newKind by rememberSaveable { mutableStateOf("chat") }
+    var newTitle by rememberSaveable { mutableStateOf("") }
+    var newGoalSummary by rememberSaveable { mutableStateOf("") }
+    var renamingThreadId by remember { mutableStateOf<String?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+
+    val effectiveThreads = remember(threads) {
+        if (threads.isEmpty()) {
+            listOf(
+                ThreadRecord(
+                    id = "main",
+                    title = "Fil principal",
+                    kind = "chat",
+                    pinned = true
+                )
+            )
+        } else {
+            threads
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = DotSurface,
+        contentColor = DotText
+    ) {
+        KeepDarkSystemBars()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Rounded.Forum,
+                    contentDescription = null,
+                    tint = DotEmerald,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Fils & Objectifs",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RuzuTextHi,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = DotSurfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, DotBorder)
+                ) {
+                    Text(
+                        "${effectiveThreads.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DotEmerald,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                "Sépare tes discussions et crée des objectifs autonomes que Ruzu suit en parallèle sur ta VM.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DotTextMuted
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                effectiveThreads.forEach { thread ->
+                    val isSelected = thread.id == activeThreadId
+                    val isGoal = thread.kind == "goal"
+                    val isRenaming = renamingThreadId == thread.id
+
+                    Surface(
+                        color = DotSurfaceVariant,
+                        shape = RoundedCornerShape(15.dp),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) DotEmerald else DotBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isRenaming) { onSelectThread(thread.id) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    if (isGoal) Icons.Rounded.Flag else Icons.Rounded.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = if (isGoal) DotAmber else DotEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = thread.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = RuzuTextHi,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isGoal) {
+                                            Surface(
+                                                color = RuzuAccentSoft,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    "Objectif",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = DotAmber,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Surface(
+                                                color = RuzuPositiveTint,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    "Actif",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = DotEmerald,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val countLabel = when (thread.messageCount) {
+                                        0 -> "Aucun message"
+                                        1 -> "1 message"
+                                        else -> "${thread.messageCount} messages"
+                                    }
+                                    Text(
+                                        text = countLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DotTextMuted
+                                    )
+                                }
+                                if (thread.id != "main") {
+                                    IconButton(
+                                        onClick = {
+                                            if (isRenaming) {
+                                                renamingThreadId = null
+                                            } else {
+                                                renamingThreadId = thread.id
+                                                renameDraft = thread.title
+                                            }
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            if (isRenaming) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                            contentDescription = "Renommer",
+                                            tint = DotTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (isRenaming) renamingThreadId = null
+                                            onDeleteThread(thread.id)
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Supprimer",
+                                            tint = DotError,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isRenaming) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = renameDraft,
+                                        onValueChange = { renameDraft = it },
+                                        singleLine = true,
+                                        placeholder = { Text("Nouveau titre", color = DotTextMuted) },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = DotEmerald,
+                                            unfocusedBorderColor = RuzuLineStrong,
+                                            focusedTextColor = DotText,
+                                            unfocusedTextColor = DotText
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val clean = renameDraft.trim()
+                                            if (clean.isNotEmpty()) {
+                                                onRenameThread(thread.id, clean)
+                                                renamingThreadId = null
+                                            }
+                                        },
+                                        enabled = renameDraft.isNotBlank()
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = "Valider",
+                                            tint = DotEmerald
+                                        )
+                                    }
+                                }
+                            } else {
+                                if (thread.goalSummary.isNotBlank()) {
+                                    Text(
+                                        text = thread.goalSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RuzuTextHi.copy(alpha = 0.88f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (thread.lastMessagePreview.isNotBlank()) {
+                                    Text(
+                                        text = thread.lastMessagePreview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DotTextMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { showCreateForm = !showCreateForm },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    if (showCreateForm) Icons.Rounded.ExpandLess else Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (showCreateForm) "Masquer le formulaire" else "Nouvelle discussion ou objectif",
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            AnimatedVisibility(visible = showCreateForm) {
+                Surface(
+                    color = DotSurfaceVariant,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, DotBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ThreadKindPill(
+                                label = "Discussion",
+                                selected = newKind == "chat",
+                                accent = DotEmerald,
+                                tint = RuzuPositiveTint,
+                                onClick = { newKind = "chat" },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThreadKindPill(
+                                label = "Objectif autonome",
+                                selected = newKind == "goal",
+                                accent = DotAmber,
+                                tint = RuzuAccentSoft,
+                                onClick = { newKind = "goal" },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = newTitle,
+                            onValueChange = { newTitle = it },
+                            label = {
+                                Text(
+                                    if (newKind == "goal") "Nom de l'objectif (ex: Voyage Japon)"
+                                    else "Titre de la discussion"
+                                )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = DotEmerald,
+                                unfocusedBorderColor = RuzuLineStrong,
+                                focusedTextColor = DotText,
+                                unfocusedTextColor = DotText
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (newKind == "goal") {
+                            OutlinedTextField(
+                                value = newGoalSummary,
+                                onValueChange = { newGoalSummary = it },
+                                label = { Text("Brief de l'objectif (optionnel)") },
+                                placeholder = {
+                                    Text(
+                                        "Ex: Surveiller les vols Paris-Tokyo sous 850€ et comparer les hôtels.",
+                                        color = DotTextMuted
+                                    )
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = DotEmerald,
+                                    unfocusedBorderColor = RuzuLineStrong,
+                                    focusedTextColor = DotText,
+                                    unfocusedTextColor = DotText
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                if (newTitle.isNotBlank()) {
+                                    onCreateThread(
+                                        newTitle.trim(),
+                                        newKind,
+                                        if (newKind == "goal") newGoalSummary.trim() else ""
+                                    )
+                                    newTitle = ""
+                                    newGoalSummary = ""
+                                    showCreateForm = false
+                                }
+                            },
+                            enabled = newTitle.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RuzuTextHi,
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurface,
+                                disabledContentColor = DotTextMuted
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (newKind == "goal") "Créer l'objectif" else "Créer la discussion",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ThreadKindPill(
+    label: String,
+    selected: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) tint else DotSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (selected) accent else DotBorder),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp, horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) accent else DotTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

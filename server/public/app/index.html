@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="matsu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#101A12" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Ruzu · Compagnon Web Souverain</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000'%3E%3Crect width='1000' height='1000' rx='224' fill='%23B83A24'/%3E%3Cpath fill='%23F5F2E9' d='M474 250C492 234 508 234 526 250C580 292 688 374 742 434C765 460 776 485 776 518C776 628 672 738 500 738C328 738 224 628 224 518C224 485 235 460 258 434C312 374 420 292 474 250Z'/%3E%3Cellipse cx='379' cy='477' rx='36' ry='40' fill='%23B83A24'/%3E%3Ccircle cx='371' cy='458' r='11.5' fill='%23F5F2E9'/%3E%3Cellipse cx='621' cy='477' rx='36' ry='40' fill='%23B83A24'/%3E%3Ccircle cx='613' cy='458' r='11.5' fill='%23F5F2E9'/%3E%3Cpath d='M454 522C472 547 528 547 546 522' fill='none' stroke='%23B83A24' stroke-width='20' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/app/app.css" />
+</head>
+<body>
+  <!-- Auth Gate Overlay -->
+  <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <svg class="ruzu-seal-svg" viewBox="0 0 1000 1000" width="54" height="54" aria-hidden="true">
+          <rect width="1000" height="1000" rx="224" fill="#B83A24" />
+          <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+          <ellipse cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
+          <circle cx="371" cy="458" r="11.5" fill="#F5F2E9" />
+          <ellipse cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
+          <circle cx="613" cy="458" r="11.5" fill="#F5F2E9" />
+          <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+        </svg>
+        <div>
+          <h1 id="auth-title">Ruzu · Accès souverain</h1>
+          <p class="muted">Connecte-toi à ta VM personnelle.</p>
+        </div>
+      </div>
+
+      <p class="auth-help">
+        Saisis ton jeton d'accès VM (ou un jeton d'appareil appairé). Il est conservé uniquement dans la session locale de cet onglet et jamais exposé dans l'URL.
+      </p>
+
+      <form id="auth-form" class="stack-md" autocomplete="off">
+        <div class="field">
+          <label for="auth-token-input">Jeton d'accès (Bearer)</label>
+          <div class="input-with-action">
+            <input id="auth-token-input" type="password" placeholder="ruzu_dev_… ou AGY_DOTS_TOKEN" autocomplete="off" spellcheck="false" required />
+            <button type="button" id="auth-toggle-vis" class="btn-icon" title="Afficher / masquer" aria-label="Afficher ou masquer le jeton">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="auth-error" class="alert-error hidden" role="alert"></div>
+        <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-block">Ouvrir Ruzu</button>
+      </form>
+
+      <div class="auth-footer">
+        <a href="/" class="link-muted">← Retour à la page d'appairage QR &amp; APK</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Initial Boot Loader -->
+  <div id="boot-screen" class="boot-screen" aria-live="polite">
+    <svg class="ruzu-house-svg thinking" viewBox="180 200 640 580" width="52" height="52" aria-hidden="true">
+      <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+      <ellipse class="ruzu-eye" cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
+      <circle class="ruzu-eye-glint" cx="371" cy="458" r="11.5" fill="#F5F2E9" />
+      <ellipse class="ruzu-eye" cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
+      <circle class="ruzu-eye-glint" cx="613" cy="458" r="11.5" fill="#F5F2E9" />
+      <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+    </svg>
+    <p class="muted">Connexion à ta VM Ruzu…</p>
+  </div>
+
+  <!-- Main Application Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Navigation principale">
+      <div class="sidebar-header">
+        <div class="brand-lockup">
+          <svg class="ruzu-seal-svg" viewBox="0 0 1000 1000" width="32" height="32" aria-hidden="true">
+            <rect width="1000" height="1000" rx="224" fill="#B83A24" />
+            <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+            <ellipse cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
+            <circle cx="371" cy="458" r="11.5" fill="#F5F2E9" />
+            <ellipse cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
+            <circle cx="613" cy="458" r="11.5" fill="#F5F2E9" />
+            <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+          </svg>
+          <div class="brand-text">
+            <span class="brand-name">ruzu</span>
+            <span id="sidebar-conn-label" class="brand-status">
+              <span id="sidebar-conn-dot" class="status-dot warn"></span>
+              <span id="sidebar-conn-text">Connexion…</span>
+            </span>
+          </div>
+        </div>
+        <button type="button" id="btn-sidebar-close" class="btn-icon mobile-only" aria-label="Fermer le menu">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Primary Navigation Tabs -->
+      <nav class="nav-list" aria-label="Sections">
+        <button type="button" class="nav-item active" data-nav="chat">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Chat</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="connectors">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+          <span>Connecteurs &amp; MCP</span>
+          <span id="badge-connectors" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="routines">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Veille &amp; Routines</span>
+          <span id="badge-routines" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="memory">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6.1-.4.2-.5.6-.5 1V18a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-1.9c0-.4-.1-.8-.5-1A7 7 0 0 1 12 2Z"/><path d="M9 22h6"/></svg>
+          <span>Mémoire &amp; Activité</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="files">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span>Fichiers</span>
+          <span id="badge-files" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="browser">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span>Navigateur Live</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Réglages</span>
+        </button>
+      </nav>
+
+      <!-- Threads & Goals -->
+      <div class="sidebar-section">
+        <div class="sidebar-section-head">
+          <span class="section-eyebrow">Fils &amp; Objectifs</span>
+          <div class="row-xs">
+            <button type="button" id="btn-toggle-archived" class="btn-tiny" title="Afficher les fils archivés">Archives</button>
+            <button type="button" id="btn-new-thread" class="btn-icon-sm" title="Nouveau fil ou objectif" aria-label="Nouveau fil ou objectif">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="threads-list" class="threads-list" role="list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="engine-chip-mini" id="sidebar-engine-pill" title="Moteur ACP actif">
+          <span class="status-dot ok"></span>
+          <span id="sidebar-engine-name">AGY</span>
+        </div>
+        <a href="/" class="sidebar-link" title="Page d'appairage &amp; APK">QR / APK</a>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="btn-menu-toggle" class="btn-icon" aria-label="Basculer la barre latérale" title="Barre latérale">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
+          <div class="topbar-title-group">
+            <div class="row-sm">
+              <h1 id="topbar-title" class="topbar-title">Fil principal</h1>
+              <span id="topbar-kind-badge" class="pill-badge hidden">Objectif</span>
+            </div>
+            <p id="topbar-subtitle" class="topbar-subtitle">Assistant autonome souverain</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button type="button" id="btn-pending-approval" class="btn btn-seal btn-sm hidden">
+            <span class="pulse-dot"></span>
+            <span>Validation Sentinel</span>
+          </button>
+          <button type="button" id="btn-topbar-tts" class="btn-chip" aria-pressed="false" title="Lecture vocale automatique des réponses (fr-FR)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <span class="hide-xs">Mode Voix</span>
+          </button>
+          <button type="button" id="btn-reset-thread" class="btn-icon" title="Réinitialiser ce fil" aria-label="Réinitialiser ce fil">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- VIEW 1: CHAT -->
+      <section id="view-chat" class="view active" aria-label="Discussion">
+        <div id="chat-dropzone" class="chat-dropzone hidden" aria-hidden="true">
+          <div class="dropzone-box">Dépose une image pour l'envoyer à Ruzu</div>
+        </div>
+
+        <div id="chat-scroll" class="chat-scroll">
+          <div id="chat-messages" class="chat-messages"></div>
+        </div>
+
+        <button type="button" id="btn-scroll-bottom" class="scroll-bottom-btn hidden" aria-label="Aller en bas">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+
+        <div class="composer-wrap">
+          <div id="composer-images" class="composer-images hidden"></div>
+          <div id="voice-status-bar" class="voice-status-bar hidden">
+            <span class="pulse-dot"></span>
+            <span id="voice-status-text">Écoute en cours (fr-FR)… Parle librement.</span>
+            <button type="button" id="btn-stop-dictation" class="btn-tiny">Arrêter</button>
+          </div>
+          <div class="composer-box">
+            <input type="file" id="image-file-input" accept="image/*" multiple class="hidden" />
+            <button type="button" id="btn-attach-image" class="btn-icon composer-tool" title="Joindre une image (ou coller Ctrl+V)" aria-label="Joindre une image">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            </button>
+            <button type="button" id="btn-voice-dictate" class="btn-icon composer-tool" title="Dictée vocale (fr-FR)" aria-label="Dictée vocale">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </button>
+            <textarea id="composer-input" rows="1" placeholder="Écrire à Ruzu… (Entrée pour envoyer, Maj+Entrée nouvelle ligne)" aria-label="Message à Ruzu"></textarea>
+            <button type="button" id="btn-send-msg" class="btn-send" title="Envoyer" aria-label="Envoyer">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+            </button>
+            <button type="button" id="btn-stop-msg" class="btn-stop hidden" title="Arrêter la génération" aria-label="Arrêter">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
+          </div>
+          <div class="composer-hint">
+            <span>Ruzu agit sur ta VM souveraine · Sentinel valide les actions sensibles.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: CONNECTORS & REMOTE MCP -->
+      <section id="view-connectors" class="view view-scroll" aria-label="Connecteurs et MCP">
+        <div class="page-inner">
+          <div class="page-head">
+            <div>
+              <h2>Connecteurs natifs &amp; Serveurs MCP distants</h2>
+              <p class="muted">Active tes outils et choisis le niveau d'autonomie Sentinel pour chaque connecteur.</p>
+            </div>
+            <button type="button" id="btn-refresh-connectors" class="btn btn-secondary btn-sm">Actualiser</button>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">Connecteurs natifs</h3>
+            <div id="native-connectors-grid" class="cards-grid"></div>
+          </div>
+
+          <!-- Email IMAP/SMTP Configuration Drawer Card -->
+          <div id="email-config-card" class="card hidden">
+            <div class="card-head">
+              <h3>Configurer Email universel (IMAP / SMTP)</h3>
+              <button type="button" id="btn-close-email-cfg" class="btn-icon" aria-label="Fermer">✕</button>
+            </div>
+            <div id="email-preset-chips" class="chips-row"></div>
+            <form id="email-config-form" class="form-grid">
+              <div class="field">
+                <label for="em-email">Adresse email</label>
+                <input id="em-email" type="email" required placeholder="prenom@domaine.fr" />
+              </div>
+              <div class="field">
+                <label for="em-password">Mot de passe d'application</label>
+                <input id="em-password" type="password" required placeholder="Mot de passe dédié IMAP/SMTP" />
+              </div>
+              <div class="field">
+                <label for="em-imap-host">Serveur IMAP</label>
+                <input id="em-imap-host" type="text" required placeholder="imap.gmail.com" />
+              </div>
+              <div class="field">
+                <label for="em-imap-port">Port IMAP</label>
+                <input id="em-imap-port" type="number" value="993" required />
+              </div>
+              <div class="field">
+                <label for="em-smtp-host">Serveur SMTP</label>
+                <input id="em-smtp-host" type="text" required placeholder="smtp.gmail.com" />
+              </div>
+              <div class="field">
+                <label for="em-smtp-port">Port SMTP</label>
+                <input id="em-smtp-port" type="number" value="465" required />
+              </div>
+              <div class="field field-full">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="em-imap-secure" checked /> IMAP SSL/TLS
+                  <span style="width:16px;display:inline-block"></span>
+                  <input type="checkbox" id="em-smtp-secure" checked /> SMTP SSL/TLS
+                </label>
+              </div>
+              <div class="field field-full row-end">
+                <button type="button" id="btn-cancel-email-cfg" class="btn btn-secondary btn-sm">Annuler</button>
+                <button type="submit" id="btn-save-email-cfg" class="btn btn-primary btn-sm">Vérifier &amp; connecter</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Google OAuth Exchange Helper Card -->
+          <div id="google-oauth-card" class="card hidden">
+            <div class="card-head">
+              <h3>Connexion Google Workspace (OAuth)</h3>
+              <button type="button" id="btn-close-google-cfg" class="btn-icon" aria-label="Fermer">✕</button>
+            </div>
+            <p class="muted" id="google-oauth-status">Démarre l'authentification Google pour autoriser Gmail, Agenda, Drive, Docs et Sheets.</p>
+            <details class="details-subtle">
+              <summary>Optionnel : utiliser ton propre Google Client ID (BYO)</summary>
+              <div class="form-grid" style="margin-top:10px">
+                <div class="field">
+                  <label for="g-client-id">Client ID</label>
+                  <input id="g-client-id" type="text" placeholder="xxx.apps.googleusercontent.com" />
+                </div>
+                <div class="field">
+                  <label for="g-client-secret">Client Secret</label>
+                  <input id="g-client-secret" type="password" placeholder="GOCSPX-…" />
+                </div>
+              </div>
+            </details>
+            <div class="row-sm" style="margin-top:8px">
+              <button type="button" id="btn-start-google-oauth" class="btn btn-primary btn-sm">Ouvrir la connexion Google →</button>
+            </div>
+            <form id="google-code-form" class="form-grid hidden" style="margin-top:12px">
+              <div class="field field-full">
+                <label for="g-oauth-code">Code d'autorisation (si non redirigé automatiquement)</label>
+                <input id="g-oauth-code" type="text" placeholder="Colle le code Google ici" />
+              </div>
+              <div class="field field-full row-end">
+                <button type="submit" class="btn btn-primary btn-sm">Valider le code</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head-row">
+              <div>
+                <h3 class="section-title">Serveurs MCP distants</h3>
+                <p class="muted small">Connecte Notion, GitHub, Linear, Slack, Zapier ou tout serveur MCP Streamable HTTP.</p>
+              </div>
+            </div>
+
+            <div id="remote-mcp-list" class="cards-grid"></div>
+
+            <div class="card mcp-add-card">
+              <div class="card-head">
+                <h3>+ Connecter un serveur MCP distant</h3>
+              </div>
+              <div id="mcp-presets-row" class="chips-row"></div>
+              <p id="mcp-preset-hint" class="muted small hidden"></p>
+              <form id="remote-mcp-form" class="form-grid">
+                <div class="field">
+                  <label for="mcp-name">Nom du serveur</label>
+                  <input id="mcp-name" type="text" required placeholder="ex. Notion, GitHub, Linear…" />
+                </div>
+                <div class="field">
+                  <label for="mcp-url">URL HTTPS du serveur MCP</label>
+                  <input id="mcp-url" type="url" required placeholder="https://mcp.example.com/mcp" />
+                </div>
+                <div class="field">
+                  <label for="mcp-token">Jeton Bearer (optionnel, chiffré sur ta VM)</label>
+                  <input id="mcp-token" type="password" placeholder="ntn_… / ghp_… / lin_api_…" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="mcp-autonomy">Autonomie Sentinel</label>
+                  <select id="mcp-autonomy">
+                    <option value="ask_before_write" selected>Valider avant d'écrire (recommandé)</option>
+                    <option value="readonly">Lecture seule</option>
+                    <option value="autonomous">Autonome</option>
+                  </select>
+                </div>
+                <div class="field field-full row-end">
+                  <button type="submit" id="btn-add-mcp" class="btn btn-primary btn-sm">Découvrir les outils &amp; connecter</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: PROACTIVE WATCHERS & ROUTINES -->
+      <section id="view-routines" class="view view-scroll" aria-label="Veille proactive et routines">
+        <div class="page-inner">
+          <div class="page-head">
+            <div>
+              <h2>Veille proactive &amp; Routines</h2>
+              <p class="muted">Active une veille silencieuse (alerte uniquement si pertinent), un brief récurrent ou un rappel ponctuel.</p>
+            </div>
+            <button type="button" id="btn-refresh-routines" class="btn btn-secondary btn-sm">Actualiser</button>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">Veille proactive (1 tap)</h3>
+            <div id="routine-presets-grid" class="presets-grid"></div>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">Routines, veilles &amp; rappels actifs</h3>
+            <div id="routines-list" class="stack-sm"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="card">
+              <div class="card-head">
+                <h3>Créer une veille, routine ou rappel</h3>
+              </div>
+
+              <div class="segmented" id="routine-kind-segmented" role="tablist">
+                <button type="button" class="seg-btn active" data-rkind="watcher">Veille silencieuse</button>
+                <button type="button" class="seg-btn" data-rkind="recurring">Routine récurrente</button>
+                <button type="button" class="seg-btn" data-rkind="once">Rappel ponctuel</button>
+              </div>
+
+              <form id="routine-create-form" class="form-grid" style="margin-top:14px">
+                <div class="field">
+                  <label for="rt-name">Nom</label>
+                  <input id="rt-name" type="text" required placeholder="ex. Veille vols Tokyo ou Rappel appel" />
+                </div>
+
+                <div class="field">
+                  <label for="rt-thread">Fil de destination</label>
+                  <select id="rt-thread"></select>
+                </div>
+
+                <!-- Recurring / Watcher schedule -->
+                <div id="rt-cron-group" class="field field-full">
+                  <label for="rt-cron">Fréquence (expression cron)</label>
+                  <div class="chips-row" id="rt-cron-chips" style="margin-bottom:8px">
+                    <button type="button" class="chip" data-cron="*/15 * * * *">Toutes les 15 min</button>
+                    <button type="button" class="chip" data-cron="0 * * * *">Toutes les heures</button>
+                    <button type="button" class="chip" data-cron="0 */4 * * *">Toutes les 4h</button>
+                    <button type="button" class="chip" data-cron="0 8 * * 1-5">Lun–Ven 8h</button>
+                    <button type="button" class="chip" data-cron="0 8 * * *">Tous les jours 8h</button>
+                  </div>
+                  <input id="rt-cron" type="text" value="*/15 * * * *" placeholder="*/15 * * * *" />
+                </div>
+
+                <!-- One-shot date-time -->
+                <div id="rt-once-group" class="field field-full hidden">
+                  <label for="rt-run-at">Date et heure du rappel</label>
+                  <div class="chips-row" id="rt-delay-chips" style="margin-bottom:8px">
+                    <button type="button" class="chip" data-delay="1h">Dans 1h</button>
+                    <button type="button" class="chip" data-delay="tonight">Ce soir 19h</button>
+                    <button type="button" class="chip" data-delay="tomorrow9">Demain 9h</button>
+                  </div>
+                  <input id="rt-run-at" type="datetime-local" />
+                </div>
+
+                <div class="field field-full">
+                  <label for="rt-prompt">Instruction pour Ruzu</label>
+                  <textarea id="rt-prompt" rows="3" required placeholder="Décris précisément ce que Ruzu doit vérifier ou préparer…"></textarea>
+                </div>
+
+                <div class="field field-full" id="rt-silent-row">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="rt-silent" checked />
+                    <span>Alerter uniquement si quelque chose d'important ou nouveau est détecté (mode veille silencieuse)</span>
+                  </label>
+                </div>
+
+                <div class="field field-full row-end">
+                  <button type="submit" id="btn-create-routine" class="btn btn-primary btn-sm">Enregistrer</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: MEMORY & ACTIVITY -->
+      <section id="view-memory" class="view view-scroll" aria-label="Mémoire et activité">
+        <div class="page-inner">
+          <div class="page-head">
+            <div>
+              <h2>Mémoire souveraine &amp; Journal Sentinel</h2>
+              <p class="muted">Tout ce que Ruzu retient sur toi et chaque action effectuée, 100 % stocké sur ta VM.</p>
+            </div>
+            <button type="button" id="btn-refresh-memory" class="btn btn-secondary btn-sm">Actualiser</button>
+          </div>
+
+          <div class="segmented" id="memory-subtabs">
+            <button type="button" class="seg-btn active" data-memtab="memories">Mémoire (<span id="count-memories">0</span>)</button>
+            <button type="button" class="seg-btn" data-memtab="activity">Journal d'activité (<span id="count-activity">0</span>)</button>
+          </div>
+
+          <div id="panel-memories" class="section-block">
+            <form id="memory-add-form" class="card form-inline-card">
+              <div class="form-grid">
+                <div class="field field-grow">
+                  <label for="mem-content">Ajouter un souvenir ou une instruction durable</label>
+                  <input id="mem-content" type="text" required maxlength="600" placeholder="ex. Je préfère les vols le matin · Mon médecin est le Dr Martin" />
+                </div>
+                <div class="field">
+                  <label for="mem-category">Catégorie</label>
+                  <select id="mem-category">
+                    <option value="preference">Préférence</option>
+                    <option value="fact" selected>Fait</option>
+                    <option value="contact">Contact</option>
+                    <option value="goal">Objectif</option>
+                    <option value="instruction">Instruction</option>
+                  </select>
+                </div>
+                <div class="field field-end">
+                  <button type="submit" class="btn btn-primary btn-sm">Mémoriser</button>
+                </div>
+              </div>
+            </form>
+
+            <div class="chips-row" id="memory-filter-chips">
+              <button type="button" class="chip active" data-mcat="all">Tout</button>
+              <button type="button" class="chip" data-mcat="preference">Préférences</button>
+              <button type="button" class="chip" data-mcat="fact">Faits</button>
+              <button type="button" class="chip" data-mcat="contact">Contacts</button>
+              <button type="button" class="chip" data-mcat="goal">Objectifs</button>
+              <button type="button" class="chip" data-mcat="instruction">Instructions</button>
+            </div>
+
+            <div id="memories-list" class="stack-sm"></div>
+          </div>
+
+          <div id="panel-activity" class="section-block hidden">
+            <div id="activity-list" class="timeline-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: FILES / ARTIFACTS -->
+      <section id="view-files" class="view view-scroll" aria-label="Fichiers et livrables">
+        <div class="page-inner">
+          <div class="page-head">
+            <div>
+              <h2>Fichiers &amp; Livrables</h2>
+              <p class="muted">Documents, synthèses, exports CSV et rapports produits par Ruzu sur ta VM. Téléchargement authentifié sans fuite de jeton.</p>
+            </div>
+            <div class="row-sm">
+              <select id="files-thread-filter" class="select-sm" aria-label="Filtrer par fil">
+                <option value="all">Tous les fils</option>
+              </select>
+              <button type="button" id="btn-refresh-files" class="btn btn-secondary btn-sm">Actualiser</button>
+            </div>
+          </div>
+
+          <div id="artifacts-list" class="cards-grid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: LIVE BROWSER -->
+      <section id="view-browser" class="view view-browser" aria-label="Navigateur Live">
+        <div class="browser-toolbar">
+          <div class="row-sm">
+            <span id="browser-live-dot" class="status-dot warn"></span>
+            <strong id="browser-live-status">Navigateur VM</strong>
+            <div id="browser-tabs-strip" class="browser-tabs-strip"></div>
+          </div>
+          <div class="row-sm">
+            <button type="button" id="btn-browser-reload" class="btn btn-secondary btn-sm">Recharger</button>
+            <button type="button" id="btn-browser-popout" class="btn btn-secondary btn-sm">Plein écran ↗</button>
+            <button type="button" id="btn-takeover-done" class="btn btn-seal btn-sm">C'est bon, continue</button>
+          </div>
+        </div>
+        <div class="browser-frame-wrap">
+          <iframe id="live-browser-iframe" class="browser-iframe" title="Navigateur Chrome de ta VM Ruzu" allow="clipboard-read; clipboard-write"></iframe>
+          <div id="browser-placeholder" class="browser-placeholder">
+            <p class="muted">Préparation de la session sécurisée du navigateur VM…</p>
+            <button type="button" id="btn-browser-connect" class="btn btn-primary btn-sm">Afficher le navigateur</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: SETTINGS -->
+      <section id="view-settings" class="view view-scroll" aria-label="Réglages">
+        <div class="page-inner">
+          <div class="page-head">
+            <div>
+              <h2>Réglages</h2>
+              <p class="muted">Moteur d'agent ACP, état de la VM, préférences d'interface et sécurité de session.</p>
+            </div>
+            <button type="button" id="btn-refresh-settings" class="btn btn-secondary btn-sm">Actualiser</button>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">Moteur d'agent (Multi-ACP)</h3>
+            <p class="muted small">Choisis le moteur installé sur ta VM pour exécuter tes discussions et routines.</p>
+            <div id="engines-grid" class="cards-grid"></div>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">État de la VM</h3>
+            <div id="health-grid" class="health-grid"></div>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">Préférences</h3>
+            <div class="card stack-md">
+              <div class="setting-row">
+                <div>
+                  <strong>Apparence</strong>
+                  <p class="muted small">Matsu Dark (nuit de pin) ou Warm Paper (jour).</p>
+                </div>
+                <div class="segmented" id="theme-segmented">
+                  <button type="button" class="seg-btn active" data-theme-choice="matsu">Matsu Dark</button>
+                  <button type="button" class="seg-btn" data-theme-choice="paper">Warm Paper</button>
+                </div>
+              </div>
+              <div class="divider"></div>
+              <div class="setting-row">
+                <div>
+                  <strong>Mode Voix (lecture automatique)</strong>
+                  <p class="muted small">Lit automatiquement chaque nouvelle réponse de Ruzu à voix haute en français (fr-FR).</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="pref-auto-tts" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-title">Appareils appairés &amp; Session</h3>
+            <div class="card stack-md">
+              <div id="paired-devices-list" class="stack-sm"></div>
+              <div class="divider"></div>
+              <div class="setting-row">
+                <div>
+                  <strong>Session Web actuelle</strong>
+                  <p class="muted small" id="session-auth-info">Authentifié par jeton Bearer (sessionStorage).</p>
+                </div>
+                <div class="row-sm">
+                  <a href="/" class="btn btn-secondary btn-sm">Appairage QR / APK</a>
+                  <button type="button" id="btn-logout" class="btn btn-danger btn-sm">Se déconnecter</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- MODAL: NEW / EDIT THREAD OR GOAL -->
+  <div id="thread-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="thread-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="thread-modal-title">Nouveau fil ou objectif</h3>
+        <button type="button" id="btn-close-thread-modal" class="btn-icon" aria-label="Fermer">✕</button>
+      </div>
+      <form id="thread-modal-form" class="stack-md">
+        <div class="segmented" id="thread-kind-segmented">
+          <button type="button" class="seg-btn active" data-tkind="chat">Discussion</button>
+          <button type="button" class="seg-btn" data-tkind="goal">Objectif autonome</button>
+        </div>
+        <div class="field">
+          <label for="tm-title">Titre</label>
+          <input id="tm-title" type="text" required maxlength="120" placeholder="ex. Organisation voyage Japon" />
+        </div>
+        <div id="tm-goal-wrap" class="field hidden">
+          <label for="tm-goal-summary">Objectif &amp; contexte (optionnel)</label>
+          <textarea id="tm-goal-summary" rows="3" placeholder="Décris le résultat attendu ou les critères à suivre dans la durée…"></textarea>
+        </div>
+        <div class="row-end">
+          <button type="button" id="btn-cancel-thread-modal" class="btn btn-secondary btn-sm">Annuler</button>
+          <button type="submit" id="btn-submit-thread-modal" class="btn btn-primary btn-sm">Créer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: SENTINEL 1-TAP APPROVAL / 2FA OTP / PUSH -->
+  <div id="sentinel-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sentinel-title">
+    <div class="modal-card modal-sentinel">
+      <div class="sentinel-banner">
+        <svg class="ruzu-seal-svg" viewBox="0 0 1000 1000" width="34" height="34" aria-hidden="true">
+          <rect width="1000" height="1000" rx="224" fill="#B83A24" />
+          <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+          <ellipse cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
+          <circle cx="371" cy="458" r="11.5" fill="#F5F2E9" />
+          <ellipse cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
+          <circle cx="613" cy="458" r="11.5" fill="#F5F2E9" />
+          <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+        </svg>
+        <div class="sentinel-banner-text">
+          <span class="sentinel-eyebrow" id="sentinel-eyebrow">Validation Sentinel</span>
+          <h3 id="sentinel-title">Confirmation requise</h3>
+        </div>
+        <span id="sentinel-timer" class="pill-badge accent">5:00</span>
+      </div>
+
+      <p id="sentinel-reason" class="sentinel-reason"></p>
+      <div id="sentinel-preview" class="sentinel-preview hidden"></div>
+      <div id="sentinel-body" class="sentinel-body"></div>
+      <div id="sentinel-error" class="alert-error hidden" role="alert"></div>
+      <div id="sentinel-actions" class="sentinel-actions"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: ARTIFACT PREVIEW -->
+  <div id="preview-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3 id="preview-modal-title">Aperçu</h3>
+        <div class="row-sm">
+          <button type="button" id="btn-preview-download" class="btn btn-primary btn-sm">Télécharger</button>
+          <button type="button" id="btn-close-preview-modal" class="btn-icon" aria-label="Fermer">✕</button>
+        </div>
+      </div>
+      <div id="preview-modal-body" class="preview-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app/app.js"></script>
+</body>
+</html>

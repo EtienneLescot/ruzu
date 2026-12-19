@@ -1,0 +1,3885 @@
+// ============================================================================
+// Ruzu Web Companion SPA — Sovereign Vanilla ES Module (Zero Build Toolchain)
+// ============================================================================
+
+const TOKEN_KEY = "ruzu_access_token";
+const THEME_KEY = "ruzu_web_theme";
+const AUTOTTS_KEY = "ruzu_web_auto_tts";
+
+const DEFAULT_REMOTE_MCP_PRESETS = [
+  {
+    id: "notion",
+    name: "Notion",
+    description: "Pages, bases de données et recherche Notion.",
+    defaultUrl: "https://mcp.notion.com/mcp",
+    authHint: "Jeton d'intégration interne Notion (ntn_…)",
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    description: "Dépôts, issues, pull requests et recherche de code.",
+    defaultUrl: "https://api.githubcopilot.com/mcp/",
+    authHint: "Personal Access Token GitHub (ghp_… ou github_pat_…)",
+  },
+  {
+    id: "linear",
+    name: "Linear",
+    description: "Tickets, projets et cycles Linear.",
+    defaultUrl: "https://mcp.linear.app/mcp",
+    authHint: "Clé API personnelle Linear (lin_api_…)",
+  },
+  {
+    id: "slack",
+    name: "Slack",
+    description: "Canaux, messages et recherche Slack.",
+    defaultUrl: "https://mcp.slack.com/mcp",
+    authHint: "Jeton Bot / User OAuth Slack (xoxb-… ou xoxp-…)",
+  },
+  {
+    id: "zapier",
+    name: "Zapier",
+    description: "Des milliers d'actions SaaS via Zapier MCP.",
+    defaultUrl: "https://mcp.zapier.com/api/mcp/mcp",
+    authHint: "Clé Bearer depuis ton tableau de bord Zapier MCP",
+  },
+  {
+    id: "custom",
+    name: "Personnalisé",
+    description: "Tout serveur MCP Streamable HTTP (JSON-RPC 2.0).",
+    defaultUrl: "",
+    authHint: "Jeton Bearer optionnel si ton serveur l'exige.",
+  },
+];
+
+const DEFAULT_ROUTINE_PRESETS = [
+  {
+    id: "proactive_inbox",
+    name: "Veille Emails importants",
+    description: "Vérifie tes emails non lus toutes les 15 min et t'alerte uniquement en cas d'urgence.",
+    kind: "watcher",
+    cron: "*/15 * * * *",
+    notifyOnlyIfRelevant: true,
+    prompt: "Vérifie mes emails non lus récents. S'il y a un email urgent ou actionnable, résume-le et propose une réponse. Sinon réponds uniquement [NOTHING_NEW].",
+  },
+  {
+    id: "calendar_heads_up",
+    name: "Rappel Agenda imminent",
+    description: "Vérifie ton agenda des 60 prochaines minutes et prépare un brief express.",
+    kind: "watcher",
+    cron: "*/15 * * * *",
+    notifyOnlyIfRelevant: true,
+    prompt: "Vérifie mes événements Google Calendar dans les 60 prochaines minutes. S'il y a un rendez-vous imminent non encore signalé, prépare un brief rapide. Sinon réponds [NOTHING_NEW].",
+  },
+  {
+    id: "morning_brief",
+    name: "Brief matinal",
+    description: "Synthèse chaque matin (lun–ven à 8h) de ton agenda et de tes priorités.",
+    kind: "recurring",
+    cron: "0 8 * * 1-5",
+    notifyOnlyIfRelevant: false,
+    prompt: "Prépare mon brief matinal : agenda du jour, emails prioritaires et tâches en cours.",
+  },
+  {
+    id: "web_watcher",
+    name: "Veille page web / prix",
+    description: "Surveille une URL toutes les 4h et alerte uniquement si le contenu ou le prix change.",
+    kind: "watcher",
+    cron: "0 */4 * * *",
+    notifyOnlyIfRelevant: true,
+    prompt: "Surveille la page web suivante avec web_fetch et alerte-moi uniquement si un changement important ou une baisse de prix apparaît, sinon réponds [NOTHING_NEW] : ",
+  },
+];
+
+const MEMORY_CATEGORY_LABELS = {
+  preference: "Préférence",
+  fact: "Fait",
+  contact: "Contact",
+  goal: "Objectif",
+  instruction: "Instruction",
+};
+
+const ACTIVITY_STATUS_LABELS = {
+  ok: { label: "OK", cls: "positive" },
+  approved: { label: "Approuvé", cls: "positive" },
+  draft: { label: "Brouillon", cls: "accent" },
+  denied: { label: "Refusé", cls: "err" },
+  blocked: { label: "Bloqué", cls: "err" },
+  error: { label: "Erreur", cls: "err" },
+};
+
+// ============================================================================
+// Application State
+// ============================================================================
+
+const state = {
+  token: "",
+  authRequired: false,
+  currentView: "chat",
+  activeThreadId: "main",
+  showArchivedThreads: false,
+  health: null,
+  wsState: "disconnected", // connecting | connected | disconnected
+  ws: null,
+  wsRetryTimer: null,
+  wsRetryDelay: 1200,
+
+  threads: [],
+  messagesByThread: new Map(), // threadId -> ChatMessage[]
+  streamingByThread: new Map(), // threadId -> { runId, text, thought, tools: [] }
+  pendingImages: [], // { data, mimeType, previewUrl }
+
+  connectors: [],
+  emailPresets: [],
+  remoteMcpPresets: [...DEFAULT_REMOTE_MCP_PRESETS],
+  pendingGoogleOAuthState: "",
+
+  routinePresets: [],
+  routines: [],
+  routineFormKind: "watcher",
+
+  memories: [],
+  memoryFilter: "all",
+  activity: [],
+  memorySubTab: "memories",
+
+  artifacts: [],
+  filesThreadFilter: "all",
+  previewArtifact: null,
+  previewBlobUrl: null,
+
+  engines: [],
+  activeEngine: "agy",
+  pairedDevices: [],
+
+  pendingApprovals: [],
+  activeApproval: null,
+  approvalTimerInterval: null,
+  approvalPushPollInterval: null,
+
+  browserSessionPrimed: false,
+  browserTabs: [],
+
+  autoTts: localStorage.getItem(AUTOTTS_KEY) === "1",
+  speakingMsgId: null,
+  recognition: null,
+  isDictating: false,
+
+  editingThreadId: null,
+  threadModalKind: "chat",
+};
+
+// ============================================================================
+// DOM Helpers & Safe Escaping (ZERO XSS)
+// ============================================================================
+
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeHref(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function formatTime(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function formatDateTime(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleString("fr-FR", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} Ko`;
+  return `${(n / (1024 * 1024)).toFixed(2)} Mo`;
+}
+
+function showToast(message, variant = "default") {
+  const container = $("toast-container");
+  if (!container) return;
+  const el = document.createElement("div");
+  el.className = `toast ${variant === "positive" ? "positive" : variant === "err" ? "err" : ""}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity 0.25s ease";
+    setTimeout(() => el.remove(), 260);
+  }, 3400);
+}
+
+// ============================================================================
+// Safe Markdown Renderer (Escapes ALL HTML first — Zero XSS)
+// ============================================================================
+
+function applyInlineEmphasis(escapedText) {
+  let s = escapedText;
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
+  s = s.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  s = s.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
+  return s;
+}
+
+function renderInlineMarkdown(escapedLine) {
+  // Inline code spans first so inner formatting isn't touched
+  const codeSlots = [];
+  let s = escapedLine.replace(/`([^`\n]+)`/g, (_m, code) => {
+    const idx = codeSlots.length;
+    codeSlots.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // Protect rendered <a> tags in slots so __ / * / ~~ inside URLs are never corrupted
+  const linkSlots = [];
+
+  // Links [label](url) — strictly allow https/http/mailto only
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, rawUrl) => {
+    const unescapedUrl = rawUrl.replace(/&amp;/g, "&");
+    const href = safeHref(unescapedUrl);
+    if (!href) return label;
+    const idx = linkSlots.length;
+    linkSlots.push(
+      `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${applyInlineEmphasis(label)}</a>`
+    );
+    return `\u0000LINK${idx}\u0000`;
+  });
+
+  // Bare https:// URLs not already inside href="..."
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_m, lead, rawUrl) => {
+    const clean = rawUrl.replace(/[.,;!?]+$/, "");
+    const trail = rawUrl.slice(clean.length);
+    const href = safeHref(clean.replace(/&amp;/g, "&"));
+    if (!href) return lead + rawUrl;
+    const idx = linkSlots.length;
+    linkSlots.push(
+      `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${clean}</a>`
+    );
+    return `${lead}\u0000LINK${idx}\u0000${trail}`;
+  });
+
+  // Bold, Italic, Strikethrough on remaining non-code, non-link text
+  s = applyInlineEmphasis(s);
+
+  // Restore links then inline code spans (code inside link labels restores cleanly too)
+  s = s.replace(/\u0000LINK(\d+)\u0000/g, (_m, i) => linkSlots[Number(i)] || "");
+  s = s.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeSlots[Number(i)] || "");
+  return s;
+}
+
+function renderSafeMarkdown(rawText) {
+  const src = String(rawText ?? "").replace(/\r\n/g, "\n");
+  if (!src.trim()) return "";
+
+  // Extract fenced code blocks before escaping line-by-line
+  const fenceSlots = [];
+  const withPlaceholders = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+    const idx = fenceSlots.length;
+    const cleanLang = escapeHtml((lang || "texte").trim());
+    const escapedCode = escapeHtml(code.replace(/\n$/, ""));
+    fenceSlots.push(
+      `<div class="md-code-block">` +
+        `<div class="md-code-head"><span>${cleanLang}</span><button type="button" class="btn-tiny" data-copy-code="${idx}">Copier</button></div>` +
+        `<pre><code>${escapedCode}</code></pre>` +
+      `</div>`
+    );
+    return `\n\u0000FENCE${idx}\u0000\n`;
+  });
+
+  const lines = withPlaceholders.split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    const fenceMatch = trimmed.match(/^\u0000FENCE(\d+)\u0000$/);
+    if (fenceMatch) {
+      out.push(fenceSlots[Number(fenceMatch[1])] || "");
+      i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      out.push("<hr />");
+      i++;
+      continue;
+    }
+
+    // Headings
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const level = hMatch[1].length;
+      out.push(`<h${level}>${renderInlineMarkdown(escapeHtml(hMatch[2]))}</h${level}>`);
+      i++;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith(">")) {
+      const quoteLines = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        quoteLines.push(renderInlineMarkdown(escapeHtml(lines[i].trim().replace(/^>\s?/, ""))));
+        i++;
+      }
+      out.push(`<blockquote>${quoteLines.join("<br />")}</blockquote>`);
+      continue;
+    }
+
+    // Markdown table (header | separator | rows)
+    if (
+      trimmed.includes("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(lines[i + 1])
+    ) {
+      const parseCells = (row) =>
+        row
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map((c) => renderInlineMarkdown(escapeHtml(c.trim())));
+      const headers = parseCells(lines[i]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim().includes("|") && !lines[i].trim().startsWith("\u0000FENCE")) {
+        rows.push(parseCells(lines[i]));
+        i++;
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead>`;
+      const tbody = `<tbody>${rows
+        .map((r) => `<tr>${headers.map((_h, colIdx) => `<td>${r[colIdx] ?? ""}</td>`).join("")}</tr>`)
+        .join("")}</tbody>`;
+      out.push(`<div class="md-table-wrap"><table>${thead}${tbody}</table></div>`);
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${renderInlineMarkdown(escapeHtml(lines[i].trim().replace(/^[-*+]\s+/, "")))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(`<li>${renderInlineMarkdown(escapeHtml(lines[i].trim().replace(/^\d+\.\s+/, "")))}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Paragraph (collect consecutive plain lines)
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\u0000FENCE\d+\u0000$/.test(lines[i].trim()) &&
+      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !/^[-*+]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith(">") &&
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())
+    ) {
+      paraLines.push(renderInlineMarkdown(escapeHtml(lines[i])));
+      i++;
+    }
+    out.push(`<p>${paraLines.join("<br />")}</p>`);
+  }
+
+  return out.join("");
+}
+
+function stripMarkdownForSpeech(text) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, " bloc de code. ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#*_~>`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// ============================================================================
+// Human-Readable Tool Action Labels (Zero Technical Jargon)
+// ============================================================================
+
+function humanToolAction(tool, finished = false) {
+  const n = String(tool?.name || "").toLowerCase();
+  let host = "";
+  if (tool?.url) {
+    try {
+      host = new URL(tool.url).hostname.replace(/^www\./, "");
+    } catch {
+      host = "";
+    }
+  }
+
+  if (n.includes("web_fetch")) {
+    return finished ? `Page web lue${host ? ` (${host})` : ""}` : `Lecture de ${host || "la page web"}…`;
+  }
+  if (n.includes("gmail_send") || n.includes("email_send")) {
+    return finished ? "Envoi d'email traité" : "Préparation de l'envoi d'email…";
+  }
+  if (n.includes("gmail_create_draft") || n.includes("email_create_draft")) {
+    return finished ? "Brouillon enregistré" : "Enregistrement du brouillon…";
+  }
+  if (n.includes("gmail_") || n.includes("email_")) {
+    return finished ? "Emails consultés" : "Consultation de tes emails…";
+  }
+  if (n.includes("gcal_create")) {
+    return finished ? "Événement ajouté à l'agenda" : "Ajout à ton agenda…";
+  }
+  if (n.includes("gcal_")) {
+    return finished ? "Agenda consulté" : "Vérification de ton agenda…";
+  }
+  if (n.includes("gdrive_")) {
+    return finished ? "Google Drive consulté" : "Recherche dans Google Drive…";
+  }
+  if (n.includes("gdocs_")) {
+    return finished ? "Google Doc traité" : "Lecture / écriture Google Doc…";
+  }
+  if (n.includes("gsheets_")) {
+    return finished ? "Google Sheets mis à jour" : "Consultation de Google Sheets…";
+  }
+  if (n.includes("artifact_publish")) {
+    return finished ? "Fichier livrable publié" : "Publication d'un fichier livrable…";
+  }
+  if (n.includes("reminder_")) {
+    return finished ? "Rappel programmé" : "Programmation d'un rappel…";
+  }
+  if (n.includes("watcher_")) {
+    return finished ? "Veille proactive mise à jour" : "Vérification de la veille…";
+  }
+  if (n.includes("memory_save")) {
+    return finished ? "Mémoire mise à jour" : "Mise à jour de ta mémoire…";
+  }
+  if (n.includes("memory_delete")) {
+    return finished ? "Souvenir oublié" : "Mise à jour de ta mémoire…";
+  }
+  if (n.includes("memory_")) {
+    return finished ? "Mémoire consultée" : "Consultation de ta mémoire…";
+  }
+  if (n.includes("routine_")) {
+    return finished ? "Routine mise à jour" : "Planification de routine…";
+  }
+  if (n.includes("vault_") || n.includes("gpm_") || n.includes("ask_user_choice")) {
+    return finished ? "Validation sécurisée" : "Vérification sécurisée…";
+  }
+  if (n.startsWith("mcp_")) {
+    const parts = n.split("__");
+    const serverName = (parts[0] || "").replace(/^mcp_/, "").replace(/[_-]+/g, " ");
+    const cap = serverName ? serverName.charAt(0).toUpperCase() + serverName.slice(1) : "connecteur";
+    return finished ? `Action ${cap} effectuée` : `Interaction avec ${cap}…`;
+  }
+  if (n.includes("browser") || n.includes("playwright") || n.includes("navigate") || n.includes("cua")) {
+    return finished
+      ? `Navigation web${host ? ` (${host})` : ""}`
+      : `Navigation${host ? ` sur ${host}` : " sur le web"}…`;
+  }
+  return finished ? "Action effectuée" : "Ruzu travaille…";
+}
+
+function bareHouseMascotSvg(size = 24, thinking = true) {
+  return (
+    `<svg class="ruzu-house-svg ${thinking ? "thinking" : ""}" viewBox="180 200 640 580" width="${size}" height="${size}" aria-hidden="true">` +
+      `<path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />` +
+      `<ellipse class="ruzu-eye" cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />` +
+      `<circle class="ruzu-eye-glint" cx="371" cy="458" r="11.5" fill="#F5F2E9" />` +
+      `<ellipse class="ruzu-eye" cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />` +
+      `<circle class="ruzu-eye-glint" cx="613" cy="458" r="11.5" fill="#F5F2E9" />` +
+      `<path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />` +
+    `</svg>`
+  );
+}
+
+// ============================================================================
+// Authenticated API Client (Bearer via sessionStorage — never leaked in URLs)
+// ============================================================================
+
+function authHeaders(extra = {}) {
+  const h = { ...extra };
+  if (state.token) {
+    h.Authorization = `Bearer ${state.token}`;
+  }
+  return h;
+}
+
+async function apiFetch(url, opts = {}) {
+  const headers = authHeaders(opts.headers || {});
+  if (opts.body !== undefined && typeof opts.body === "object" && !(opts.body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(url, {
+    ...opts,
+    headers,
+    body:
+      opts.body !== undefined && typeof opts.body === "object" && !(opts.body instanceof FormData)
+        ? JSON.stringify(opts.body)
+        : opts.body,
+    cache: "no-store",
+  });
+
+  if (res.status === 401 && !opts.allowUnauthorized) {
+    handleUnauthorized("Session expirée ou jeton invalide.");
+    throw new Error("Non autorisé (401)");
+  }
+
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!res.ok) {
+    throw new Error(data?.error || `Erreur HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function handleUnauthorized(msg = "") {
+  state.token = "";
+  state.authRequired = true;
+  sessionStorage.removeItem(TOKEN_KEY);
+  disconnectWs();
+  $("app-shell").classList.add("hidden");
+  $("boot-screen").classList.add("hidden");
+  $("auth-gate").classList.remove("hidden");
+  const errEl = $("auth-error");
+  if (msg) {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+  } else {
+    errEl.classList.add("hidden");
+  }
+  setTimeout(() => $("auth-token-input")?.focus(), 60);
+}
+
+// ============================================================================
+// WebCrypto End-to-End Vault Sealing (P-256 ECDH + HKDF-SHA256 + AES-256-GCM)
+// Matches server/src/vault-crypto.ts 1:1
+// ============================================================================
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToB64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let bin = "";
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin);
+}
+
+function normalizeDomainClient(input) {
+  const trimmed = String(input || "").trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    return new URL(withScheme).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return trimmed.replace(/^https?:\/\//i, "").split(/[/?#:]/)[0].replace(/^www\./, "");
+  }
+}
+
+async function sealVaultPayloadWeb(approval, secretPayload) {
+  if (!window.crypto?.subtle) {
+    throw new Error("Le chiffrement WebCrypto exige HTTPS (ou localhost).");
+  }
+  const encoder = new TextEncoder();
+  const domain = normalizeDomainClient(approval.domain);
+
+  const clientPair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"]
+  );
+
+  let hubKey;
+  if (approval.hubPublicKeyRawB64) {
+    hubKey = await crypto.subtle.importKey(
+      "raw",
+      b64ToBytes(approval.hubPublicKeyRawB64),
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      []
+    );
+  } else if (approval.hubPublicKeySpkiB64) {
+    hubKey = await crypto.subtle.importKey(
+      "spki",
+      b64ToBytes(approval.hubPublicKeySpkiB64),
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      []
+    );
+  } else {
+    throw new Error("Clé publique éphémère de la VM manquante.");
+  }
+
+  const sharedBits = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: hubKey },
+    clientPair.privateKey,
+    256
+  );
+
+  const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+  const aesKey = await crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encoder.encode(approval.id),
+      info: encoder.encode(`dot-vault-v1|${domain}`),
+    },
+    hkdfKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"]
+  );
+
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aad = encoder.encode(`${approval.id}|${domain}`);
+  const plain = encoder.encode(JSON.stringify(secretPayload));
+  const cipherBuf = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+    aesKey,
+    plain
+  );
+
+  const clientRawPub = await crypto.subtle.exportKey("raw", clientPair.publicKey);
+  return {
+    clientPublicKeyRawB64: bytesToB64(clientRawPub),
+    ivB64: bytesToB64(iv),
+    ciphertextB64: bytesToB64(cipherBuf),
+    approvedDomain: domain,
+  };
+}
+
+// ============================================================================
+// WebSocket Live Stream
+// ============================================================================
+
+function disconnectWs() {
+  if (state.wsRetryTimer) {
+    clearTimeout(state.wsRetryTimer);
+    state.wsRetryTimer = null;
+  }
+  if (state.ws) {
+    try {
+      state.ws.onclose = null;
+      state.ws.close();
+    } catch {}
+    state.ws = null;
+  }
+  state.wsState = "disconnected";
+  updateConnectionIndicators();
+}
+
+function connectWs() {
+  disconnectWs();
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const qs = state.token ? `?token=${encodeURIComponent(state.token)}` : "";
+  const url = `${proto}//${location.host}/ws${qs}`;
+
+  state.wsState = "connecting";
+  updateConnectionIndicators();
+
+  const ws = new WebSocket(url);
+  state.ws = ws;
+
+  ws.onopen = () => {
+    state.wsState = "connected";
+    state.wsRetryDelay = 1200;
+    updateConnectionIndicators();
+    void fetchPendingApprovals();
+  };
+
+  ws.onmessage = (evt) => {
+    let data;
+    try {
+      data = JSON.parse(evt.data);
+    } catch {
+      return;
+    }
+    handleWsEvent(data);
+  };
+
+  ws.onerror = () => {
+    // Handled in onclose
+  };
+
+  ws.onclose = () => {
+    if (state.ws !== ws) return;
+    state.ws = null;
+    state.wsState = "disconnected";
+    updateConnectionIndicators();
+    if (!$("app-shell").classList.contains("hidden")) {
+      state.wsRetryTimer = setTimeout(() => {
+        state.wsRetryDelay = Math.min(state.wsRetryDelay * 1.6, 12000);
+        connectWs();
+      }, state.wsRetryDelay);
+    }
+  };
+}
+
+function updateConnectionIndicators() {
+  const dot = $("sidebar-conn-dot");
+  const txt = $("sidebar-conn-text");
+  if (!dot || !txt) return;
+  if (state.wsState === "connected" && state.health?.acpReady) {
+    dot.className = "status-dot ok";
+    txt.textContent = "En ligne";
+  } else if (state.wsState === "connected") {
+    dot.className = "status-dot warn";
+    txt.textContent = "Initialisation…";
+  } else if (state.wsState === "connecting") {
+    dot.className = "status-dot warn";
+    txt.textContent = "Connexion…";
+  } else {
+    dot.className = "status-dot err";
+    txt.textContent = "Hors ligne";
+  }
+}
+
+function upsertMessage(threadId, msg) {
+  if (!msg) return;
+  const tid = threadId || msg.thread_id || msg.threadId || "main";
+  const list = state.messagesByThread.get(tid) || [];
+  const idx = list.findIndex((m) => m.id === msg.id);
+  if (idx >= 0) {
+    list[idx] = msg;
+  } else {
+    list.push(msg);
+  }
+  state.messagesByThread.set(tid, list);
+}
+
+function handleWsEvent(evt) {
+  const type = evt?.type;
+  if (!type) return;
+
+  if (type === "ready") {
+    state.health = { ...(state.health || {}), acpReady: Boolean(evt.acpReady) };
+    updateConnectionIndicators();
+    return;
+  }
+
+  if (type === "chat:start") {
+    const tid = evt.threadId || evt.userMessage?.thread_id || state.activeThreadId || "main";
+    if (evt.userMessage) upsertMessage(tid, evt.userMessage);
+    state.streamingByThread.set(tid, {
+      runId: evt.runId || "",
+      text: "",
+      thought: "",
+      tools: [],
+    });
+    if (tid === state.activeThreadId) {
+      renderChat();
+      syncComposerState();
+    }
+    return;
+  }
+
+  if (type === "chat:delta") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    const stream = state.streamingByThread.get(tid) || {
+      runId: evt.runId || "",
+      text: "",
+      thought: "",
+      tools: [],
+    };
+    stream.text += String(evt.delta || "");
+    state.streamingByThread.set(tid, stream);
+    if (tid === state.activeThreadId) {
+      updateStreamingCardDom();
+    }
+    return;
+  }
+
+  if (type === "chat:thought") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    const stream = state.streamingByThread.get(tid) || {
+      runId: evt.runId || "",
+      text: "",
+      thought: "",
+      tools: [],
+    };
+    stream.thought += String(evt.delta || "");
+    state.streamingByThread.set(tid, stream);
+    if (tid === state.activeThreadId) {
+      updateStreamingCardDom();
+    }
+    return;
+  }
+
+  if (type === "chat:tool") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    const stream = state.streamingByThread.get(tid) || {
+      runId: evt.runId || "",
+      text: "",
+      thought: "",
+      tools: [],
+    };
+    const tool = evt.tool;
+    if (tool) {
+      const idx = stream.tools.findIndex((t) => t.id === tool.id);
+      if (idx >= 0) stream.tools[idx] = tool;
+      else stream.tools.push(tool);
+    }
+    state.streamingByThread.set(tid, stream);
+    if (tid === state.activeThreadId) {
+      updateStreamingCardDom();
+    }
+    return;
+  }
+
+  if (type === "chat:done") {
+    const tid = evt.threadId || evt.message?.thread_id || state.activeThreadId || "main";
+    state.streamingByThread.delete(tid);
+    if (evt.message) upsertMessage(tid, evt.message);
+    if (tid === state.activeThreadId) {
+      renderChat();
+      syncComposerState();
+      if (state.autoTts && evt.message?.text && state.currentView === "chat") {
+        speakMessage(evt.message.id, evt.message.text);
+      }
+    }
+    void loadThreads();
+    return;
+  }
+
+  if (type === "chat:error") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    state.streamingByThread.delete(tid);
+    if (tid === state.activeThreadId) {
+      renderChat();
+      syncComposerState();
+    }
+    if (evt.error) showToast(evt.error, "err");
+    return;
+  }
+
+  if (type === "thread:reset") {
+    const tid = evt.threadId || "main";
+    state.messagesByThread.set(tid, []);
+    state.streamingByThread.delete(tid);
+    if (tid === state.activeThreadId) {
+      renderChat();
+      syncComposerState();
+    }
+    void loadThreads();
+    return;
+  }
+
+  if (type === "routine:done") {
+    const msg = evt.message;
+    const tid = msg?.thread_id || evt.routine?.thread_id || evt.routine?.threadId || "main";
+    if (msg) {
+      upsertMessage(tid, msg);
+      if (tid === state.activeThreadId) renderChat();
+      showToast(`Veille / Routine exécutée : ${evt.routine?.name || "Ruzu"}`, "positive");
+    }
+    void loadRoutines();
+    return;
+  }
+
+  if (type === "threads:updated") {
+    if (Array.isArray(evt.threads)) {
+      state.threads = evt.threads;
+      renderThreadsList();
+      syncThreadSelects();
+      updateTopbar();
+    } else {
+      void loadThreads();
+    }
+    return;
+  }
+
+  if (type === "connectors:updated") {
+    if (Array.isArray(evt.connectors)) {
+      state.connectors = evt.connectors;
+      renderConnectors();
+      updateNavBadges();
+    } else {
+      void loadConnectors();
+    }
+    return;
+  }
+
+  if (type === "routines:updated") {
+    if (Array.isArray(evt.routines)) {
+      state.routines = evt.routines;
+      renderRoutines();
+      updateNavBadges();
+    } else {
+      void loadRoutines();
+    }
+    return;
+  }
+
+  if (type === "memories:updated") {
+    if (Array.isArray(evt.memories)) {
+      state.memories = evt.memories;
+      renderMemories();
+    } else {
+      void loadMemories();
+    }
+    return;
+  }
+
+  if (type === "activity:updated") {
+    if (Array.isArray(evt.items)) {
+      state.activity = evt.items;
+      renderActivity();
+    } else {
+      void loadActivity();
+    }
+    return;
+  }
+
+  if (type === "artifacts:updated") {
+    if (Array.isArray(evt.artifacts)) {
+      state.artifacts = evt.artifacts;
+      renderArtifacts();
+      updateNavBadges();
+    } else {
+      void loadArtifacts();
+    }
+    return;
+  }
+
+  if (type === "engines:updated") {
+    if (typeof evt.active === "string") state.activeEngine = evt.active;
+    if (Array.isArray(evt.engines)) state.engines = evt.engines;
+    renderEngines();
+    updateSidebarEnginePill();
+    updateTopbar();
+    return;
+  }
+
+  if (type === "vault:approval_request" && evt.approval) {
+    enqueueApproval(evt.approval);
+    return;
+  }
+
+  if (type === "vault:approval_resolved" && evt.approvalId) {
+    removeApproval(evt.approvalId);
+  }
+}
+
+// ============================================================================
+// Data Loaders
+// ============================================================================
+
+async function loadHealth() {
+  try {
+    state.health = await apiFetch("/api/health");
+    updateConnectionIndicators();
+    renderHealthCards();
+    updateBrowserStatusIndicator();
+  } catch {
+    state.health = null;
+    updateConnectionIndicators();
+  }
+}
+
+async function loadThreads() {
+  try {
+    const data = await apiFetch("/api/threads");
+    state.threads = Array.isArray(data?.threads) ? data.threads : [];
+  } catch {
+    // Graceful fallback if older server without /api/threads
+    if (state.threads.length === 0) {
+      state.threads = [
+        {
+          id: "main",
+          title: "Fil principal",
+          kind: "chat",
+          status: "active",
+          goalSummary: "",
+          pinned: true,
+          messageCount: (state.messagesByThread.get("main") || []).length,
+          lastMessagePreview: "",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+      ];
+    }
+  }
+  if (!state.threads.some((t) => t.id === state.activeThreadId)) {
+    state.activeThreadId = state.threads[0]?.id || "main";
+  }
+  renderThreadsList();
+  syncThreadSelects();
+  updateTopbar();
+}
+
+async function loadMessages(threadId = state.activeThreadId) {
+  const data = await apiFetch(`/api/messages?threadId=${encodeURIComponent(threadId)}`);
+  state.messagesByThread.set(threadId, Array.isArray(data?.messages) ? data.messages : []);
+  if (threadId === state.activeThreadId) {
+    renderChat(true);
+  }
+}
+
+async function loadConnectors() {
+  try {
+    const data = await apiFetch("/api/connectors");
+    state.connectors = Array.isArray(data?.connectors) ? data.connectors : [];
+    state.emailPresets = Array.isArray(data?.emailPresets) ? data.emailPresets : [];
+    if (Array.isArray(data?.remoteMcpPresets) && data.remoteMcpPresets.length > 0) {
+      state.remoteMcpPresets = data.remoteMcpPresets;
+    }
+    renderConnectors();
+    updateNavBadges();
+  } catch (err) {
+    showToast(`Connecteurs : ${err.message}`, "err");
+  }
+}
+
+async function loadRoutines() {
+  try {
+    const [rData, pData] = await Promise.all([
+      apiFetch("/api/routines"),
+      apiFetch("/api/routines/presets").catch(() => ({ presets: [] })),
+    ]);
+    state.routines = Array.isArray(rData?.routines) ? rData.routines : [];
+    state.routinePresets = Array.isArray(pData?.presets)
+      ? pData.presets
+      : Array.isArray(pData)
+      ? pData
+      : [];
+    renderRoutinePresets();
+    renderRoutines();
+    updateNavBadges();
+  } catch (err) {
+    showToast(`Routines : ${err.message}`, "err");
+  }
+}
+
+async function loadMemories() {
+  try {
+    const data = await apiFetch("/api/memories");
+    state.memories = Array.isArray(data?.memories) ? data.memories : [];
+    renderMemories();
+  } catch (err) {
+    showToast(`Mémoire : ${err.message}`, "err");
+  }
+}
+
+async function loadActivity() {
+  try {
+    const data = await apiFetch("/api/activity?limit=100");
+    state.activity = Array.isArray(data?.items) ? data.items : [];
+    renderActivity();
+  } catch (err) {
+    showToast(`Activité : ${err.message}`, "err");
+  }
+}
+
+async function loadArtifacts() {
+  try {
+    const qs =
+      state.filesThreadFilter && state.filesThreadFilter !== "all"
+        ? `?threadId=${encodeURIComponent(state.filesThreadFilter)}`
+        : "";
+    const data = await apiFetch(`/api/artifacts${qs}`);
+    state.artifacts = Array.isArray(data?.artifacts) ? data.artifacts : [];
+    renderArtifacts();
+    updateNavBadges();
+  } catch {
+    state.artifacts = [];
+    renderArtifacts();
+  }
+}
+
+async function loadEngines() {
+  try {
+    const data = await apiFetch("/api/engines");
+    state.activeEngine = data?.active || "agy";
+    state.engines = Array.isArray(data?.engines) ? data.engines : [];
+    renderEngines();
+    updateSidebarEnginePill();
+  } catch {
+    state.engines = [
+      { id: "agy", name: "Antigravity (AGY)", command: "agy", installed: true, description: "Moteur ACP natif par défaut." },
+    ];
+    renderEngines();
+    updateSidebarEnginePill();
+  }
+}
+
+async function loadPairedDevices() {
+  try {
+    const data = await apiFetch("/api/pair/devices");
+    state.pairedDevices = Array.isArray(data?.devices) ? data.devices : [];
+    renderPairedDevices();
+  } catch {
+    state.pairedDevices = [];
+    renderPairedDevices();
+  }
+}
+
+async function fetchPendingApprovals() {
+  try {
+    const data = await apiFetch("/api/vault/approvals");
+    const list = Array.isArray(data?.approvals) ? data.approvals : [];
+    for (const approval of list) {
+      enqueueApproval(approval);
+    }
+  } catch {}
+}
+
+async function loadBrowserTabs() {
+  try {
+    const data = await apiFetch("/api/browser/tabs");
+    state.browserTabs = Array.isArray(data?.tabs) ? data.tabs : [];
+    renderBrowserTabs();
+  } catch {
+    state.browserTabs = [];
+    renderBrowserTabs();
+  }
+}
+
+function updateNavBadges() {
+  const activeConn = state.connectors.filter((c) => c.id !== "web_fetch" && c.connected && c.enabled).length;
+  const connBadge = $("badge-connectors");
+  if (connBadge) {
+    connBadge.textContent = String(activeConn);
+    connBadge.classList.toggle("hidden", activeConn === 0);
+  }
+
+  const activeRoutines = state.routines.filter((r) => r.enabled).length;
+  const rtBadge = $("badge-routines");
+  if (rtBadge) {
+    rtBadge.textContent = String(activeRoutines);
+    rtBadge.classList.toggle("hidden", activeRoutines === 0);
+  }
+
+  const filesCount = state.artifacts.length;
+  const fBadge = $("badge-files");
+  if (fBadge) {
+    fBadge.textContent = String(filesCount);
+    fBadge.classList.toggle("hidden", filesCount === 0);
+  }
+}
+
+// ============================================================================
+// Navigation & Responsive Sidebar
+// ============================================================================
+
+const VIEW_META = {
+  chat: { title: "Fil principal", subtitle: "Assistant autonome souverain" },
+  connectors: { title: "Connecteurs & MCP", subtitle: "APIs natives et serveurs MCP distants protégés par Sentinel" },
+  routines: { title: "Veille & Routines", subtitle: "Veilles silencieuses, briefs récurrents et rappels ponctuels" },
+  memory: { title: "Mémoire & Activité", subtitle: "Souvenirs persistants et journal chronologique Sentinel" },
+  files: { title: "Fichiers & Livrables", subtitle: "Documents et exports générés sur ta VM" },
+  browser: { title: "Navigateur Live", subtitle: "Chrome isolé de ta VM · Reprise en main directe" },
+  settings: { title: "Réglages", subtitle: "Moteur ACP, santé VM, apparence et session" },
+};
+
+function navigateTo(view, opts = {}) {
+  const valid = VIEW_META[view] ? view : "chat";
+  state.currentView = valid;
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.nav === valid);
+  });
+  document.querySelectorAll(".view").forEach((sec) => {
+    sec.classList.toggle("active", sec.id === `view-${valid}`);
+  });
+
+  if (!opts.skipHash && location.hash !== `#${valid}`) {
+    history.replaceState(null, "", `#${valid}`);
+  }
+
+  closeMobileSidebar();
+  updateTopbar();
+
+  if (valid === "chat") {
+    renderChat(false);
+  } else if (valid === "connectors") {
+    void loadConnectors();
+  } else if (valid === "routines") {
+    void loadRoutines();
+  } else if (valid === "memory") {
+    void loadMemories();
+    void loadActivity();
+  } else if (valid === "files") {
+    void loadArtifacts();
+  } else if (valid === "browser") {
+    void ensureLiveBrowserLoaded();
+    void loadBrowserTabs();
+  } else if (valid === "settings") {
+    void loadEngines();
+    void loadHealth();
+    void loadPairedDevices();
+  }
+}
+
+function updateTopbar() {
+  const titleEl = $("topbar-title");
+  const subEl = $("topbar-subtitle");
+  const badgeEl = $("topbar-kind-badge");
+  const resetBtn = $("btn-reset-thread");
+
+  if (state.currentView === "chat") {
+    const active = state.threads.find((t) => t.id === state.activeThreadId);
+    titleEl.textContent = active?.title || "Fil principal";
+    if (active?.kind === "goal") {
+      badgeEl.textContent = active.status === "archived" ? "Objectif archivé" : "Objectif";
+      badgeEl.className = "pill-badge accent";
+      badgeEl.classList.remove("hidden");
+      subEl.textContent = active.goalSummary || "Objectif autonome suivi par Ruzu";
+    } else {
+      badgeEl.classList.add("hidden");
+      const eng = state.engines.find((e) => e.id === state.activeEngine);
+      subEl.textContent = eng ? `Moteur : ${eng.name}` : "Assistant autonome souverain";
+    }
+    resetBtn.classList.remove("hidden");
+  } else {
+    const meta = VIEW_META[state.currentView] || VIEW_META.chat;
+    titleEl.textContent = meta.title;
+    subEl.textContent = meta.subtitle;
+    badgeEl.classList.add("hidden");
+    resetBtn.classList.add("hidden");
+  }
+}
+
+function closeMobileSidebar() {
+  $("app-shell").classList.remove("sidebar-open");
+  $("sidebar-backdrop").classList.add("hidden");
+}
+
+function toggleSidebar() {
+  const shell = $("app-shell");
+  if (window.innerWidth <= 900) {
+    const opening = !shell.classList.contains("sidebar-open");
+    shell.classList.toggle("sidebar-open", opening);
+    $("sidebar-backdrop").classList.toggle("hidden", !opening);
+  } else {
+    shell.classList.toggle("sidebar-collapsed");
+  }
+}
+
+// ============================================================================
+// Threads & Autonomous Goals
+// ============================================================================
+
+function renderThreadsList() {
+  const container = $("threads-list");
+  if (!container) return;
+
+  const visible = state.threads.filter((t) =>
+    state.showArchivedThreads ? true : t.status !== "archived"
+  );
+
+  // Sort: main first, then pinned, then most recently updated
+  visible.sort((a, b) => {
+    if (a.id === "main") return -1;
+    if (b.id === "main") return 1;
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+
+  if (visible.length === 0) {
+    container.innerHTML = `<div class="muted small" style="padding:10px 6px">Aucun fil actif.</div>`;
+    return;
+  }
+
+  container.innerHTML = visible
+    .map((t) => {
+      const isActive = t.id === state.activeThreadId;
+      const isGoal = t.kind === "goal";
+      const isArchived = t.status === "archived";
+      const iconSvg = isGoal
+        ? `<svg class="thread-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>`
+        : `<svg class="thread-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+      const preview = t.lastMessagePreview || t.goalSummary || (isGoal ? "Objectif autonome" : "Fil de discussion");
+      const count = Number(t.messageCount || 0);
+      const actionsHtml =
+        t.id === "main"
+          ? `<button type="button" class="thread-act-btn" data-thread-act="reset" data-tid="main" title="Réinitialiser le fil principal">↺</button>`
+          : `<button type="button" class="thread-act-btn" data-thread-act="pin" data-tid="${escapeHtml(t.id)}" title="${t.pinned ? "Désépingler" : "Épingler"}">${t.pinned ? "★" : "☆"}</button>` +
+            `<button type="button" class="thread-act-btn" data-thread-act="edit" data-tid="${escapeHtml(t.id)}" title="Modifier">✎</button>` +
+            `<button type="button" class="thread-act-btn" data-thread-act="archive" data-tid="${escapeHtml(t.id)}" title="${isArchived ? "Restaurer" : "Archiver"}">${isArchived ? "↩" : "⤓"}</button>` +
+            `<button type="button" class="thread-act-btn danger" data-thread-act="delete" data-tid="${escapeHtml(t.id)}" title="Supprimer">✕</button>`;
+
+      return (
+        `<div class="thread-item ${isActive ? "active" : ""} ${isGoal ? "goal" : ""} ${isArchived ? "archived" : ""}" data-select-thread="${escapeHtml(t.id)}" role="listitem" tabindex="0">` +
+          iconSvg +
+          `<div class="thread-body">` +
+            `<div class="thread-title-row">` +
+              `<span class="thread-title">${t.pinned && t.id !== "main" ? "★ " : ""}${escapeHtml(t.title)}</span>` +
+              (count > 0 ? `<span class="thread-count">${count}</span>` : "") +
+            `</div>` +
+            `<div class="thread-preview">${escapeHtml(preview)}</div>` +
+          `</div>` +
+          `<div class="thread-actions">${actionsHtml}</div>` +
+        `</div>`
+      );
+    })
+    .join("");
+}
+
+function syncThreadSelects() {
+  const rtSelect = $("rt-thread");
+  const fileSelect = $("files-thread-filter");
+  const activeThreads = state.threads.filter((t) => t.status !== "archived");
+
+  if (rtSelect) {
+    const prev = rtSelect.value || "main";
+    rtSelect.innerHTML = activeThreads
+      .map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.title)}${t.kind === "goal" ? " (Objectif)" : ""}</option>`)
+      .join("");
+    if (activeThreads.some((t) => t.id === prev)) rtSelect.value = prev;
+  }
+
+  if (fileSelect) {
+    const prev = state.filesThreadFilter || "all";
+    fileSelect.innerHTML =
+      `<option value="all">Tous les fils</option>` +
+      state.threads
+        .map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.title)}</option>`)
+        .join("");
+    fileSelect.value = prev;
+  }
+}
+
+async function selectThread(threadId) {
+  state.activeThreadId = threadId;
+  renderThreadsList();
+  navigateTo("chat");
+  try {
+    await loadMessages(threadId);
+  } catch (err) {
+    showToast(`Impossible de charger ce fil : ${err.message}`, "err");
+  }
+}
+
+function openThreadModal(editThread = null) {
+  state.editingThreadId = editThread?.id || null;
+  state.threadModalKind = editThread?.kind || "chat";
+  $("thread-modal-title").textContent = editThread ? "Modifier le fil" : "Nouveau fil ou objectif";
+  $("btn-submit-thread-modal").textContent = editThread ? "Enregistrer" : "Créer";
+  $("tm-title").value = editThread?.title || "";
+  $("tm-goal-summary").value = editThread?.goalSummary || "";
+
+  const seg = $("thread-kind-segmented");
+  seg.classList.toggle("hidden", Boolean(editThread));
+  seg.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tkind === state.threadModalKind);
+  });
+  $("tm-goal-wrap").classList.toggle("hidden", state.threadModalKind !== "goal");
+  $("thread-modal").classList.remove("hidden");
+  setTimeout(() => $("tm-title").focus(), 40);
+}
+
+function closeThreadModal() {
+  $("thread-modal").classList.add("hidden");
+  state.editingThreadId = null;
+}
+
+async function submitThreadModal(e) {
+  e.preventDefault();
+  const title = $("tm-title").value.trim();
+  const goalSummary = $("tm-goal-summary").value.trim();
+  if (!title) return;
+
+  const btn = $("btn-submit-thread-modal");
+  btn.disabled = true;
+  try {
+    if (state.editingThreadId) {
+      const data = await apiFetch(`/api/threads/${encodeURIComponent(state.editingThreadId)}`, {
+        method: "PATCH",
+        body: { title, goalSummary },
+      });
+      if (Array.isArray(data?.threads)) state.threads = data.threads;
+      renderThreadsList();
+      syncThreadSelects();
+      updateTopbar();
+      showToast("Fil mis à jour.", "positive");
+    } else {
+      const data = await apiFetch("/api/threads", {
+        method: "POST",
+        body: { title, kind: state.threadModalKind, goalSummary },
+      });
+      if (Array.isArray(data?.threads)) state.threads = data.threads;
+      renderThreadsList();
+      syncThreadSelects();
+      if (data?.thread?.id) {
+        await selectThread(data.thread.id);
+      }
+      showToast(state.threadModalKind === "goal" ? "Objectif créé." : "Fil créé.", "positive");
+    }
+    closeThreadModal();
+  } catch (err) {
+    showToast(err.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleThreadAction(action, tid) {
+  const thread = state.threads.find((t) => t.id === tid);
+  if (!thread) return;
+
+  try {
+    if (action === "reset") {
+      if (!confirm(`Réinitialiser tous les messages de « ${thread.title} » ?`)) return;
+      await apiFetch(`/api/messages?threadId=${encodeURIComponent(tid)}`, { method: "DELETE" });
+      state.messagesByThread.set(tid, []);
+      if (tid === state.activeThreadId) renderChat();
+      await loadThreads();
+      showToast("Fil réinitialisé.", "positive");
+      return;
+    }
+    if (action === "edit") {
+      openThreadModal(thread);
+      return;
+    }
+    if (action === "pin") {
+      const data = await apiFetch(`/api/threads/${encodeURIComponent(tid)}`, {
+        method: "PATCH",
+        body: { pinned: !thread.pinned },
+      });
+      if (Array.isArray(data?.threads)) state.threads = data.threads;
+      renderThreadsList();
+      return;
+    }
+    if (action === "archive") {
+      const nextStatus = thread.status === "archived" ? "active" : "archived";
+      const data = await apiFetch(`/api/threads/${encodeURIComponent(tid)}`, {
+        method: "PATCH",
+        body: { status: nextStatus },
+      });
+      if (Array.isArray(data?.threads)) state.threads = data.threads;
+      if (nextStatus === "archived" && state.activeThreadId === tid) {
+        await selectThread("main");
+      }
+      renderThreadsList();
+      syncThreadSelects();
+      showToast(nextStatus === "archived" ? "Fil archivé." : "Fil restauré.", "positive");
+      return;
+    }
+    if (action === "delete") {
+      if (!confirm(`Supprimer définitivement « ${thread.title} » et son historique ?`)) return;
+      const data = await apiFetch(`/api/threads/${encodeURIComponent(tid)}`, { method: "DELETE" });
+      state.messagesByThread.delete(tid);
+      if (Array.isArray(data?.threads)) state.threads = data.threads;
+      if (state.activeThreadId === tid) {
+        await selectThread("main");
+      }
+      renderThreadsList();
+      syncThreadSelects();
+      showToast("Fil supprimé.", "positive");
+    }
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
+// ============================================================================
+// Chat Rendering, Live Streaming, Images, Voice Dictation & Read-Aloud TTS
+// ============================================================================
+
+function renderChat(forceScrollBottom = false) {
+  const container = $("chat-messages");
+  if (!container) return;
+
+  const scrollEl = $("chat-scroll");
+  const wasNearBottom =
+    forceScrollBottom || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 140;
+
+  const messages = state.messagesByThread.get(state.activeThreadId) || [];
+  const streaming = state.streamingByThread.get(state.activeThreadId) || null;
+
+  if (messages.length === 0 && !streaming) {
+    const active = state.threads.find((t) => t.id === state.activeThreadId);
+    const headline =
+      active?.kind === "goal"
+        ? `Objectif : ${active.title}`
+        : "Bonjour, comment puis-je t'aider ?";
+    const sub =
+      active?.kind === "goal" && active.goalSummary
+        ? active.goalSummary
+        : "Je peux consulter tes emails, ton agenda, naviguer sur le web, surveiller des pages et préparer tes documents.";
+
+    container.innerHTML =
+      `<div class="chat-empty">` +
+        bareHouseMascotSvg(54, false) +
+        `<h2>${escapeHtml(headline)}</h2>` +
+        `<p>${escapeHtml(sub)}</p>` +
+        `<div class="starter-grid">` +
+          `<button type="button" class="starter-card" data-prompt="Résume mes emails non lus importants et propose-moi les réponses prioritaires.">` +
+            `<strong>Trier mes emails importants</strong><span>Synthèse rapide + suggestions de réponses</span>` +
+          `</button>` +
+          `<button type="button" class="starter-card" data-prompt="Qu'ai-je prévu dans mon agenda aujourd'hui et demain ? Prépare-moi un bref récapitulatif.">` +
+            `<strong>Brief de mon agenda</strong><span>Prochains rendez-vous et points clés</span>` +
+          `</button>` +
+          `<button type="button" class="starter-card" data-prompt="Aide-moi à mettre en place une veille silencieuse sur une page web ou un sujet important.">` +
+            `<strong>Créer une veille proactive</strong><span>Alerte uniquement en cas de nouveauté</span>` +
+          `</button>` +
+          `<button type="button" class="starter-card" data-prompt="Liste ce que tu sais sur mes préférences en mémoire et ce que tu peux faire avec mes connecteurs actifs.">` +
+            `<strong>Explorer mes outils &amp; mémoire</strong><span>Connecteurs actifs, MCP et souvenirs</span>` +
+          `</button>` +
+        `</div>` +
+      `</div>`;
+    return;
+  }
+
+  const parts = messages.map((msg) => renderMessageHtml(msg));
+  if (streaming) {
+    parts.push(renderStreamingHtml(streaming));
+  }
+  container.innerHTML = parts.join("");
+
+  if (wasNearBottom) {
+    requestAnimationFrame(() => {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+    });
+  }
+}
+
+function renderMessageHtml(msg) {
+  const role = msg.role || "assistant";
+  const timeStr = formatTime(msg.created_at || msg.createdAt);
+
+  if (role === "user") {
+    const imgsHtml =
+      Array.isArray(msg.images) && msg.images.length > 0
+        ? `<div class="msg-images">${msg.images
+            .map((img) => {
+              const mime = /^image\/(png|jpeg|jpg|webp|gif)$/i.test(img.mimeType || "")
+                ? img.mimeType
+                : "image/jpeg";
+              return `<img class="msg-image-thumb" src="data:${escapeHtml(mime)};base64,${escapeHtml(img.data)}" alt="Image envoyée" />`;
+            })
+            .join("")}</div>`
+        : "";
+    return (
+      `<div class="msg-row user">` +
+        `<div class="msg-bubble-user">${imgsHtml}<div>${escapeHtml(msg.text || "")}</div></div>` +
+        `<span class="msg-time">${escapeHtml(timeStr)}</span>` +
+      `</div>`
+    );
+  }
+
+  const tools = Array.isArray(msg.tool_events) ? msg.tool_events : [];
+  const toolsHtml =
+    tools.length > 0
+      ? `<details class="tools-summary">` +
+          `<summary>✓ ${tools.length} action${tools.length > 1 ? "s" : ""} effectuée${tools.length > 1 ? "s" : ""}</summary>` +
+          `<ul class="tools-list">${tools
+            .map((t) => `<li><span class="status-dot ok"></span><span>${escapeHtml(humanToolAction(t, true))}</span></li>`)
+            .join("")}</ul>` +
+        `</details>`
+      : "";
+
+  const takeoverHtml = msg.takeover_requested
+    ? `<div class="takeover-card">` +
+        `<span>${escapeHtml(msg.browser_url && msg.browser_url !== "live" ? `Action requise sur ${msg.browser_url}` : "Ruzu a besoin que tu prennes la main dans le navigateur.")}</span>` +
+        `<button type="button" class="btn btn-seal btn-sm" data-open-browser="1">Prendre la main</button>` +
+      `</div>`
+    : "";
+
+  const artifactsHtml =
+    Array.isArray(msg.artifacts) && msg.artifacts.length > 0
+      ? `<div class="chips-row">${msg.artifacts
+          .map(
+            (a) =>
+              `<button type="button" class="chip" data-download-artifact="${escapeHtml(a.id)}">📄 ${escapeHtml(a.title || a.filename)}</button>`
+          )
+          .join("")}</div>`
+      : "";
+
+  const isSpeaking = state.speakingMsgId === String(msg.id);
+  const headHtml =
+    role === "routine"
+      ? `<div class="msg-head-meta"><span class="pill-badge positive">Veille / Routine</span></div>`
+      : "";
+
+  return (
+    `<div class="msg-row ${escapeHtml(role)}" data-msg-id="${escapeHtml(String(msg.id))}">` +
+      `<div class="msg-card-assistant ${role === "routine" ? "routine" : ""}">` +
+        headHtml +
+        toolsHtml +
+        `<div class="md-prose">${renderSafeMarkdown(msg.text || "")}</div>` +
+        artifactsHtml +
+        takeoverHtml +
+        `<div class="msg-actions">` +
+          `<span class="msg-time">${escapeHtml(timeStr)}</span>` +
+          `<div class="row-xs">` +
+            `<button type="button" class="msg-action-btn ${isSpeaking ? "active" : ""}" data-speak-msg="${escapeHtml(String(msg.id))}" title="Lire à voix haute (fr-FR)">` +
+              `<span>${isSpeaking ? "■ Arrêter" : "🔊 Écouter"}</span>` +
+            `</button>` +
+            `<button type="button" class="msg-action-btn" data-copy-msg="${escapeHtml(String(msg.id))}" title="Copier la réponse">` +
+              `<span>Copier</span>` +
+            `</button>` +
+          `</div>` +
+        `</div>` +
+      `</div>` +
+    `</div>`
+  );
+}
+
+function getLiveStatusLabel(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return "Ruzu réfléchit…";
+  const running = [...tools]
+    .reverse()
+    .find((t) => /^(running|pending|in_progress)$/i.test(String(t.status || "")));
+  const target = running || tools[tools.length - 1];
+  return humanToolAction(target, false);
+}
+
+function renderStreamingHtml(streaming) {
+  const statusLabel = getLiveStatusLabel(streaming.tools);
+  const thoughtHtml = streaming.thought?.trim()
+    ? `<details class="thought-box"><summary>Réflexion en cours</summary><pre>${escapeHtml(streaming.thought.trim())}</pre></details>`
+    : "";
+  const textHtml = streaming.text
+    ? `<div class="md-prose">${renderSafeMarkdown(streaming.text)}</div>`
+    : "";
+  return (
+    `<div id="streaming-card" class="streaming-card">` +
+      `<div class="thinking-header">` +
+        bareHouseMascotSvg(26, true) +
+        `<span class="thinking-label">${escapeHtml(statusLabel)}</span>` +
+      `</div>` +
+      thoughtHtml +
+      textHtml +
+    `</div>`
+  );
+}
+
+function updateStreamingCardDom() {
+  const streaming = state.streamingByThread.get(state.activeThreadId);
+  const existing = $("streaming-card");
+  if (!streaming) {
+    renderChat();
+    return;
+  }
+  if (!existing) {
+    renderChat(true);
+    return;
+  }
+  const scrollEl = $("chat-scroll");
+  const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 150;
+  existing.outerHTML = renderStreamingHtml(streaming);
+  if (nearBottom) {
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+  }
+}
+
+function syncComposerState() {
+  const isSending = state.streamingByThread.has(state.activeThreadId);
+  const input = $("composer-input");
+  const sendBtn = $("btn-send-msg");
+  const stopBtn = $("btn-stop-msg");
+  const hasContent = Boolean(input.value.trim() || state.pendingImages.length > 0);
+
+  sendBtn.classList.toggle("hidden", isSending);
+  stopBtn.classList.toggle("hidden", !isSending);
+  sendBtn.disabled = !hasContent || isSending;
+}
+
+function autoResizeComposer() {
+  const input = $("composer-input");
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 170)}px`;
+  syncComposerState();
+}
+
+async function sendMessage(overrideText = null) {
+  const input = $("composer-input");
+  const text = (overrideText !== null ? overrideText : input.value).trim();
+  const images = state.pendingImages.map(({ data, mimeType }) => ({ data, mimeType }));
+  const threadId = state.activeThreadId;
+
+  if (!text && images.length === 0) return;
+  if (state.streamingByThread.has(threadId)) return;
+
+  if (overrideText === null) {
+    input.value = "";
+    autoResizeComposer();
+  }
+  state.pendingImages = [];
+  renderPendingImages();
+
+  // Optimistic streaming indicator until WS chat:start arrives
+  state.streamingByThread.set(threadId, {
+    runId: "pending",
+    text: "",
+    thought: "",
+    tools: [],
+  });
+  renderChat(true);
+  syncComposerState();
+
+  try {
+    const res = await apiFetch("/api/messages", {
+      method: "POST",
+      body: { text, images, threadId },
+    });
+    state.streamingByThread.delete(threadId);
+    if (res?.userMessage) upsertMessage(threadId, res.userMessage);
+    if (res?.assistantMessage) {
+      const existed = (state.messagesByThread.get(threadId) || []).some(
+        (m) => m.id === res.assistantMessage.id
+      );
+      upsertMessage(threadId, res.assistantMessage);
+      if (!existed && state.autoTts && threadId === state.activeThreadId && res.assistantMessage.text) {
+        speakMessage(res.assistantMessage.id, res.assistantMessage.text);
+      }
+    }
+    if (threadId === state.activeThreadId) {
+      renderChat(true);
+      syncComposerState();
+    }
+    void loadThreads();
+  } catch (err) {
+    state.streamingByThread.delete(threadId);
+    if (threadId === state.activeThreadId) {
+      renderChat();
+      syncComposerState();
+    }
+    showToast(`Envoi échoué : ${err.message}`, "err");
+  }
+}
+
+async function cancelGeneration() {
+  try {
+    await apiFetch("/api/cancel", { method: "POST" });
+    state.streamingByThread.delete(state.activeThreadId);
+    renderChat();
+    syncComposerState();
+    showToast("Génération interrompue.");
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
+function addImageFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+  if (files.length === 0) return;
+
+  for (const file of files.slice(0, 4 - state.pendingImages.length)) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const comma = dataUrl.indexOf(",");
+      if (comma < 0) return;
+      const base64 = dataUrl.slice(comma + 1);
+      state.pendingImages.push({
+        data: base64,
+        mimeType: file.type || "image/png",
+        previewUrl: dataUrl,
+      });
+      renderPendingImages();
+      syncComposerState();
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+function renderPendingImages() {
+  const wrap = $("composer-images");
+  if (!wrap) return;
+  if (state.pendingImages.length === 0) {
+    wrap.classList.add("hidden");
+    wrap.innerHTML = "";
+    return;
+  }
+  wrap.classList.remove("hidden");
+  wrap.innerHTML = state.pendingImages
+    .map(
+      (img, idx) =>
+        `<div class="composer-img-chip">` +
+          `<img src="${escapeHtml(img.previewUrl)}" alt="Image jointe" />` +
+          `<button type="button" class="composer-img-remove" data-remove-img="${idx}" aria-label="Retirer">✕</button>` +
+        `</div>`
+    )
+    .join("");
+}
+
+// --- Voice Dictation (Web Speech API) ---
+
+function toggleDictation() {
+  if (state.isDictating) {
+    stopDictation();
+    return;
+  }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    showToast("La dictée vocale n'est pas prise en charge par ce navigateur.", "err");
+    return;
+  }
+  const rec = new SpeechRec();
+  rec.lang = "fr-FR";
+  rec.interimResults = true;
+  rec.continuous = true;
+
+  const input = $("composer-input");
+  const baseText = input.value ? `${input.value.trimEnd()} ` : "";
+  let finalTranscript = "";
+
+  rec.onstart = () => {
+    state.isDictating = true;
+    $("btn-voice-dictate").classList.add("listening");
+    $("voice-status-bar").classList.remove("hidden");
+    $("voice-status-text").textContent = "Écoute en cours (fr-FR)… Parle librement.";
+  };
+
+  rec.onresult = (event) => {
+    let interim = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const chunk = event.results[i][0]?.transcript || "";
+      if (event.results[i].isFinal) finalTranscript += `${chunk} `;
+      else interim += chunk;
+    }
+    input.value = (baseText + finalTranscript + interim).trimStart();
+    autoResizeComposer();
+  };
+
+  rec.onerror = (event) => {
+    if (event.error !== "aborted") {
+      showToast(`Dictée vocale : ${event.error}`, "err");
+    }
+    stopDictation();
+  };
+
+  rec.onend = () => {
+    stopDictation();
+  };
+
+  state.recognition = rec;
+  try {
+    rec.start();
+  } catch (err) {
+    showToast(`Impossible de démarrer le micro : ${err.message}`, "err");
+    stopDictation();
+  }
+}
+
+function stopDictation() {
+  state.isDictating = false;
+  if (state.recognition) {
+    try {
+      state.recognition.onend = null;
+      state.recognition.stop();
+    } catch {}
+    state.recognition = null;
+  }
+  $("btn-voice-dictate")?.classList.remove("listening");
+  $("voice-status-bar")?.classList.add("hidden");
+}
+
+// --- Hands-Free Read-Aloud TTS (speechSynthesis fr-FR) ---
+
+function stopSpeech() {
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+  state.speakingMsgId = null;
+  document.querySelectorAll("[data-speak-msg]").forEach((btn) => {
+    btn.classList.remove("active");
+    btn.innerHTML = "<span>🔊 Écouter</span>";
+  });
+}
+
+function speakMessage(msgId, rawText) {
+  if (!("speechSynthesis" in window)) {
+    showToast("La synthèse vocale n'est pas disponible sur ce navigateur.", "err");
+    return;
+  }
+  const idStr = String(msgId);
+  if (state.speakingMsgId === idStr) {
+    stopSpeech();
+    return;
+  }
+  stopSpeech();
+
+  const clean = stripMarkdownForSpeech(rawText);
+  if (!clean) return;
+
+  const utter = new SpeechSynthesisUtterance(clean);
+  utter.lang = "fr-FR";
+  utter.rate = 1.04;
+  const voices = window.speechSynthesis.getVoices();
+  const frVoice = voices.find((v) => /^fr(-|_|$)/i.test(v.lang));
+  if (frVoice) utter.voice = frVoice;
+
+  state.speakingMsgId = idStr;
+  const btn = document.querySelector(`[data-speak-msg="${CSS.escape(idStr)}"]`);
+  if (btn) {
+    btn.classList.add("active");
+    btn.innerHTML = "<span>■ Arrêter</span>";
+  }
+
+  utter.onend = () => stopSpeech();
+  utter.onerror = () => stopSpeech();
+  window.speechSynthesis.speak(utter);
+}
+
+function setAutoTts(enabled) {
+  state.autoTts = Boolean(enabled);
+  localStorage.setItem(AUTOTTS_KEY, state.autoTts ? "1" : "0");
+  const btn = $("btn-topbar-tts");
+  if (btn) btn.setAttribute("aria-pressed", state.autoTts ? "true" : "false");
+  const chk = $("pref-auto-tts");
+  if (chk) chk.checked = state.autoTts;
+  if (!state.autoTts) stopSpeech();
+}
+
+// ============================================================================
+// Sentinel 1-Tap Approval Modal (Choice, 30-min Scope, Draft, 2FA OTP & Push)
+// ============================================================================
+
+function enqueueApproval(approval) {
+  if (!approval?.id) return;
+  if (!state.pendingApprovals.some((a) => a.id === approval.id)) {
+    state.pendingApprovals.push(approval);
+  }
+  if (!state.activeApproval) {
+    showApprovalModal(state.pendingApprovals[0]);
+  }
+  updatePendingApprovalBadge();
+}
+
+function removeApproval(approvalId) {
+  state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== approvalId);
+  if (state.activeApproval?.id === approvalId) {
+    clearApprovalTimers();
+    state.activeApproval = null;
+    $("sentinel-modal").classList.add("hidden");
+    if (state.pendingApprovals.length > 0) {
+      showApprovalModal(state.pendingApprovals[0]);
+    }
+  }
+  updatePendingApprovalBadge();
+}
+
+function updatePendingApprovalBadge() {
+  const btn = $("btn-pending-approval");
+  if (!btn) return;
+  const count = state.pendingApprovals.length;
+  btn.classList.toggle("hidden", count === 0);
+}
+
+function clearApprovalTimers() {
+  if (state.approvalTimerInterval) {
+    clearInterval(state.approvalTimerInterval);
+    state.approvalTimerInterval = null;
+  }
+  if (state.approvalPushPollInterval) {
+    clearInterval(state.approvalPushPollInterval);
+    state.approvalPushPollInterval = null;
+  }
+}
+
+function showApprovalModal(approval) {
+  clearApprovalTimers();
+  state.activeApproval = approval;
+
+  const eyebrow = $("sentinel-eyebrow");
+  const title = $("sentinel-title");
+  const reason = $("sentinel-reason");
+  const previewEl = $("sentinel-preview");
+  const bodyEl = $("sentinel-body");
+  const actionsEl = $("sentinel-actions");
+  const errEl = $("sentinel-error");
+
+  errEl.classList.add("hidden");
+  errEl.textContent = "";
+  bodyEl.innerHTML = "";
+  actionsEl.innerHTML = "";
+
+  const isSentinel = approval.domain === "sentinel";
+  eyebrow.textContent =
+    approval.kind === "otp"
+      ? `Double authentification · ${approval.domain}`
+      : approval.kind === "push"
+      ? `Validation Push · ${approval.domain}`
+      : isSentinel
+      ? "Validation Sentinel"
+      : approval.domain && approval.domain !== "choice"
+      ? `Coffre sécurisé · ${approval.domain}`
+      : "Choix requis";
+
+  title.textContent =
+    approval.title ||
+    (approval.kind === "otp"
+      ? "Code de vérification (2FA)"
+      : approval.kind === "push"
+      ? "Validation sur ton téléphone"
+      : `Connexion à ${approval.domain || "ce service"}`);
+
+  reason.textContent = approval.reason || approval.promptHint || "Confirme cette action pour que Ruzu puisse continuer.";
+
+  // Structured Preview Fields (Sentinel email / calendar / remote MCP)
+  if (Array.isArray(approval.previewFields) && approval.previewFields.length > 0) {
+    previewEl.classList.remove("hidden");
+    previewEl.innerHTML = approval.previewFields
+      .map(
+        (f) =>
+          `<div class="preview-row">` +
+            `<span class="preview-row-label">${escapeHtml(f.label)}</span>` +
+            `<span class="preview-row-value">${escapeHtml(f.value)}</span>` +
+          `</div>`
+      )
+      .join("");
+  } else {
+    previewEl.classList.add("hidden");
+    previewEl.innerHTML = "";
+  }
+
+  // Countdown timer
+  const updateTimer = () => {
+    const remainingSec = Math.max(0, Math.ceil(((approval.expiresAt || Date.now() + 300_000) - Date.now()) / 1000));
+    const m = Math.floor(remainingSec / 60);
+    const s = remainingSec % 60;
+    $("sentinel-timer").textContent = `${m}:${String(s).padStart(2, "0")}`;
+    if (remainingSec <= 0) {
+      removeApproval(approval.id);
+    }
+  };
+  updateTimer();
+  state.approvalTimerInterval = setInterval(updateTimer, 1000);
+
+  // Kind-specific UI
+  if (approval.kind === "choice") {
+    const choices = Array.isArray(approval.choices) ? approval.choices : [];
+    const primaryChoices = choices.filter((c) => !c.secondary);
+    const secondaryChoices = choices.filter((c) => c.secondary);
+
+    const renderChoiceBtn = (c, idx) => {
+      const cls =
+        c.id === "approve_session"
+          ? "choice-btn session"
+          : c.id === "approve" || idx === 0
+          ? "choice-btn primary"
+          : "choice-btn";
+      return (
+        `<button type="button" class="${cls}" data-approval-choice="${escapeHtml(c.id)}">` +
+          `<strong>${escapeHtml(c.label)}</strong>` +
+          (c.description ? `<span>${escapeHtml(c.description)}</span>` : "") +
+        `</button>`
+      );
+    };
+
+    let html = primaryChoices.map((c, idx) => renderChoiceBtn(c, idx)).join("");
+    if (secondaryChoices.length > 0) {
+      html +=
+        `<details class="details-subtle" style="margin-top:4px">` +
+          `<summary>${escapeHtml(approval.secondaryLabel || "Autres options")}</summary>` +
+          `<div class="stack-sm" style="margin-top:8px">${secondaryChoices.map((c) => renderChoiceBtn(c, 99)).join("")}</div>` +
+        `</details>`;
+    }
+    if (approval.allowCancel !== false) {
+      html += `<button type="button" class="btn btn-secondary btn-block" data-approval-reject="1">Annuler</button>`;
+    }
+    actionsEl.innerHTML = html;
+  } else if (approval.kind === "otp") {
+    const maxDigits = approval.digits || 8;
+    bodyEl.innerHTML =
+      `<form id="sentinel-otp-form" class="stack-md">` +
+        `<div class="field">` +
+          `<label for="sentinel-otp-input">Code de vérification (chiffré de bout en bout)</label>` +
+          `<input id="sentinel-otp-input" class="otp-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="${escapeHtml(String(Math.max(maxDigits, 12)))}" placeholder="••••••" required />` +
+        `</div>` +
+        `<button type="submit" class="btn btn-seal btn-block">Envoyer le code (E2EE)</button>` +
+      `</form>`;
+    actionsEl.innerHTML = `<button type="button" class="btn btn-secondary btn-block" data-approval-reject="1">Annuler</button>`;
+    setTimeout(() => $("sentinel-otp-input")?.focus(), 50);
+  } else if (approval.kind === "push") {
+    bodyEl.innerHTML = approval.matchCode
+      ? `<div class="match-code-box"><div class="muted small" style="margin-bottom:4px">Nombre à sélectionner</div><div class="match-code-num">${escapeHtml(approval.matchCode)}</div></div>`
+      : "";
+    actionsEl.innerHTML =
+      `<button type="button" class="btn btn-seal btn-block" data-approval-confirm-push="1">J'ai validé sur mon téléphone</button>` +
+      `<button type="button" class="btn btn-secondary btn-block" data-approval-reject="1">Annuler</button>`;
+
+    state.approvalPushPollInterval = setInterval(async () => {
+      if (!state.activeApproval || state.activeApproval.id !== approval.id) return;
+      try {
+        const st = await apiFetch(`/api/vault/approvals/${encodeURIComponent(approval.id)}/status`);
+        if (st?.nextStep === "done") {
+          removeApproval(approval.id);
+          showToast("Validation confirmée.", "positive");
+        } else if (st?.ok === false && st?.nextStep === "error") {
+          removeApproval(approval.id);
+          void fetchPendingApprovals();
+        } else if (st?.promptHint && $("sentinel-reason")) {
+          $("sentinel-reason").textContent = st.promptHint;
+        }
+      } catch {}
+    }, 2500);
+  } else {
+    // credentials / login / signup
+    const gpmBtn = approval.gpmEnabled
+      ? `<button type="button" class="btn btn-positive btn-block" data-approval-gpm="1">Remplir via Google Password Manager</button>`
+      : "";
+    bodyEl.innerHTML =
+      `<form id="sentinel-creds-form" class="stack-md">` +
+        gpmBtn +
+        `<div class="field">` +
+          `<label for="sentinel-cred-user">Email / Identifiant</label>` +
+          `<input id="sentinel-cred-user" type="text" value="${escapeHtml(approval.suggestedEmail || "")}" autocomplete="username" required />` +
+        `</div>` +
+        `<div class="field">` +
+          `<label for="sentinel-cred-pass">Mot de passe (chiffré E2EE, jamais visible par l'IA)</label>` +
+          `<input id="sentinel-cred-pass" type="password" autocomplete="current-password" required />` +
+        `</div>` +
+        `<button type="submit" class="btn btn-seal btn-block">Injecter à l'aveugle (E2EE)</button>` +
+      `</form>`;
+    actionsEl.innerHTML = `<button type="button" class="btn btn-secondary btn-block" data-approval-reject="1">Annuler</button>`;
+  }
+
+  $("sentinel-modal").classList.remove("hidden");
+}
+
+function showSentinelError(msg) {
+  const errEl = $("sentinel-error");
+  errEl.textContent = msg;
+  errEl.classList.remove("hidden");
+}
+
+async function submitApprovalChoice(choiceId) {
+  const ap = state.activeApproval;
+  if (!ap) return;
+  try {
+    await apiFetch(`/api/vault/approvals/${encodeURIComponent(ap.id)}/choose`, {
+      method: "POST",
+      body: { choiceId },
+    });
+    removeApproval(ap.id);
+    showToast("Décision transmise à Sentinel.", "positive");
+  } catch (err) {
+    showSentinelError(err.message);
+  }
+}
+
+async function submitApprovalReject() {
+  const ap = state.activeApproval;
+  if (!ap) return;
+  try {
+    await apiFetch(`/api/vault/approvals/${encodeURIComponent(ap.id)}/reject`, {
+      method: "POST",
+      body: { reason: "Annulé depuis le compagnon Web" },
+    });
+  } catch {}
+  removeApproval(ap.id);
+}
+
+async function submitApprovalPushConfirm() {
+  const ap = state.activeApproval;
+  if (!ap) return;
+  try {
+    await apiFetch(`/api/vault/approvals/${encodeURIComponent(ap.id)}/confirm-push`, {
+      method: "POST",
+    });
+    removeApproval(ap.id);
+    showToast("Validation confirmée.", "positive");
+  } catch (err) {
+    showSentinelError(err.message);
+  }
+}
+
+async function submitApprovalGpm() {
+  const ap = state.activeApproval;
+  if (!ap) return;
+  try {
+    await apiFetch(`/api/vault/approvals/${encodeURIComponent(ap.id)}/approve-gpm`, {
+      method: "POST",
+      body: {},
+    });
+    removeApproval(ap.id);
+    showToast("Rempli via Google Password Manager.", "positive");
+  } catch (err) {
+    showSentinelError(err.message);
+  }
+}
+
+async function submitApprovalOtp(code) {
+  const ap = state.activeApproval;
+  if (!ap) return;
+  try {
+    const envelope = await sealVaultPayloadWeb(ap, {
+      mode: "otp",
+      username: "",
+      password: "",
+      otpCode: code.trim(),
+    });
+    await apiFetch(`/api/vault/approvals/${encodeURIComponent(ap.id)}/fulfill`, {
+      method: "POST",
+      body: envelope,
+    });
+    removeApproval(ap.id);
+    showToast("Code 2FA injecté à l'aveugle.", "positive");
+  } catch (err) {
+    showSentinelError(err.message);
+  }
+}
+
+async function submitApprovalCredentials(username, password) {
+  const ap = state.activeApproval;
+  if (!ap) return;
+  try {
+    const envelope = await sealVaultPayloadWeb(ap, {
+      mode: "credentials",
+      username,
+      password,
+    });
+    const res = await apiFetch(`/api/vault/approvals/${encodeURIComponent(ap.id)}/fulfill`, {
+      method: "POST",
+      body: envelope,
+    });
+    removeApproval(ap.id);
+    if (res?.nextApproval) {
+      enqueueApproval(res.nextApproval);
+    } else {
+      showToast("Identifiants injectés à l'aveugle.", "positive");
+    }
+  } catch (err) {
+    showSentinelError(err.message);
+  }
+}
+
+// ============================================================================
+// Connectors & Remote MCP View
+// ============================================================================
+
+function renderAutonomySelector(connectorId, current, disabled = false) {
+  const opts = [
+    { id: "readonly", label: "Lecture seule" },
+    { id: "ask_before_write", label: "Valider" },
+    { id: "autonomous", label: "Autonome" },
+  ];
+  return (
+    `<div class="autonomy-group">` +
+      `<span class="autonomy-label">Sentinel · Autonomie</span>` +
+      `<div class="autonomy-seg">${opts
+        .map(
+          (o) =>
+            `<button type="button" class="${current === o.id ? "active" : ""}" data-conn-autonomy="${escapeHtml(connectorId)}" data-autonomy="${o.id}" ${disabled ? "disabled" : ""}>${o.label}</button>`
+        )
+        .join("")}</div>` +
+    `</div>`
+  );
+}
+
+function renderConnectors() {
+  const nativeGrid = $("native-connectors-grid");
+  const remoteList = $("remote-mcp-list");
+  const mcpPresetsRow = $("mcp-presets-row");
+  if (!nativeGrid || !remoteList) return;
+
+  const natives = state.connectors.filter((c) => c.kind !== "remote_mcp");
+  const remotes = state.connectors.filter((c) => c.kind === "remote_mcp");
+
+  nativeGrid.innerHTML = natives
+    .map((c) => {
+      const statusPill = c.connected
+        ? c.enabled
+          ? `<span class="pill-badge positive">Actif</span>`
+          : `<span class="pill-badge">En pause</span>`
+        : `<span class="pill-badge">Non connecté</span>`;
+      const caps = (c.capabilities || []).map((cap) => `<span class="cap-tag">${escapeHtml(cap)}</span>`).join("");
+
+      let actionButtons = "";
+      if (c.id === "google_workspace") {
+        actionButtons = c.connected
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-open-google-cfg="1">Reconnecter</button>` +
+            `<button type="button" class="btn btn-danger btn-sm" data-disconnect-conn="google_workspace">Déconnecter</button>`
+          : `<button type="button" class="btn btn-primary btn-sm" data-open-google-cfg="1">Connecter Google Workspace</button>`;
+      } else if (c.id === "email_imap") {
+        actionButtons = c.connected
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-open-email-cfg="1">Modifier</button>` +
+            `<button type="button" class="btn btn-danger btn-sm" data-disconnect-conn="email_imap">Déconnecter</button>`
+          : `<button type="button" class="btn btn-primary btn-sm" data-open-email-cfg="1">Configurer IMAP / SMTP</button>`;
+      }
+
+      const toggleDisabled = !c.connected && c.id !== "web_fetch";
+      return (
+        `<article class="connector-card">` +
+          `<div class="card-head">` +
+            `<div><h3>${escapeHtml(c.displayName)}</h3><div class="row-xs" style="margin-top:4px">${statusPill}<span class="muted small">${escapeHtml(c.accountLabel || `${c.toolsCount || 0} outils`)}</span></div></div>` +
+            `<label class="switch" title="Activer / désactiver">` +
+              `<input type="checkbox" data-toggle-conn="${escapeHtml(c.id)}" ${c.enabled ? "checked" : ""} ${toggleDisabled ? "disabled" : ""} />` +
+              `<span class="slider"></span>` +
+            `</label>` +
+          `</div>` +
+          `<p class="connector-desc">${escapeHtml(c.description || "")}</p>` +
+          `<div class="cap-list">${caps}</div>` +
+          (c.id !== "web_fetch" ? renderAutonomySelector(c.id, c.autonomy, !c.connected) : "") +
+          (actionButtons ? `<div class="row-sm" style="margin-top:auto">${actionButtons}</div>` : "") +
+        `</article>`
+      );
+    })
+    .join("");
+
+  if (remotes.length === 0) {
+    remoteList.innerHTML = `<div class="empty-box" style="grid-column:1/-1">Aucun serveur MCP distant connecté. Choisis un preset ci-dessous (Notion, GitHub, Linear, Slack, Zapier ou URL personnalisée).</div>`;
+  } else {
+    remoteList.innerHTML = remotes
+      .map((c) => {
+        const caps = (c.capabilities || [])
+          .slice(0, 8)
+          .map((cap) => `<span class="cap-tag">${escapeHtml(cap)}</span>`)
+          .join("");
+        const more = (c.capabilities || []).length > 8 ? `<span class="cap-tag">+${c.capabilities.length - 8}</span>` : "";
+        return (
+          `<article class="connector-card">` +
+            `<div class="card-head">` +
+              `<div style="min-width:0">` +
+                `<h3>${escapeHtml(c.displayName)}</h3>` +
+                `<div class="row-xs" style="margin-top:4px">` +
+                  `<span class="pill-badge ${c.enabled ? "positive" : ""}">${c.enabled ? "Actif" : "En pause"}</span>` +
+                  `<span class="muted small">${c.toolsCount || (c.capabilities || []).length} outils</span>` +
+                `</div>` +
+              `</div>` +
+              `<label class="switch">` +
+                `<input type="checkbox" data-toggle-conn="${escapeHtml(c.id)}" ${c.enabled ? "checked" : ""} />` +
+                `<span class="slider"></span>` +
+              `</label>` +
+            `</div>` +
+            `<p class="connector-desc" style="word-break:break-all">${escapeHtml(c.remoteUrl || c.accountLabel || "")}</p>` +
+            `<div class="cap-list">${caps}${more}</div>` +
+            renderAutonomySelector(c.id, c.autonomy, false) +
+            `<div class="row-sm" style="margin-top:auto">` +
+              `<button type="button" class="btn btn-secondary btn-sm" data-refresh-mcp="${escapeHtml(c.id)}">Actualiser les outils</button>` +
+              `<button type="button" class="btn btn-danger btn-sm" data-disconnect-conn="${escapeHtml(c.id)}">Déconnecter</button>` +
+            `</div>` +
+          `</article>`
+        );
+      })
+      .join("");
+  }
+
+  // Render Remote MCP Catalog Presets
+  if (mcpPresetsRow) {
+    mcpPresetsRow.innerHTML = state.remoteMcpPresets
+      .map(
+        (p) =>
+          `<button type="button" class="chip" data-mcp-preset="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>`
+      )
+      .join("");
+  }
+
+  // Render Email Presets
+  const emailChips = $("email-preset-chips");
+  if (emailChips && state.emailPresets.length > 0) {
+    emailChips.innerHTML = state.emailPresets
+      .map((p) => `<button type="button" class="chip" data-email-preset="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`)
+      .join("");
+  }
+}
+
+// ============================================================================
+// Proactive Watchers & Routines View
+// ============================================================================
+
+function describeSchedule(r) {
+  const kind = r.kind || "recurring";
+  const runAt = r.run_at ?? r.runAt ?? null;
+  if (kind === "once" && runAt) {
+    return `Le ${formatDateTime(runAt)}`;
+  }
+  const c = String(r.cron || "").trim();
+  const map = {
+    "*/15 * * * *": "Toutes les 15 min",
+    "0 * * * *": "Toutes les heures",
+    "0 */4 * * *": "Toutes les 4 heures",
+    "0 8 * * 1-5": "Lun–Ven à 8h00",
+    "0 8 * * *": "Tous les jours à 8h00",
+  };
+  return map[c] || c || "Planifié";
+}
+
+function renderRoutinePresets() {
+  const grid = $("routine-presets-grid");
+  if (!grid) return;
+
+  const presets = state.routinePresets.length > 0 ? state.routinePresets : DEFAULT_ROUTINE_PRESETS;
+  grid.innerHTML = presets
+    .map((p) => {
+      const isWatcher = p.kind === "watcher" || p.notifyOnlyIfRelevant;
+      const alreadyExists = state.routines.some(
+        (r) => r.name.toLowerCase() === String(p.name || "").toLowerCase()
+      );
+      return (
+        `<article class="preset-card">` +
+          `<div class="row-sm">` +
+            `<span class="pill-badge ${isWatcher ? "positive" : "accent"}">${isWatcher ? "Veille silencieuse" : "Récurrent"}</span>` +
+            `<span class="muted small">${escapeHtml(describeSchedule(p))}</span>` +
+          `</div>` +
+          `<h4 style="margin:0;font-size:0.95rem">${escapeHtml(p.name)}</h4>` +
+          `<p class="preset-desc">${escapeHtml(p.description || "")}</p>` +
+          `<div style="margin-top:auto">` +
+            `<button type="button" class="btn ${alreadyExists ? "btn-secondary" : "btn-primary"} btn-sm btn-block" data-activate-preset="${escapeHtml(p.id)}">` +
+              `${p.id === "web_watcher" ? "Configurer l'URL →" : alreadyExists ? "Activer un autre" : "Activer en 1 tap"}` +
+            `</button>` +
+          `</div>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+function renderRoutines() {
+  const list = $("routines-list");
+  if (!list) return;
+
+  if (state.routines.length === 0) {
+    list.innerHTML = `<div class="empty-box">Aucune veille ni routine active pour le moment. Active un modèle en 1 tap ci-dessus ou crée la tienne ci-dessous.</div>`;
+    return;
+  }
+
+  list.innerHTML = state.routines
+    .map((r) => {
+      const kind = r.kind || "recurring";
+      const silent = Boolean(r.notify_only_if_relevant ?? r.notifyOnlyIfRelevant);
+      const tid = r.thread_id || r.threadId || "main";
+      const threadTitle = state.threads.find((t) => t.id === tid)?.title || "Fil principal";
+
+      const badge =
+        kind === "once"
+          ? `<span class="pill-badge accent">Rappel ponctuel</span>`
+          : kind === "watcher" || silent
+          ? `<span class="pill-badge positive">Veille silencieuse</span>`
+          : `<span class="pill-badge">Récurrent</span>`;
+
+      const lastStatus =
+        r.last_status === "silent"
+          ? "Dernier contrôle : rien à signaler"
+          : r.last_status === "ok"
+          ? "Dernière exécution : OK"
+          : r.last_status
+          ? `Statut : ${r.last_status}`
+          : "Jamais exécutée";
+
+      return (
+        `<article class="routine-row">` +
+          `<div class="routine-main">` +
+            `<div class="row-sm">` +
+              `<strong>${escapeHtml(r.name)}</strong>` +
+              badge +
+              `<span class="pill-badge">${escapeHtml(describeSchedule(r))}</span>` +
+            `</div>` +
+            `<p class="routine-prompt">${escapeHtml(r.prompt)}</p>` +
+            `<div class="routine-meta">` +
+              `<span>Fil : ${escapeHtml(threadTitle)}</span>` +
+              `<span>·</span>` +
+              `<span>${escapeHtml(lastStatus)}${r.last_run_at ? ` (${escapeHtml(formatDateTime(r.last_run_at))})` : ""}</span>` +
+            `</div>` +
+          `</div>` +
+          `<div class="row-sm">` +
+            `<label class="switch" title="Activer / mettre en pause">` +
+              `<input type="checkbox" data-toggle-routine="${escapeHtml(r.id)}" ${r.enabled ? "checked" : ""} />` +
+              `<span class="slider"></span>` +
+            `</label>` +
+            `<button type="button" class="btn btn-secondary btn-sm" data-run-routine="${escapeHtml(r.id)}">Exécuter</button>` +
+            `<button type="button" class="btn btn-danger btn-sm" data-delete-routine="${escapeHtml(r.id)}">Supprimer</button>` +
+          `</div>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+function setRoutineFormKind(kind) {
+  state.routineFormKind = kind;
+  $("routine-kind-segmented").querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.rkind === kind);
+  });
+  const isOnce = kind === "once";
+  $("rt-cron-group").classList.toggle("hidden", isOnce);
+  $("rt-once-group").classList.toggle("hidden", !isOnce);
+  $("rt-silent-row").classList.toggle("hidden", isOnce);
+  $("rt-silent").checked = kind === "watcher";
+  if (isOnce && !$("rt-run-at").value) {
+    applyDelayPreset("1h");
+  }
+}
+
+function toDatetimeLocalValue(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function applyDelayPreset(preset) {
+  const now = new Date();
+  let target = new Date(now.getTime() + 60 * 60_000);
+  if (preset === "tonight") {
+    target = new Date(now);
+    target.setHours(19, 0, 0, 0);
+    if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
+  } else if (preset === "tomorrow9") {
+    target = new Date(now);
+    target.setDate(target.getDate() + 1);
+    target.setHours(9, 0, 0, 0);
+  }
+  $("rt-run-at").value = toDatetimeLocalValue(target);
+}
+
+// ============================================================================
+// Memory & Activity View
+// ============================================================================
+
+function renderMemories() {
+  const list = $("memories-list");
+  const countEl = $("count-memories");
+  if (countEl) countEl.textContent = String(state.memories.length);
+  if (!list) return;
+
+  const filtered =
+    state.memoryFilter === "all"
+      ? state.memories
+      : state.memories.filter((m) => m.category === state.memoryFilter);
+
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="empty-box">Aucun souvenir dans cette catégorie. Ajoute-en un ci-dessus ou demande à Ruzu de retenir tes préférences.</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((m) => {
+      const catLabel = MEMORY_CATEGORY_LABELS[m.category] || m.category || "Fait";
+      return (
+        `<article class="memory-row">` +
+          `<div class="routine-main">` +
+            `<div class="row-sm">` +
+              `<span class="pill-badge positive">${escapeHtml(catLabel)}</span>` +
+              `<span class="pill-badge">${m.source === "user" ? "Ajouté par toi" : "Appris par Ruzu"}</span>` +
+              `<span class="muted small">${escapeHtml(formatDateTime(m.updatedAt || m.createdAt))}</span>` +
+            `</div>` +
+            `<div style="margin-top:4px">${escapeHtml(m.content)}</div>` +
+          `</div>` +
+          `<button type="button" class="btn btn-danger btn-sm" data-delete-memory="${escapeHtml(m.id)}">Oublier</button>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+function renderActivity() {
+  const list = $("activity-list");
+  const countEl = $("count-activity");
+  if (countEl) countEl.textContent = String(state.activity.length);
+  if (!list) return;
+
+  if (state.activity.length === 0) {
+    list.innerHTML = `<div class="empty-box">Aucune action enregistrée dans le journal Sentinel pour l'instant.</div>`;
+    return;
+  }
+
+  list.innerHTML = state.activity
+    .map((item) => {
+      const st = ACTIVITY_STATUS_LABELS[item.status] || { label: item.status || "OK", cls: "" };
+      return (
+        `<article class="activity-row">` +
+          `<div style="min-width:0;flex:1">` +
+            `<div class="row-sm">` +
+              `<span class="pill-badge ${st.cls}">${escapeHtml(st.label)}</span>` +
+              `<span class="pill-badge">${escapeHtml(item.category || "action")}</span>` +
+              `<strong>${escapeHtml(item.title)}</strong>` +
+            `</div>` +
+            (item.detail ? `<p class="activity-detail">${escapeHtml(item.detail)}</p>` : "") +
+          `</div>` +
+          `<span class="muted small" style="white-space:nowrap">${escapeHtml(formatDateTime(item.createdAt))}</span>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+// ============================================================================
+// Files / Artifacts View (Authenticated Fetch -> Blob Download, Zero Token Leak)
+// ============================================================================
+
+function artifactExtBadge(filename, mimeType) {
+  const ext = String(filename || "").split(".").pop()?.toUpperCase() || "";
+  if (ext && ext.length <= 4 && ext !== filename?.toUpperCase()) return ext;
+  if (String(mimeType || "").startsWith("image/")) return "IMG";
+  if (String(mimeType || "").includes("pdf")) return "PDF";
+  return "DOC";
+}
+
+function renderArtifacts() {
+  const container = $("artifacts-list");
+  if (!container) return;
+
+  if (state.artifacts.length === 0) {
+    container.innerHTML = `<div class="empty-box" style="grid-column:1/-1">Aucun fichier livrable généré pour l'instant. Quand Ruzu crée un rapport, un tableau CSV ou un document, il apparaît ici.</div>`;
+    return;
+  }
+
+  container.innerHTML = state.artifacts
+    .map((a) => {
+      const badge = artifactExtBadge(a.filename, a.mimeType);
+      const threadTitle = state.threads.find((t) => t.id === a.threadId)?.title || "Fil principal";
+      const previewable =
+        /^text\/|^application\/json|markdown|csv/i.test(a.mimeType || "") ||
+        /^image\/(png|jpeg|jpg|webp|gif)$/i.test(a.mimeType || "") ||
+        /\.(md|txt|csv|json|log)$/i.test(a.filename || "");
+
+      return (
+        `<article class="artifact-card">` +
+          `<div class="artifact-head">` +
+            `<div class="artifact-icon">${escapeHtml(badge)}</div>` +
+            `<div class="artifact-info">` +
+              `<div class="artifact-title" title="${escapeHtml(a.title || a.filename)}">${escapeHtml(a.title || a.filename)}</div>` +
+              `<div class="artifact-sub">${escapeHtml(a.filename)} · ${escapeHtml(formatBytes(a.sizeBytes))}</div>` +
+            `</div>` +
+          `</div>` +
+          `<div class="row-sm">` +
+            `<span class="pill-badge">${escapeHtml(threadTitle)}</span>` +
+            `<span class="muted small">${escapeHtml(formatDateTime(a.createdAt))}</span>` +
+          `</div>` +
+          `<div class="row-sm" style="margin-top:auto">` +
+            `<button type="button" class="btn btn-primary btn-sm" data-download-artifact="${escapeHtml(a.id)}">Télécharger</button>` +
+            (previewable
+              ? `<button type="button" class="btn btn-secondary btn-sm" data-preview-artifact="${escapeHtml(a.id)}">Aperçu</button>`
+              : "") +
+            `<button type="button" class="btn btn-danger btn-sm" data-delete-artifact="${escapeHtml(a.id)}">Supprimer</button>` +
+          `</div>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+async function fetchArtifactBlob(artifact) {
+  const url = artifact.downloadUrl || `/api/artifacts/${encodeURIComponent(artifact.id)}/download`;
+  const res = await fetch(url, {
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (res.status === 401) {
+    handleUnauthorized("Session expirée.");
+    throw new Error("Non autorisé");
+  }
+  if (!res.ok) {
+    throw new Error(`Téléchargement impossible (HTTP ${res.status})`);
+  }
+  return await res.blob();
+}
+
+async function downloadArtifactById(id) {
+  let artifact = state.artifacts.find((a) => a.id === id);
+  if (!artifact) {
+    for (const msgs of state.messagesByThread.values()) {
+      for (const m of msgs) {
+        const hit = Array.isArray(m.artifacts) ? m.artifacts.find((a) => a.id === id) : null;
+        if (hit) {
+          artifact = hit;
+          break;
+        }
+      }
+      if (artifact) break;
+    }
+  }
+  if (!artifact) {
+    artifact = { id, filename: "fichier-ruzu", downloadUrl: `/api/artifacts/${encodeURIComponent(id)}/download` };
+  }
+  try {
+    const blob = await fetchArtifactBlob(artifact);
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = artifact.filename || "fichier-ruzu";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+    showToast(`Téléchargement : ${artifact.filename}`, "positive");
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
+async function previewArtifactById(id) {
+  const artifact = state.artifacts.find((a) => a.id === id);
+  if (!artifact) return;
+  closePreviewModal();
+  state.previewArtifact = artifact;
+  $("preview-modal-title").textContent = artifact.title || artifact.filename;
+  $("preview-modal-body").innerHTML = `<p class="muted">Chargement…</p>`;
+  $("preview-modal").classList.remove("hidden");
+
+  try {
+    const blob = await fetchArtifactBlob(artifact);
+    const body = $("preview-modal-body");
+    if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(artifact.mimeType || "")) {
+      const blobUrl = URL.createObjectURL(blob);
+      state.previewBlobUrl = blobUrl;
+      body.innerHTML = "";
+      const img = document.createElement("img");
+      img.src = blobUrl;
+      img.alt = artifact.title || artifact.filename;
+      body.appendChild(img);
+    } else {
+      const text = await blob.text();
+      if (/markdown/i.test(artifact.mimeType || "") || /\.md$/i.test(artifact.filename || "")) {
+        body.innerHTML = `<div class="md-prose">${renderSafeMarkdown(text)}</div>`;
+      } else {
+        body.innerHTML = "";
+        const pre = document.createElement("pre");
+        pre.textContent = text;
+        body.appendChild(pre);
+      }
+    }
+  } catch (err) {
+    $("preview-modal-body").innerHTML = `<div class="alert-error">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function closePreviewModal() {
+  $("preview-modal").classList.add("hidden");
+  if (state.previewBlobUrl) {
+    URL.revokeObjectURL(state.previewBlobUrl);
+    state.previewBlobUrl = null;
+  }
+  state.previewArtifact = null;
+}
+
+// ============================================================================
+// Live Browser Panel (HttpOnly Cookie Pre-Auth — Zero Token in iframe URL)
+// ============================================================================
+
+function updateBrowserStatusIndicator() {
+  const dot = $("browser-live-dot");
+  const txt = $("browser-live-status");
+  if (!dot || !txt) return;
+  if (state.health?.browserReady) {
+    dot.className = "status-dot ok";
+    txt.textContent = "Navigateur Chrome prêt";
+  } else {
+    dot.className = "status-dot err";
+    txt.textContent = "Navigateur hors ligne";
+  }
+}
+
+function renderBrowserTabs() {
+  const strip = $("browser-tabs-strip");
+  if (!strip) return;
+  strip.innerHTML = state.browserTabs
+    .slice(0, 4)
+    .map((t) => `<span class="browser-tab-pill" title="${escapeHtml(t.url)}">${escapeHtml(t.title || t.url)}</span>`)
+    .join("");
+}
+
+async function primeLiveBrowserCookie() {
+  if (!state.token) {
+    state.browserSessionPrimed = true;
+    return;
+  }
+  try {
+    await fetch("/live-browser/", {
+      method: "GET",
+      headers: authHeaders(),
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    state.browserSessionPrimed = true;
+  } catch {
+    state.browserSessionPrimed = false;
+  }
+}
+
+async function ensureLiveBrowserLoaded(forceReload = false) {
+  const iframe = $("live-browser-iframe");
+  const placeholder = $("browser-placeholder");
+  if (!iframe || !placeholder) return;
+
+  if (!state.browserSessionPrimed || forceReload) {
+    await primeLiveBrowserCookie();
+  }
+  if (!iframe.src || forceReload) {
+    iframe.src = "/live-browser/";
+  }
+  placeholder.classList.add("hidden");
+}
+
+// ============================================================================
+// Settings View (Multi-ACP Engines, Health, Theme, Paired Devices, Logout)
+// ============================================================================
+
+function updateSidebarEnginePill() {
+  const el = $("sidebar-engine-name");
+  if (!el) return;
+  const eng = state.engines.find((e) => e.id === state.activeEngine);
+  el.textContent = eng?.name || state.activeEngine.toUpperCase();
+}
+
+function renderEngines() {
+  const grid = $("engines-grid");
+  if (!grid) return;
+
+  if (state.engines.length === 0) {
+    grid.innerHTML = `<div class="empty-box" style="grid-column:1/-1">Aucun moteur ACP détecté.</div>`;
+    return;
+  }
+
+  grid.innerHTML = state.engines
+    .map((e) => {
+      const isActive = e.id === state.activeEngine;
+      const canActivate = Boolean(e.installed || e.id === "agy");
+      return (
+        `<article class="engine-card ${isActive ? "active" : ""}">` +
+          `<div class="card-head">` +
+            `<div>` +
+              `<h3>${escapeHtml(e.name)}</h3>` +
+              `<div class="row-xs" style="margin-top:4px">` +
+                (isActive ? `<span class="pill-badge positive">Actif</span>` : "") +
+                `<span class="pill-badge ${e.installed ? "positive" : ""}">${e.installed ? "Installé" : "Non installé"}</span>` +
+                `<span class="cap-tag">${escapeHtml(e.command || e.id)}</span>` +
+              `</div>` +
+            `</div>` +
+          `</div>` +
+          `<p class="connector-desc">${escapeHtml(e.description || "")}</p>` +
+          `<div style="margin-top:auto">` +
+            `<button type="button" class="btn ${isActive ? "btn-positive" : "btn-primary"} btn-sm btn-block" data-select-engine="${escapeHtml(e.id)}" ${isActive || !canActivate ? "disabled" : ""}>` +
+              `${isActive ? "Moteur actif" : canActivate ? "Activer ce moteur" : "Binaire absent sur la VM"}` +
+            `</button>` +
+          `</div>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+function renderHealthCards() {
+  const grid = $("health-grid");
+  if (!grid) return;
+  const h = state.health;
+  const pushParts = [];
+  if (h?.push?.apnsConfigured) pushParts.push("APNs");
+  if (h?.push?.fcmConfigured) pushParts.push("FCM");
+
+  const items = [
+    {
+      dot: h?.acpReady ? "ok" : "warn",
+      label: "Assistant ACP",
+      val: h?.acpReady ? "Prêt" : "Initialisation…",
+    },
+    {
+      dot: h?.browserReady ? "ok" : "err",
+      label: "Navigateur Chrome",
+      val: h?.browserReady ? "Prêt" : "Hors ligne",
+    },
+    {
+      dot: state.wsState === "connected" ? "ok" : "warn",
+      label: "Flux temps réel",
+      val: state.wsState === "connected" ? "WebSocket actif" : "Reconnexion…",
+    },
+    {
+      dot: pushParts.length ? "ok" : "warn",
+      label: "Notifications Push",
+      val: pushParts.length ? pushParts.join(" + ") : "WebSocket local",
+    },
+    {
+      dot: "ok",
+      label: "Mode d'accès",
+      val: h?.authMode === "token" ? "Jeton Bearer" : "Tailscale / Privé",
+    },
+  ];
+
+  grid.innerHTML = items
+    .map(
+      (it) =>
+        `<div class="health-pill">` +
+          `<span class="status-dot ${it.dot}"></span>` +
+          `<div><div class="muted small">${escapeHtml(it.label)}</div><strong>${escapeHtml(it.val)}</strong></div>` +
+        `</div>`
+    )
+    .join("");
+
+  const sessionInfo = $("session-auth-info");
+  if (sessionInfo) {
+    sessionInfo.textContent = state.token
+      ? "Jeton Bearer conservé uniquement dans sessionStorage (effacé à la fermeture de l'onglet)."
+      : "Accès direct via réseau privé Tailscale (aucun jeton requis).";
+  }
+}
+
+function renderPairedDevices() {
+  const container = $("paired-devices-list");
+  if (!container) return;
+  if (state.pairedDevices.length === 0) {
+    container.innerHTML = `<p class="muted small" style="margin:0">Aucun appareil mobile appairé via QR code.</p>`;
+    return;
+  }
+  container.innerHTML = state.pairedDevices
+    .map(
+      (d) =>
+        `<div class="device-row">` +
+          `<div>` +
+            `<strong>${escapeHtml(d.name)}</strong>` +
+            `<div class="muted small">${escapeHtml(d.platform || "Mobile")} · Vu le ${escapeHtml(formatDateTime(d.lastSeenAt))}</div>` +
+          `</div>` +
+          `<button type="button" class="btn btn-danger btn-sm" data-revoke-device="${escapeHtml(d.id)}">Révoquer</button>` +
+        `</div>`
+    )
+    .join("");
+}
+
+function applyTheme(theme) {
+  const clean = theme === "paper" ? "paper" : "matsu";
+  document.documentElement.setAttribute("data-theme", clean);
+  localStorage.setItem(THEME_KEY, clean);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute("content", clean === "paper" ? "#FBFBFA" : "#101A12");
+  $("theme-segmented")?.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.themeChoice === clean);
+  });
+}
+
+// ============================================================================
+// Global Event Delegation & Wiring
+// ============================================================================
+
+function bindEvents() {
+  // Auth form
+  $("auth-toggle-vis").addEventListener("click", () => {
+    const inp = $("auth-token-input");
+    inp.type = inp.type === "password" ? "text" : "password";
+  });
+
+  $("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const candidate = $("auth-token-input").value.trim();
+    if (!candidate) return;
+    const btn = $("auth-submit-btn");
+    const errEl = $("auth-error");
+    btn.disabled = true;
+    errEl.classList.add("hidden");
+
+    state.token = candidate;
+    try {
+      await apiFetch("/api/messages?threadId=main", { allowUnauthorized: true });
+      sessionStorage.setItem(TOKEN_KEY, candidate);
+      $("auth-token-input").value = "";
+      await enterApp();
+    } catch {
+      state.token = "";
+      errEl.textContent = "Jeton refusé par ta VM. Vérifie ton AGY_DOTS_TOKEN ou un jeton d'appareil appairé.";
+      errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Sidebar & Navigation
+  $("btn-menu-toggle").addEventListener("click", toggleSidebar);
+  $("btn-sidebar-close").addEventListener("click", closeMobileSidebar);
+  $("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+  $("sidebar-engine-pill").addEventListener("click", () => navigateTo("settings"));
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => navigateTo(btn.dataset.nav));
+  });
+
+  window.addEventListener("hashchange", () => {
+    const target = location.hash.replace(/^#/, "");
+    if (VIEW_META[target] && target !== state.currentView) {
+      navigateTo(target, { skipHash: true });
+    }
+  });
+
+  // Threads sidebar controls
+  $("btn-new-thread").addEventListener("click", () => openThreadModal(null));
+  $("btn-toggle-archived").addEventListener("click", () => {
+    state.showArchivedThreads = !state.showArchivedThreads;
+    $("btn-toggle-archived").classList.toggle("active", state.showArchivedThreads);
+    renderThreadsList();
+  });
+
+  $("threads-list").addEventListener("click", (e) => {
+    const actBtn = e.target.closest("[data-thread-act]");
+    if (actBtn) {
+      e.stopPropagation();
+      void handleThreadAction(actBtn.dataset.threadAct, actBtn.dataset.tid);
+      return;
+    }
+    const row = e.target.closest("[data-select-thread]");
+    if (row) {
+      void selectThread(row.dataset.selectThread);
+    }
+  });
+
+  $("threads-list").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const row = e.target.closest("[data-select-thread]");
+    if (row && e.target === row) {
+      e.preventDefault();
+      void selectThread(row.dataset.selectThread);
+    }
+  });
+
+  // Thread modal
+  $("btn-close-thread-modal").addEventListener("click", closeThreadModal);
+  $("btn-cancel-thread-modal").addEventListener("click", closeThreadModal);
+  $("thread-modal-form").addEventListener("submit", submitThreadModal);
+  $("thread-kind-segmented").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tkind]");
+    if (!btn) return;
+    state.threadModalKind = btn.dataset.tkind;
+    $("thread-kind-segmented").querySelectorAll(".seg-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    $("tm-goal-wrap").classList.toggle("hidden", state.threadModalKind !== "goal");
+  });
+
+  // Topbar controls
+  $("btn-topbar-tts").addEventListener("click", () => {
+    setAutoTts(!state.autoTts);
+    showToast(state.autoTts ? "Mode Voix activé (lecture auto fr-FR)." : "Mode Voix désactivé.");
+  });
+  $("btn-reset-thread").addEventListener("click", () => {
+    void handleThreadAction("reset", state.activeThreadId);
+  });
+  $("btn-pending-approval").addEventListener("click", () => {
+    if (state.pendingApprovals.length > 0) {
+      showApprovalModal(state.pendingApprovals[0]);
+    }
+  });
+
+  // Chat messages delegated events
+  $("chat-messages").addEventListener("click", async (e) => {
+    const starter = e.target.closest("[data-prompt]");
+    if (starter) {
+      void sendMessage(starter.dataset.prompt);
+      return;
+    }
+    const copyMsgBtn = e.target.closest("[data-copy-msg]");
+    if (copyMsgBtn) {
+      const id = copyMsgBtn.dataset.copyMsg;
+      const msg = (state.messagesByThread.get(state.activeThreadId) || []).find((m) => String(m.id) === id);
+      if (msg?.text) {
+        await navigator.clipboard.writeText(msg.text).catch(() => {});
+        copyMsgBtn.innerHTML = "<span>✓ Copié</span>";
+        copyMsgBtn.classList.add("active");
+        setTimeout(() => {
+          copyMsgBtn.innerHTML = "<span>Copier</span>";
+          copyMsgBtn.classList.remove("active");
+        }, 1600);
+      }
+      return;
+    }
+    const speakBtn = e.target.closest("[data-speak-msg]");
+    if (speakBtn) {
+      const id = speakBtn.dataset.speakMsg;
+      const msg = (state.messagesByThread.get(state.activeThreadId) || []).find((m) => String(m.id) === id);
+      if (msg?.text) speakMessage(msg.id, msg.text);
+      return;
+    }
+    const copyCodeBtn = e.target.closest("[data-copy-code]");
+    if (copyCodeBtn) {
+      const pre = copyCodeBtn.closest(".md-code-block")?.querySelector("pre code");
+      if (pre) {
+        await navigator.clipboard.writeText(pre.textContent || "").catch(() => {});
+        copyCodeBtn.textContent = "Copié ✓";
+        setTimeout(() => {
+          copyCodeBtn.textContent = "Copier";
+        }, 1400);
+      }
+      return;
+    }
+    if (e.target.closest("[data-open-browser]")) {
+      navigateTo("browser");
+      return;
+    }
+    const dlArt = e.target.closest("[data-download-artifact]");
+    if (dlArt) {
+      void downloadArtifactById(dlArt.dataset.downloadArtifact);
+    }
+  });
+
+  // Scroll to bottom indicator
+  const chatScroll = $("chat-scroll");
+  chatScroll.addEventListener("scroll", () => {
+    const farUp = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight > 260;
+    $("btn-scroll-bottom").classList.toggle("hidden", !farUp);
+  });
+  $("btn-scroll-bottom").addEventListener("click", () => {
+    chatScroll.scrollTo({ top: chatScroll.scrollHeight, behavior: "smooth" });
+  });
+
+  // Composer input, send, stop, image upload, paste, drag & drop, dictation
+  const composerInput = $("composer-input");
+  composerInput.addEventListener("input", autoResizeComposer);
+  composerInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void sendMessage();
+    }
+  });
+  composerInput.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files = [];
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) addImageFiles(files);
+  });
+
+  $("btn-send-msg").addEventListener("click", () => void sendMessage());
+  $("btn-stop-msg").addEventListener("click", () => void cancelGeneration());
+  $("btn-attach-image").addEventListener("click", () => $("image-file-input").click());
+  $("image-file-input").addEventListener("change", (e) => {
+    addImageFiles(e.target.files);
+    e.target.value = "";
+  });
+  $("composer-images").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-remove-img]");
+    if (!btn) return;
+    state.pendingImages.splice(Number(btn.dataset.removeImg), 1);
+    renderPendingImages();
+    syncComposerState();
+  });
+
+  $("btn-voice-dictate").addEventListener("click", toggleDictation);
+  $("btn-stop-dictation").addEventListener("click", stopDictation);
+
+  const chatView = $("view-chat");
+  chatView.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    $("chat-dropzone").classList.remove("hidden");
+  });
+  chatView.addEventListener("dragleave", (e) => {
+    if (!chatView.contains(e.relatedTarget)) {
+      $("chat-dropzone").classList.add("hidden");
+    }
+  });
+  chatView.addEventListener("drop", (e) => {
+    e.preventDefault();
+    $("chat-dropzone").classList.add("hidden");
+    if (e.dataTransfer?.files?.length) addImageFiles(e.dataTransfer.files);
+  });
+
+  // Sentinel Modal delegated events
+  $("sentinel-modal").addEventListener("click", (e) => {
+    const choice = e.target.closest("[data-approval-choice]");
+    if (choice) {
+      void submitApprovalChoice(choice.dataset.approvalChoice);
+      return;
+    }
+    if (e.target.closest("[data-approval-reject]")) {
+      void submitApprovalReject();
+      return;
+    }
+    if (e.target.closest("[data-approval-confirm-push]")) {
+      void submitApprovalPushConfirm();
+      return;
+    }
+    if (e.target.closest("[data-approval-gpm]")) {
+      void submitApprovalGpm();
+    }
+  });
+
+  $("sentinel-modal").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (e.target.id === "sentinel-otp-form") {
+      const code = $("sentinel-otp-input")?.value || "";
+      if (code.trim()) void submitApprovalOtp(code);
+    } else if (e.target.id === "sentinel-creds-form") {
+      const u = $("sentinel-cred-user")?.value || "";
+      const p = $("sentinel-cred-pass")?.value || "";
+      if (u && p) void submitApprovalCredentials(u, p);
+    }
+  });
+
+  // Connectors view delegated events
+  $("btn-refresh-connectors").addEventListener("click", () => void loadConnectors());
+
+  $("view-connectors").addEventListener("change", async (e) => {
+    const toggle = e.target.closest("[data-toggle-conn]");
+    if (toggle) {
+      const id = toggle.dataset.toggleConn;
+      try {
+        const data = await apiFetch(`/api/connectors/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { enabled: toggle.checked },
+        });
+        if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+        renderConnectors();
+        updateNavBadges();
+      } catch (err) {
+        toggle.checked = !toggle.checked;
+        showToast(err.message, "err");
+      }
+    }
+  });
+
+  $("view-connectors").addEventListener("click", async (e) => {
+    const autBtn = e.target.closest("[data-conn-autonomy]");
+    if (autBtn) {
+      const id = autBtn.dataset.connAutonomy;
+      const autonomy = autBtn.dataset.autonomy;
+      try {
+        const data = await apiFetch(`/api/connectors/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { autonomy },
+        });
+        if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+        renderConnectors();
+        showToast("Autonomie Sentinel mise à jour.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+      return;
+    }
+
+    const discBtn = e.target.closest("[data-disconnect-conn]");
+    if (discBtn) {
+      const id = discBtn.dataset.disconnectConn;
+      if (!confirm("Déconnecter ce connecteur ? Ses jetons chiffrés seront supprimés de la VM.")) return;
+      try {
+        const data = await apiFetch(`/api/connectors/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+        renderConnectors();
+        updateNavBadges();
+        showToast("Connecteur déconnecté.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+      return;
+    }
+
+    const refMcp = e.target.closest("[data-refresh-mcp]");
+    if (refMcp) {
+      const id = refMcp.dataset.refreshMcp;
+      refMcp.disabled = true;
+      try {
+        const data = await apiFetch(`/api/connectors/remote-mcp/${encodeURIComponent(id)}/refresh`, {
+          method: "POST",
+        });
+        if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+        renderConnectors();
+        showToast("Outils MCP actualisés.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      } finally {
+        refMcp.disabled = false;
+      }
+      return;
+    }
+
+    const mcpPresetBtn = e.target.closest("[data-mcp-preset]");
+    if (mcpPresetBtn) {
+      const p = state.remoteMcpPresets.find((x) => x.id === mcpPresetBtn.dataset.mcpPreset);
+      if (p) {
+        $("mcp-presets-row").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === mcpPresetBtn));
+        $("mcp-name").value = p.id === "custom" ? "" : p.name;
+        $("mcp-url").value = p.defaultUrl || "";
+        const hintEl = $("mcp-preset-hint");
+        if (p.authHint || p.description) {
+          const docs = safeHref(p.docsUrl);
+          hintEl.innerHTML =
+            `${escapeHtml(`${p.description || ""}${p.authHint ? ` · ${p.authHint}` : ""}`.trim())}` +
+            (docs ? ` · <a href="${escapeHtml(docs)}" target="_blank" rel="noopener noreferrer" class="link-muted">Documentation ↗</a>` : "");
+          hintEl.classList.remove("hidden");
+        } else {
+          hintEl.classList.add("hidden");
+        }
+        if (p.id === "custom") $("mcp-name").focus();
+        else $("mcp-token").focus();
+      }
+      return;
+    }
+
+    const emPresetBtn = e.target.closest("[data-email-preset]");
+    if (emPresetBtn) {
+      const p = state.emailPresets.find((x) => x.id === emPresetBtn.dataset.emailPreset);
+      if (p) {
+        $("email-preset-chips").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === emPresetBtn));
+        $("em-imap-host").value = p.imapHost || "";
+        $("em-imap-port").value = p.imapPort || 993;
+        $("em-imap-secure").checked = p.imapSecure !== false;
+        $("em-smtp-host").value = p.smtpHost || "";
+        $("em-smtp-port").value = p.smtpPort || 465;
+        $("em-smtp-secure").checked = p.smtpSecure !== false;
+      }
+      return;
+    }
+
+    if (e.target.closest("[data-open-email-cfg]")) {
+      $("email-config-card").classList.remove("hidden");
+      $("email-config-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    if (e.target.closest("[data-open-google-cfg]")) {
+      $("google-oauth-card").classList.remove("hidden");
+      $("google-oauth-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
+
+  $("btn-close-email-cfg").addEventListener("click", () => $("email-config-card").classList.add("hidden"));
+  $("btn-cancel-email-cfg").addEventListener("click", () => $("email-config-card").classList.add("hidden"));
+  $("btn-close-google-cfg").addEventListener("click", () => $("google-oauth-card").classList.add("hidden"));
+
+  $("email-config-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("btn-save-email-cfg");
+    btn.disabled = true;
+    try {
+      const data = await apiFetch("/api/connectors/email/configure", {
+        method: "POST",
+        body: {
+          email: $("em-email").value.trim(),
+          password: $("em-password").value,
+          imapHost: $("em-imap-host").value.trim(),
+          imapPort: Number($("em-imap-port").value) || 993,
+          imapSecure: $("em-imap-secure").checked,
+          smtpHost: $("em-smtp-host").value.trim(),
+          smtpPort: Number($("em-smtp-port").value) || 465,
+          smtpSecure: $("em-smtp-secure").checked,
+        },
+      });
+      if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+      $("em-password").value = "";
+      $("email-config-card").classList.add("hidden");
+      renderConnectors();
+      updateNavBadges();
+      showToast("Boîte email IMAP/SMTP connectée.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("btn-start-google-oauth").addEventListener("click", async () => {
+    try {
+      const data = await apiFetch("/api/connectors/google/start", {
+        method: "POST",
+        body: {
+          clientId: $("g-client-id").value.trim() || undefined,
+          clientSecret: $("g-client-secret").value.trim() || undefined,
+        },
+      });
+      state.pendingGoogleOAuthState = data.state || "";
+      $("google-code-form").classList.remove("hidden");
+      const safeUrl = safeHref(data.authUrl);
+      if (safeUrl) window.open(safeUrl, "_blank", "noopener,noreferrer");
+      $("google-oauth-status").textContent = "Fenêtre Google ouverte. Si la redirection n'est pas automatique, colle le code ci-dessous.";
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("google-code-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = $("g-oauth-code").value.trim();
+    if (!code || !state.pendingGoogleOAuthState) return;
+    try {
+      const data = await apiFetch("/api/connectors/google/exchange", {
+        method: "POST",
+        body: { state: state.pendingGoogleOAuthState, code },
+      });
+      if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+      $("g-oauth-code").value = "";
+      $("google-oauth-card").classList.add("hidden");
+      renderConnectors();
+      updateNavBadges();
+      showToast("Google Workspace connecté.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("remote-mcp-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("btn-add-mcp");
+    btn.disabled = true;
+    try {
+      const data = await apiFetch("/api/connectors/remote-mcp", {
+        method: "POST",
+        body: {
+          name: $("mcp-name").value.trim(),
+          url: $("mcp-url").value.trim(),
+          authToken: $("mcp-token").value.trim() || undefined,
+          autonomy: $("mcp-autonomy").value,
+        },
+      });
+      if (Array.isArray(data?.connectors)) state.connectors = data.connectors;
+      $("mcp-name").value = "";
+      $("mcp-url").value = "";
+      $("mcp-token").value = "";
+      renderConnectors();
+      updateNavBadges();
+      showToast("Serveur MCP connecté avec succès.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Routines & Proactive Watchers events
+  $("btn-refresh-routines").addEventListener("click", () => void loadRoutines());
+
+  $("routine-kind-segmented").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-rkind]");
+    if (btn) setRoutineFormKind(btn.dataset.rkind);
+  });
+
+  $("rt-cron-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-cron]");
+    if (chip) $("rt-cron").value = chip.dataset.cron;
+  });
+
+  $("rt-delay-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-delay]");
+    if (chip) applyDelayPreset(chip.dataset.delay);
+  });
+
+  $("routine-presets-grid").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-activate-preset]");
+    if (!btn) return;
+    const pid = btn.dataset.activatePreset;
+    const preset =
+      state.routinePresets.find((p) => p.id === pid) ||
+      DEFAULT_ROUTINE_PRESETS.find((p) => p.id === pid);
+    if (!preset) return;
+
+    if (pid === "web_watcher") {
+      setRoutineFormKind("watcher");
+      $("rt-name").value = preset.name;
+      $("rt-cron").value = preset.cron || "0 */4 * * *";
+      $("rt-prompt").value = preset.prompt;
+      $("rt-silent").checked = true;
+      $("rt-prompt").scrollIntoView({ behavior: "smooth", block: "center" });
+      $("rt-prompt").focus();
+      showToast("Ajoute l'URL à surveiller puis clique sur Enregistrer.");
+      return;
+    }
+
+    btn.disabled = true;
+    try {
+      await apiFetch("/api/routines", {
+        method: "POST",
+        body: {
+          name: preset.name,
+          kind: preset.kind || "watcher",
+          cron: preset.cron || "*/15 * * * *",
+          prompt: preset.prompt,
+          notify_only_if_relevant: Boolean(preset.notifyOnlyIfRelevant),
+          thread_id: state.activeThreadId || "main",
+          enabled: true,
+        },
+      });
+      await loadRoutines();
+      showToast(`« ${preset.name} » activée.`, "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("routines-list").addEventListener("change", async (e) => {
+    const toggle = e.target.closest("[data-toggle-routine]");
+    if (!toggle) return;
+    try {
+      await apiFetch(`/api/routines/${encodeURIComponent(toggle.dataset.toggleRoutine)}`, {
+        method: "PATCH",
+        body: { enabled: toggle.checked },
+      });
+      await loadRoutines();
+    } catch (err) {
+      toggle.checked = !toggle.checked;
+      showToast(err.message, "err");
+    }
+  });
+
+  $("routines-list").addEventListener("click", async (e) => {
+    const runBtn = e.target.closest("[data-run-routine]");
+    if (runBtn) {
+      runBtn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/routines/${encodeURIComponent(runBtn.dataset.runRoutine)}/run`, {
+          method: "POST",
+        });
+        await loadRoutines();
+        showToast(res?.silent ? "Contrôle terminé : rien à signaler." : "Exécution terminée.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      } finally {
+        runBtn.disabled = false;
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-delete-routine]");
+    if (delBtn) {
+      if (!confirm("Supprimer cette routine / veille ?")) return;
+      try {
+        await apiFetch(`/api/routines/${encodeURIComponent(delBtn.dataset.deleteRoutine)}`, { method: "DELETE" });
+        await loadRoutines();
+        showToast("Supprimée.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+  });
+
+  $("routine-create-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("btn-create-routine");
+    const kind = state.routineFormKind;
+    const payload = {
+      name: $("rt-name").value.trim(),
+      kind,
+      prompt: $("rt-prompt").value.trim(),
+      thread_id: $("rt-thread").value || "main",
+      enabled: true,
+    };
+
+    if (kind === "once") {
+      const dtVal = $("rt-run-at").value;
+      const ms = dtVal ? new Date(dtVal).getTime() : NaN;
+      if (!Number.isFinite(ms)) {
+        showToast("Choisis une date et une heure valides.", "err");
+        return;
+      }
+      payload.run_at = ms;
+      payload.notify_only_if_relevant = false;
+    } else {
+      payload.cron = $("rt-cron").value.trim();
+      payload.notify_only_if_relevant = $("rt-silent").checked;
+    }
+
+    btn.disabled = true;
+    try {
+      await apiFetch("/api/routines", { method: "POST", body: payload });
+      $("rt-name").value = "";
+      $("rt-prompt").value = "";
+      await loadRoutines();
+      showToast(kind === "once" ? "Rappel ponctuel programmé." : "Veille / routine créée.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Memory & Activity events
+  $("btn-refresh-memory").addEventListener("click", () => {
+    void loadMemories();
+    void loadActivity();
+  });
+
+  $("memory-subtabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-memtab]");
+    if (!btn) return;
+    state.memorySubTab = btn.dataset.memtab;
+    $("memory-subtabs").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    $("panel-memories").classList.toggle("hidden", state.memorySubTab !== "memories");
+    $("panel-activity").classList.toggle("hidden", state.memorySubTab !== "activity");
+  });
+
+  $("memory-filter-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-mcat]");
+    if (!chip) return;
+    state.memoryFilter = chip.dataset.mcat;
+    $("memory-filter-chips").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+    renderMemories();
+  });
+
+  $("memory-add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const content = $("mem-content").value.trim();
+    const category = $("mem-category").value;
+    if (!content) return;
+    try {
+      const data = await apiFetch("/api/memories", {
+        method: "POST",
+        body: { content, category },
+      });
+      if (Array.isArray(data?.memories)) state.memories = data.memories;
+      $("mem-content").value = "";
+      renderMemories();
+      showToast("Souvenir enregistré.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("memories-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-delete-memory]");
+    if (!btn) return;
+    try {
+      const data = await apiFetch(`/api/memories/${encodeURIComponent(btn.dataset.deleteMemory)}`, { method: "DELETE" });
+      if (Array.isArray(data?.memories)) state.memories = data.memories;
+      renderMemories();
+      showToast("Souvenir effacé.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  // Files / Artifacts events
+  $("btn-refresh-files").addEventListener("click", () => void loadArtifacts());
+  $("files-thread-filter").addEventListener("change", (e) => {
+    state.filesThreadFilter = e.target.value;
+    void loadArtifacts();
+  });
+
+  $("artifacts-list").addEventListener("click", async (e) => {
+    const dl = e.target.closest("[data-download-artifact]");
+    if (dl) {
+      void downloadArtifactById(dl.dataset.downloadArtifact);
+      return;
+    }
+    const pv = e.target.closest("[data-preview-artifact]");
+    if (pv) {
+      void previewArtifactById(pv.dataset.previewArtifact);
+      return;
+    }
+    const del = e.target.closest("[data-delete-artifact]");
+    if (del) {
+      if (!confirm("Supprimer ce fichier de la liste ?")) return;
+      try {
+        const data = await apiFetch(`/api/artifacts/${encodeURIComponent(del.dataset.deleteArtifact)}`, {
+          method: "DELETE",
+        });
+        if (Array.isArray(data?.artifacts)) state.artifacts = data.artifacts;
+        renderArtifacts();
+        updateNavBadges();
+        showToast("Fichier supprimé.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+  });
+
+  $("btn-close-preview-modal").addEventListener("click", closePreviewModal);
+  $("btn-preview-download").addEventListener("click", () => {
+    if (state.previewArtifact) void downloadArtifactById(state.previewArtifact.id);
+  });
+
+  // Live Browser events
+  $("btn-browser-connect").addEventListener("click", () => void ensureLiveBrowserLoaded(true));
+  $("btn-browser-reload").addEventListener("click", () => {
+    void ensureLiveBrowserLoaded(true);
+    void loadBrowserTabs();
+  });
+  $("btn-browser-popout").addEventListener("click", async () => {
+    await primeLiveBrowserCookie();
+    window.open("/live-browser/", "_blank", "noopener,noreferrer");
+  });
+  $("btn-takeover-done").addEventListener("click", async () => {
+    const btn = $("btn-takeover-done");
+    btn.disabled = true;
+    try {
+      navigateTo("chat");
+      await apiFetch("/api/takeover/done", {
+        method: "POST",
+        body: { threadId: state.activeThreadId },
+      });
+      showToast("Ruzu reprend la main.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Settings events
+  $("btn-refresh-settings").addEventListener("click", () => {
+    void loadEngines();
+    void loadHealth();
+    void loadPairedDevices();
+  });
+
+  $("engines-grid").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-select-engine]");
+    if (!btn) return;
+    const id = btn.dataset.selectEngine;
+    btn.disabled = true;
+    try {
+      const data = await apiFetch("/api/engines/active", {
+        method: "PATCH",
+        body: { id },
+      });
+      state.activeEngine = data?.active || id;
+      if (Array.isArray(data?.engines)) state.engines = data.engines;
+      renderEngines();
+      updateSidebarEnginePill();
+      updateTopbar();
+      showToast(`Moteur ${state.activeEngine} activé.`, "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+      renderEngines();
+    }
+  });
+
+  $("theme-segmented").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-theme-choice]");
+    if (btn) applyTheme(btn.dataset.themeChoice);
+  });
+
+  $("pref-auto-tts").addEventListener("change", (e) => {
+    setAutoTts(e.target.checked);
+  });
+
+  $("paired-devices-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-revoke-device]");
+    if (!btn) return;
+    if (!confirm("Révoquer l'accès de cet appareil ?")) return;
+    try {
+      const data = await apiFetch(`/api/pair/devices/${encodeURIComponent(btn.dataset.revokeDevice)}`, {
+        method: "DELETE",
+      });
+      if (Array.isArray(data?.devices)) state.pairedDevices = data.devices;
+      renderPairedDevices();
+      showToast("Appareil révoqué.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("btn-logout").addEventListener("click", () => {
+    stopSpeech();
+    stopDictation();
+    handleUnauthorized("");
+    showToast("Déconnecté.");
+  });
+
+  // Keyboard Escape closes non-critical modals
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!$("thread-modal").classList.contains("hidden")) closeThreadModal();
+      if (!$("preview-modal").classList.contains("hidden")) closePreviewModal();
+    }
+  });
+}
+
+// ============================================================================
+// Boot Sequence (Auto-enter on Tailscale or Stored sessionStorage Token)
+// ============================================================================
+
+async function enterApp() {
+  $("boot-screen").classList.add("hidden");
+  $("auth-gate").classList.add("hidden");
+  $("app-shell").classList.remove("hidden");
+
+  connectWs();
+
+  await Promise.all([
+    loadHealth(),
+    loadThreads(),
+    loadMessages(state.activeThreadId),
+    loadEngines(),
+    loadConnectors(),
+    loadRoutines(),
+    loadArtifacts(),
+    fetchPendingApprovals(),
+  ]);
+
+  const initialHash = location.hash.replace(/^#/, "");
+  if (VIEW_META[initialHash]) {
+    navigateTo(initialHash, { skipHash: true });
+  } else {
+    updateTopbar();
+    syncComposerState();
+  }
+}
+
+async function bootstrap() {
+  applyTheme(localStorage.getItem(THEME_KEY) || "matsu");
+  setAutoTts(state.autoTts);
+  bindEvents();
+
+  state.token = sessionStorage.getItem(TOKEN_KEY) || "";
+
+  try {
+    // Check /api/health + /api/messages (succeeds without token on Tailscale / open mode)
+    const [healthRes, msgRes] = await Promise.all([
+      fetch("/api/health", { headers: authHeaders(), cache: "no-store" }),
+      fetch("/api/messages?threadId=main", { headers: authHeaders(), cache: "no-store" }),
+    ]);
+
+    if (healthRes.ok) {
+      state.health = await healthRes.json().catch(() => null);
+    }
+
+    if (msgRes.ok) {
+      const msgData = await msgRes.json().catch(() => ({ messages: [] }));
+      state.messagesByThread.set("main", Array.isArray(msgData?.messages) ? msgData.messages : []);
+      await enterApp();
+      return;
+    }
+
+    // 401 -> Prompt once in Auth Gate
+    state.authRequired = true;
+    sessionStorage.removeItem(TOKEN_KEY);
+    state.token = "";
+    $("boot-screen").classList.add("hidden");
+    $("auth-gate").classList.remove("hidden");
+    setTimeout(() => $("auth-token-input")?.focus(), 50);
+  } catch {
+    $("boot-screen").classList.add("hidden");
+    $("auth-gate").classList.remove("hidden");
+    $("auth-error").textContent = "Impossible de joindre ta VM Ruzu pour le moment. Réessaie dans un instant.";
+    $("auth-error").classList.remove("hidden");
+  }
+}
+
+void bootstrap();

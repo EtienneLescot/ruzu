@@ -4,6 +4,7 @@ import SwiftUI
 struct ThreadView: View {
     @Bindable var viewModel: DotViewModel
     @State private var speech = SpeechTranscriber()
+    @State private var speaker = VoiceSpeaker()
     @State private var draft = ""
     @State private var pickerItems: [PhotosPickerItem] = []
 
@@ -75,17 +76,37 @@ struct ThreadView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: 10, height: 10)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Ruzu").font(.headline).foregroundStyle(RuzuTheme.textHi)
-                            Text(statusSubtitle)
-                                .font(.caption2)
-                                .foregroundStyle(RuzuTheme.textMuted)
+                    Button {
+                        viewModel.isThreadsOpen = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(statusColor)
+                                .frame(width: 9, height: 9)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 4) {
+                                    Text("Ruzu")
+                                        .font(.headline)
+                                        .foregroundStyle(RuzuTheme.textHi)
+                                    Text("·")
+                                        .font(.caption)
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                    Text(viewModel.activeThreadTitle)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(RuzuTheme.jade)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                }
+                                Text(statusSubtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                            }
                         }
                     }
+                    .buttonStyle(.plain)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
@@ -99,6 +120,7 @@ struct ThreadView: View {
                         Image(systemName: "lock.shield")
                     }
                     Button {
+                        viewModel.memoryActivityInitialTab = 0
                         viewModel.isMemoryActivityOpen = true
                     } label: {
                         Image(systemName: "brain.head.profile")
@@ -114,6 +136,9 @@ struct ThreadView: View {
                         Image(systemName: "gearshape")
                     }
                 }
+            }
+            .sheet(isPresented: $viewModel.isThreadsOpen) {
+                ThreadsSheet(viewModel: viewModel)
             }
             .fullScreenCover(isPresented: $viewModel.isLiveBrowserOpen) {
                 LiveBrowserSheet(
@@ -165,6 +190,18 @@ struct ThreadView: View {
                 Button("OK", role: .cancel) { viewModel.errorMessage = nil }
             } message: {
                 Text(viewModel.errorMessage ?? "")
+            }
+            .onChange(of: viewModel.lastSpokenTriggerMessage?.id) { _, _ in
+                guard viewModel.voiceAutoReadEnabled,
+                      let latest = viewModel.lastSpokenTriggerMessage,
+                      latest.role != "user",
+                      !speech.isRecording else {
+                    return
+                }
+                speaker.speak(text: latest.text, messageId: latest.id)
+            }
+            .onDisappear {
+                speaker.stop()
             }
         }
     }
@@ -262,11 +299,31 @@ struct ThreadView: View {
     }
 
     private func assistantCard(_ msg: ChatMessage) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if msg.role == "routine" {
-                Label("Routine automatique", systemImage: "clock.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.green)
+        let isThisSpeaking = speaker.speakingMessageId == msg.id
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if msg.role == "routine" {
+                    Label("Routine automatique", systemImage: "clock.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(RuzuTheme.jade)
+                } else {
+                    Text("Ruzu")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textMuted)
+                }
+                Spacer()
+                Button {
+                    speaker.toggleSpeak(text: msg.text, messageId: msg.id)
+                } label: {
+                    Image(systemName: isThisSpeaking ? "stop.circle.fill" : "speaker.wave.2")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isThisSpeaking ? RuzuTheme.accent : RuzuTheme.textMuted)
+                        .padding(6)
+                        .background(surfaceVariant.opacity(0.85))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isThisSpeaking ? "Arrêter la lecture vocale" : "Écouter cette réponse")
             }
 
             if let attributed = try? AttributedString(markdown: msg.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
@@ -279,6 +336,29 @@ struct ThreadView: View {
                     .font(.body)
                     .foregroundStyle(.white)
                     .textSelection(.enabled)
+            }
+
+            if let attachedArtifacts = msg.artifacts, !attachedArtifacts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attachedArtifacts) { art in
+                            Button {
+                                viewModel.memoryActivityInitialTab = 2
+                                viewModel.isMemoryActivityOpen = true
+                            } label: {
+                                Label(art.title, systemImage: "doc.fill")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(RuzuTheme.textHi)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(surfaceVariant)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
 
             if msg.takeoverRequested {
@@ -349,7 +429,9 @@ struct ThreadView: View {
         if n.contains("gcal_") { return "Consultation de ton agenda…" }
         if n.contains("gdrive_") || n.contains("gdocs_") || n.contains("gsheets_") { return "Accès à Google Drive…" }
         if n.contains("memory_") { return "Mise à jour de ta mémoire…" }
-        if n.contains("routine_") { return "Planification de routine…" }
+        if n.contains("routine_") || n.contains("watcher_") || n.contains("reminder_") { return "Planification de veille…" }
+        if n.contains("artifact_") { return "Préparation du fichier…" }
+        if n.hasPrefix("mcp_") { return "Appel d'un serveur MCP…" }
         if n.contains("browser") || n.contains("playwright") || n.contains("navigate") { return "Navigation sur le web…" }
         return "Ruzu travaille…"
     }
@@ -359,6 +441,38 @@ struct ThreadView: View {
             Rectangle()
                 .fill(RuzuTheme.line)
                 .frame(height: 1)
+
+            if viewModel.voiceAutoReadEnabled {
+                HStack(spacing: 8) {
+                    Image(systemName: speaker.isSpeaking ? "speaker.wave.3.fill" : "waveform")
+                        .font(.caption)
+                        .foregroundStyle(RuzuTheme.jade)
+                    Text(speaker.isSpeaking ? "Lecture vocale en cours (fr-FR)…" : "Mode Voix actif · lecture auto des réponses")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(RuzuTheme.textHi)
+                        .lineLimit(1)
+                    Spacer()
+                    if speaker.isSpeaking {
+                        Button("Stop") {
+                            speaker.stop()
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.accent)
+                    } else {
+                        Button("Désactiver") {
+                            viewModel.voiceAutoReadEnabled = false
+                            speaker.stop()
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textMuted)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(RuzuTheme.positiveTint)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 12)
+            }
 
             if !viewModel.pendingImages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -401,6 +515,7 @@ struct ThreadView: View {
                 }
 
                 Button {
+                    speaker.stop()
                     speech.toggleRecording { text in
                         draft = text
                     }
@@ -408,8 +523,25 @@ struct ThreadView: View {
                     Image(systemName: speech.isRecording ? "mic.fill" : "mic")
                         .font(.title3)
                         .foregroundStyle(speech.isRecording ? .red : .secondary)
-                        .padding(8)
+                        .padding(6)
                 }
+
+                Button {
+                    viewModel.voiceAutoReadEnabled.toggle()
+                    if !viewModel.voiceAutoReadEnabled {
+                        speaker.stop()
+                    }
+                } label: {
+                    Image(systemName: viewModel.voiceAutoReadEnabled ? "waveform.circle.fill" : "waveform.circle")
+                        .font(.title3)
+                        .foregroundStyle(viewModel.voiceAutoReadEnabled ? RuzuTheme.jade : .secondary)
+                        .padding(6)
+                }
+                .accessibilityLabel(
+                    viewModel.voiceAutoReadEnabled
+                        ? "Désactiver la lecture vocale automatique"
+                        : "Activer la lecture vocale automatique"
+                )
 
                 TextField("Écrire à Ruzu…", text: $draft, axis: .vertical)
                     .lineLimit(1 ... 5)

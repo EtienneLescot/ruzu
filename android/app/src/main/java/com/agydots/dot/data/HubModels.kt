@@ -71,6 +71,29 @@ data class ToolEventRecord(
 )
 
 @Serializable
+data class ArtifactRecord(
+    val id: String,
+    val threadId: String = "main",
+    val title: String = "",
+    val filename: String,
+    val mimeType: String = "application/octet-stream",
+    val sizeBytes: Long = 0L,
+    val downloadUrl: String = "",
+    val createdAt: Long = 0L
+)
+
+@Serializable
+data class ArtifactsResponse(
+    val artifacts: List<ArtifactRecord> = emptyList()
+)
+
+@Serializable
+data class ArtifactMutationResponse(
+    val ok: Boolean = true,
+    val artifacts: List<ArtifactRecord> = emptyList()
+)
+
+@Serializable
 data class ChatMessage(
     val id: Long,
     @SerialName("thread_id") val threadId: String = "main",
@@ -80,7 +103,8 @@ data class ChatMessage(
     @SerialName("tool_events") val toolEvents: List<ToolEventRecord> = emptyList(),
     @SerialName("browser_url") val browserUrl: String? = null,
     @SerialName("takeover_requested") val takeoverRequested: Boolean = false,
-    @SerialName("created_at") val createdAt: Long = 0L
+    @SerialName("created_at") val createdAt: Long = 0L,
+    val artifacts: List<ArtifactRecord> = emptyList()
 )
 
 @Serializable
@@ -91,13 +115,60 @@ data class MessagesResponse(
 @Serializable
 data class SendMessageRequest(
     val text: String,
-    val images: List<ImageAttachment> = emptyList()
+    val images: List<ImageAttachment> = emptyList(),
+    val threadId: String = "main"
+)
+
+@Serializable
+data class TakeoverDoneRequest(
+    val threadId: String = "main"
 )
 
 @Serializable
 data class SendMessageResponse(
     val userMessage: ChatMessage,
     val assistantMessage: ChatMessage
+)
+
+@Serializable
+data class ThreadRecord(
+    val id: String,
+    val title: String,
+    val kind: String = "chat",
+    val status: String = "active",
+    val goalSummary: String = "",
+    val pinned: Boolean = false,
+    val messageCount: Int = 0,
+    val lastMessagePreview: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class ThreadsResponse(
+    val threads: List<ThreadRecord> = emptyList()
+)
+
+@Serializable
+data class CreateThreadRequest(
+    val title: String,
+    val kind: String = "chat",
+    val goalSummary: String = ""
+)
+
+@Serializable
+data class PatchThreadRequest(
+    val title: String? = null,
+    val status: String? = null,
+    val goalSummary: String? = null,
+    val pinned: Boolean? = null
+)
+
+@Serializable
+data class ThreadMutationResponse(
+    val ok: Boolean = true,
+    val thread: ThreadRecord? = null,
+    val threads: List<ThreadRecord> = emptyList()
 )
 
 @Serializable
@@ -116,12 +187,33 @@ data class BrowserTabsResponse(
 data class RoutineRecord(
     val id: String,
     val name: String,
-    val cron: String,
+    val cron: String = "",
     val prompt: String,
     val enabled: Boolean = true,
+    val kind: String = "recurring",
+    @SerialName("run_at") val runAt: Long? = null,
+    @SerialName("notify_only_if_relevant") val notifyOnlyIfRelevant: Boolean = false,
+    @SerialName("thread_id") val threadId: String = "main",
     @SerialName("last_run_at") val lastRunAt: Long? = null,
     @SerialName("last_status") val lastStatus: String? = null,
     @SerialName("created_at") val createdAt: Long = 0L
+)
+
+@Serializable
+data class RoutinePreset(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val kind: String = "watcher",
+    val cron: String = "",
+    val notifyOnlyIfRelevant: Boolean = false,
+    val prompt: String = "",
+    val icon: String = "notifications"
+)
+
+@Serializable
+data class RoutinePresetsResponse(
+    val presets: List<RoutinePreset> = emptyList()
 )
 
 @Serializable
@@ -132,9 +224,13 @@ data class RoutinesResponse(
 @Serializable
 data class CreateRoutineRequest(
     val name: String,
-    val cron: String,
+    val cron: String = "",
     val prompt: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val kind: String = "recurring",
+    @SerialName("run_at") val runAt: Long? = null,
+    @SerialName("notify_only_if_relevant") val notifyOnlyIfRelevant: Boolean = false,
+    @SerialName("thread_id") val threadId: String = "main"
 )
 
 @Serializable
@@ -142,12 +238,37 @@ data class UpdateRoutineRequest(
     val name: String? = null,
     val cron: String? = null,
     val prompt: String? = null,
-    val enabled: Boolean? = null
+    val enabled: Boolean? = null,
+    val kind: String? = null,
+    @SerialName("run_at") val runAt: Long? = null,
+    @SerialName("notify_only_if_relevant") val notifyOnlyIfRelevant: Boolean? = null,
+    @SerialName("thread_id") val threadId: String? = null
 )
 
 @Serializable
 data class RoutineSingleResponse(
     val routine: RoutineRecord
+)
+
+@Serializable
+data class AcpEngineInfo(
+    val id: String,
+    val name: String,
+    val command: String = "",
+    val installed: Boolean = false,
+    val description: String = ""
+)
+
+@Serializable
+data class EnginesResponse(
+    val ok: Boolean = true,
+    val active: String = "agy",
+    val engines: List<AcpEngineInfo> = emptyList()
+)
+
+@Serializable
+data class SetActiveEngineRequest(
+    val id: String
 )
 
 @Serializable
@@ -202,12 +323,12 @@ data class ActivityLogResponse(
 
 sealed interface WsEvent {
     data class Ready(val acpReady: Boolean) : WsEvent
-    data class ChatStart(val runId: String, val userMessage: ChatMessage?) : WsEvent
-    data class ChatDelta(val runId: String, val delta: String) : WsEvent
-    data class ChatThought(val runId: String, val delta: String) : WsEvent
-    data class ChatTool(val runId: String, val tool: ToolEventRecord) : WsEvent
-    data class ChatDone(val runId: String, val message: ChatMessage) : WsEvent
-    data class ChatError(val runId: String, val error: String) : WsEvent
+    data class ChatStart(val runId: String, val userMessage: ChatMessage?, val threadId: String = "main") : WsEvent
+    data class ChatDelta(val runId: String, val delta: String, val threadId: String = "main") : WsEvent
+    data class ChatThought(val runId: String, val delta: String, val threadId: String = "main") : WsEvent
+    data class ChatTool(val runId: String, val tool: ToolEventRecord, val threadId: String = "main") : WsEvent
+    data class ChatDone(val runId: String, val message: ChatMessage, val threadId: String = "main") : WsEvent
+    data class ChatError(val runId: String, val error: String, val threadId: String = "main") : WsEvent
     data class RoutineDone(val message: ChatMessage, val routine: RoutineRecord?) : WsEvent
     data class VaultApprovalRequested(val approval: VaultApprovalRequest) : WsEvent
     data class VaultApprovalResolved(val approvalId: String, val status: String, val domain: String) : WsEvent
@@ -217,40 +338,56 @@ sealed interface WsEvent {
     data class MemoriesUpdated(val memories: List<MemoryRecord>) : WsEvent
     data class RoutinesUpdated(val routines: List<RoutineRecord>) : WsEvent
     data class ActivityUpdated(val items: List<ActivityLogRecord>) : WsEvent
-    data object ThreadReset : WsEvent
+    data class ThreadsUpdated(val threads: List<ThreadRecord>) : WsEvent
+    data class ArtifactsUpdated(val artifacts: List<ArtifactRecord>) : WsEvent
+    data class EnginesUpdated(val active: String, val engines: List<AcpEngineInfo>) : WsEvent
+    data class ThreadReset(val threadId: String = "main") : WsEvent
     data class Unknown(val type: String) : WsEvent
 }
 
 fun parseWsEvent(raw: String): WsEvent {
     val obj: JsonObject = hubJson.parseToJsonElement(raw).jsonObject
     val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return WsEvent.Unknown("")
+    val threadIdField = obj["threadId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
     return when (type) {
         "ready" -> WsEvent.Ready(
             acpReady = obj["acpReady"]?.jsonPrimitive?.booleanOrNull ?: false
         )
-        "chat:start" -> WsEvent.ChatStart(
-            runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            userMessage = obj["userMessage"]?.let { hubJson.decodeFromJsonElement<ChatMessage>(it) }
-        )
+        "chat:start" -> {
+            val userMsg = obj["userMessage"]?.let { hubJson.decodeFromJsonElement<ChatMessage>(it) }
+            WsEvent.ChatStart(
+                runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                userMessage = userMsg,
+                threadId = threadIdField ?: userMsg?.threadId?.takeIf { it.isNotBlank() } ?: "main"
+            )
+        }
         "chat:delta" -> WsEvent.ChatDelta(
             runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            delta = obj["delta"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            delta = obj["delta"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            threadId = threadIdField ?: "main"
         )
         "chat:thought" -> WsEvent.ChatThought(
             runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            delta = obj["delta"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            delta = obj["delta"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            threadId = threadIdField ?: "main"
         )
         "chat:tool" -> WsEvent.ChatTool(
             runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            tool = hubJson.decodeFromJsonElement<ToolEventRecord>(obj.getValue("tool"))
+            tool = hubJson.decodeFromJsonElement<ToolEventRecord>(obj.getValue("tool")),
+            threadId = threadIdField ?: "main"
         )
-        "chat:done" -> WsEvent.ChatDone(
-            runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            message = hubJson.decodeFromJsonElement<ChatMessage>(obj.getValue("message"))
-        )
+        "chat:done" -> {
+            val msg = hubJson.decodeFromJsonElement<ChatMessage>(obj.getValue("message"))
+            WsEvent.ChatDone(
+                runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                message = msg,
+                threadId = threadIdField ?: msg.threadId.takeIf { it.isNotBlank() } ?: "main"
+            )
+        }
         "chat:error" -> WsEvent.ChatError(
             runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            error = obj["error"]?.jsonPrimitive?.contentOrNull ?: "Erreur inconnue"
+            error = obj["error"]?.jsonPrimitive?.contentOrNull ?: "Erreur inconnue",
+            threadId = threadIdField ?: "main"
         )
         "routine:done" -> WsEvent.RoutineDone(
             message = hubJson.decodeFromJsonElement<ChatMessage>(obj.getValue("message")),
@@ -282,7 +419,17 @@ fun parseWsEvent(raw: String): WsEvent {
         "activity:updated" -> WsEvent.ActivityUpdated(
             items = hubJson.decodeFromJsonElement<List<ActivityLogRecord>>(obj.getValue("items"))
         )
-        "thread:reset" -> WsEvent.ThreadReset
+        "threads:updated" -> WsEvent.ThreadsUpdated(
+            threads = hubJson.decodeFromJsonElement<List<ThreadRecord>>(obj.getValue("threads"))
+        )
+        "artifacts:updated" -> WsEvent.ArtifactsUpdated(
+            artifacts = hubJson.decodeFromJsonElement<List<ArtifactRecord>>(obj.getValue("artifacts"))
+        )
+        "engines:updated" -> WsEvent.EnginesUpdated(
+            active = obj["active"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            engines = hubJson.decodeFromJsonElement<List<AcpEngineInfo>>(obj.getValue("engines"))
+        )
+        "thread:reset" -> WsEvent.ThreadReset(threadId = threadIdField ?: "main")
         else -> WsEvent.Unknown(type)
     }
 }
