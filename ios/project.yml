@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "1.4.0"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "1.5.0"
+    CURRENT_PROJECT_VERSION: "9"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
 
@@ -21,6 +21,11 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Dot
+    dependencies:
+      - target: RuzuShareExtension
+        embed: true
+      - target: RuzuWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.ruzu.app
@@ -30,6 +35,49 @@ targets:
         DEVELOPMENT_ASSET_PATHS: ""
         SUPPORTS_MACCATALYST: "NO"
         GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "1.5.0"
+        CURRENT_PROJECT_VERSION: "9"
+
+  RuzuShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: RuzuShareExtension
+      - path: Dot/Services/SharedInboxStore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.ruzu.app.ShareExtension
+        INFOPLIST_FILE: RuzuShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: RuzuShareExtension/RuzuShareExtension.entitlements
+        GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "1.5.0"
+        CURRENT_PROJECT_VERSION: "9"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
+        SUPPORTS_MACCATALYST: "NO"
+
+  RuzuWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: RuzuWidget
+      - path: Dot/Services/SharedInboxStore.swift
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.ruzu.app.Widget
+        INFOPLIST_FILE: RuzuWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: RuzuWidget/RuzuWidget.entitlements
+        GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "1.5.0"
+        CURRENT_PROJECT_VERSION: "9"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
+        SUPPORTS_MACCATALYST: "NO"
 
   DotTests:
     type: bundle.unit-test
@@ -42,6 +90,8 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"
+        MARKETING_VERSION: "1.5.0"
+        CURRENT_PROJECT_VERSION: "9"
 
 schemes:
   Dot:

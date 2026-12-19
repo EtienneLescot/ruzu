@@ -98,6 +98,17 @@ const MEMORY_CATEGORY_LABELS = {
   instruction: "Instruction",
 };
 
+const ACTIVITY_CATEGORY_LABELS = {
+  connector: "Connecteur",
+  sentinel: "Sentinel",
+  memory: "Mémoire",
+  routine: "Routine",
+  vault: "Coffre",
+  browser: "Navigateur",
+  workspace: "Fichiers",
+  channel: "Canal",
+};
+
 const ACTIVITY_STATUS_LABELS = {
   ok: { label: "OK", cls: "positive" },
   approved: { label: "Approuvé", cls: "positive" },
@@ -127,6 +138,21 @@ const state = {
   messagesByThread: new Map(), // threadId -> ChatMessage[]
   streamingByThread: new Map(), // threadId -> { runId, text, thought, tools: [] }
   pendingImages: [], // { data, mimeType, previewUrl }
+  sidebarSearchQuery: "",
+  sidebarSearchResults: [],
+  sidebarSearchLoading: false,
+  sidebarSearchTimer: null,
+  sidebarSearchSeq: 0,
+
+  streamingTimelineOpen: true,
+  streamingThoughtOpen: false,
+  browserPreviewBlobUrl: null,
+  browserPreviewStatus: "idle", // idle | loading | image | redacted | empty | error
+  browserPreviewPollTimer: null,
+  browserPreviewInFlight: false,
+
+  sentinelSessions: [],
+  sentinelSessionsTimer: null,
 
   connectors: [],
   emailPresets: [],
@@ -140,10 +166,26 @@ const state = {
   routinePresets: [],
   routines: [],
   routineFormKind: "watcher",
+  editingRoutineId: null,
+  editRoutineKind: "watcher",
+  routineRunsById: new Map(), // routineId -> { loading, error, runs, stats }
+  openRoutineRuns: new Set(),
+  notificationPrefs: null,
 
+  profile: null,
   memories: [],
+  memoriesTotal: 0,
   memoryFilter: "all",
+  memorySearchQuery: "",
+  memorySearchTimer: null,
+  editingMemoryId: null,
+
   activity: [],
+  activityTotal: 0,
+  activityCategoryFilter: "all",
+  activityStatusFilter: "all",
+  activitySearchQuery: "",
+  activitySearchTimer: null,
   memorySubTab: "memories",
 
   artifacts: [],
@@ -237,6 +279,82 @@ function formatBytes(bytes) {
   if (n < 1024) return `${n} o`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} Ko`;
   return `${(n / (1024 * 1024)).toFixed(2)} Mo`;
+}
+
+function formatDurationMs(ms) {
+  if (ms === null || ms === undefined || ms === "") return "";
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n < 1000) return `${Math.round(n)} ms`;
+  if (n < 60_000) return `${(n / 1000).toFixed(1).replace(".", ",")} s`;
+  const mins = Math.floor(n / 60_000);
+  const secs = Math.round((n % 60_000) / 1000);
+  return `${mins} min ${secs} s`;
+}
+
+function formatCountdownSeconds(totalSec) {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+function isBrowserToolName(name) {
+  const n = String(name || "").toLowerCase();
+  return (
+    n.startsWith("browser_") ||
+    n.includes("browser") ||
+    n.includes("playwright") ||
+    n.includes("navigate") ||
+    n.includes("cua")
+  );
+}
+
+function parseContentDispositionFilename(header, fallback) {
+  const raw = String(header || "");
+  const utf8Match = raw.match(/filename\*=UTF-8''([^;\r\n]+)/i);
+  if (utf8Match && utf8Match[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ""));
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const plainMatch = raw.match(/filename="?([^";\r\n]+)"?/i);
+  if (plainMatch && plainMatch[1]) {
+    return plainMatch[1].trim();
+  }
+  return fallback;
+}
+
+async function authenticatedDownload(url, fallbackFilename) {
+  const res = await fetch(url, {
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (res.status === 401) {
+    handleUnauthorized("Session expirée.");
+    throw new Error("Non autorisé (401)");
+  }
+  if (!res.ok) {
+    let msg = `Export impossible (HTTP ${res.status})`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.error) msg = errJson.error;
+    } catch {}
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const filename = parseContentDispositionFilename(res.headers.get("Content-Disposition"), fallbackFilename);
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+  return filename;
 }
 
 function showToast(message, variant = "default") {
@@ -513,11 +631,26 @@ function humanToolAction(tool, finished = false) {
   if (n.includes("memory_save")) {
     return finished ? "Mémoire mise à jour" : "Mise à jour de ta mémoire…";
   }
+  if (n.includes("memory_update")) {
+    return finished ? "Souvenir mis à jour" : "Mise à jour d'un souvenir…";
+  }
+  if (n.includes("memory_search")) {
+    return finished ? "Recherche en mémoire effectuée" : "Recherche dans ta mémoire…";
+  }
   if (n.includes("memory_delete")) {
     return finished ? "Souvenir oublié" : "Mise à jour de ta mémoire…";
   }
   if (n.includes("memory_")) {
     return finished ? "Mémoire consultée" : "Consultation de ta mémoire…";
+  }
+  if (n.includes("history_search")) {
+    return finished ? "Historique consulté" : "Recherche dans tes conversations…";
+  }
+  if (n.includes("profile_update")) {
+    return finished ? "Profil mis à jour" : "Mise à jour de ton profil…";
+  }
+  if (n.includes("profile_")) {
+    return finished ? "Profil consulté" : "Consultation de ton profil…";
   }
   if (n.includes("routine_")) {
     return finished ? "Routine mise à jour" : "Planification de routine…";
@@ -602,6 +735,12 @@ function handleUnauthorized(msg = "") {
   state.token = "";
   state.authRequired = true;
   sessionStorage.removeItem(TOKEN_KEY);
+  stopBrowserPreviewPolling();
+  if (state.sentinelSessionsTimer) {
+    clearInterval(state.sentinelSessionsTimer);
+    state.sentinelSessionsTimer = null;
+  }
+  state.sentinelSessions = [];
   disconnectWs();
   $("app-shell").classList.add("hidden");
   $("boot-screen").classList.add("hidden");
@@ -755,6 +894,7 @@ function connectWs() {
     state.wsRetryDelay = 1200;
     updateConnectionIndicators();
     void fetchPendingApprovals();
+    void loadSentinelSessions();
   };
 
   ws.onmessage = (evt) => {
@@ -837,6 +977,9 @@ function handleWsEvent(evt) {
       tools: [],
     });
     if (tid === state.activeThreadId) {
+      state.streamingTimelineOpen = true;
+      state.streamingThoughtOpen = false;
+      stopBrowserPreviewPolling();
       renderChat();
       syncComposerState();
     }
@@ -854,7 +997,7 @@ function handleWsEvent(evt) {
     stream.text += String(evt.delta || "");
     state.streamingByThread.set(tid, stream);
     if (tid === state.activeThreadId) {
-      updateStreamingCardDom();
+      updateStreamingCardDom("delta");
     }
     return;
   }
@@ -870,7 +1013,7 @@ function handleWsEvent(evt) {
     stream.thought += String(evt.delta || "");
     state.streamingByThread.set(tid, stream);
     if (tid === state.activeThreadId) {
-      updateStreamingCardDom();
+      updateStreamingCardDom("thought");
     }
     return;
   }
@@ -891,7 +1034,7 @@ function handleWsEvent(evt) {
     }
     state.streamingByThread.set(tid, stream);
     if (tid === state.activeThreadId) {
-      updateStreamingCardDom();
+      updateStreamingCardDom("tool");
     }
     return;
   }
@@ -901,6 +1044,7 @@ function handleWsEvent(evt) {
     state.streamingByThread.delete(tid);
     if (evt.message) upsertMessage(tid, evt.message);
     if (tid === state.activeThreadId) {
+      stopBrowserPreviewPolling();
       renderChat();
       syncComposerState();
       if (state.autoTts && evt.message?.text && state.currentView === "chat") {
@@ -915,6 +1059,7 @@ function handleWsEvent(evt) {
     const tid = evt.threadId || state.activeThreadId || "main";
     state.streamingByThread.delete(tid);
     if (tid === state.activeThreadId) {
+      stopBrowserPreviewPolling();
       renderChat();
       syncComposerState();
     }
@@ -927,6 +1072,7 @@ function handleWsEvent(evt) {
     state.messagesByThread.set(tid, []);
     state.streamingByThread.delete(tid);
     if (tid === state.activeThreadId) {
+      stopBrowserPreviewPolling();
       renderChat();
       syncComposerState();
     }
@@ -992,8 +1138,11 @@ function handleWsEvent(evt) {
   }
 
   if (type === "memories:updated") {
-    if (Array.isArray(evt.memories)) {
+    if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+      void loadMemories();
+    } else if (Array.isArray(evt.memories)) {
       state.memories = evt.memories;
+      state.memoriesTotal = evt.memories.length;
       renderMemories();
     } else {
       void loadMemories();
@@ -1001,9 +1150,46 @@ function handleWsEvent(evt) {
     return;
   }
 
+  if (type === "profile:updated") {
+    if (evt.profile && typeof evt.profile === "object") {
+      state.profile = evt.profile;
+      renderProfileCard(false);
+    } else {
+      void loadProfile();
+    }
+    return;
+  }
+
+  if (type === "sentinel:sessions") {
+    if (Array.isArray(evt.sessions)) {
+      state.sentinelSessions = evt.sessions;
+      renderSentinelSessionsBanner();
+    } else {
+      void loadSentinelSessions();
+    }
+    return;
+  }
+
+  if (type === "notifications:prefs_updated") {
+    if (evt.preferences && typeof evt.preferences === "object") {
+      state.notificationPrefs = evt.preferences;
+      renderQuietHoursCard();
+    } else {
+      void loadNotificationPreferences();
+    }
+    return;
+  }
+
   if (type === "activity:updated") {
-    if (Array.isArray(evt.items)) {
+    const hasActivityFilter =
+      state.activityCategoryFilter !== "all" ||
+      state.activityStatusFilter !== "all" ||
+      Boolean(state.activitySearchQuery.trim());
+    if (hasActivityFilter) {
+      void loadActivity();
+    } else if (Array.isArray(evt.items)) {
       state.activity = evt.items;
+      state.activityTotal = typeof evt.total === "number" ? evt.total : evt.items.length;
       renderActivity();
     } else {
       void loadActivity();
@@ -1039,11 +1225,19 @@ function handleWsEvent(evt) {
 
   if (type === "vault:approval_request" && evt.approval) {
     enqueueApproval(evt.approval);
+    if (isVaultRedactionActive() && state.browserPreviewPollTimer) {
+      revokeBrowserPreviewUrl();
+      state.browserPreviewStatus = "redacted";
+      renderBrowserPreviewDom();
+    }
     return;
   }
 
   if (type === "vault:approval_resolved" && evt.approvalId) {
     removeApproval(evt.approvalId);
+    if (!isVaultRedactionActive() && state.browserPreviewPollTimer) {
+      void fetchBrowserPreviewOnce();
+    }
   }
 }
 
@@ -1150,10 +1344,51 @@ async function loadRoutines() {
   }
 }
 
+async function loadProfile() {
+  try {
+    const data = await apiFetch("/api/profile");
+    state.profile = data?.profile || null;
+    renderProfileCard(false);
+  } catch {
+    // Graceful fallback if older server
+    renderProfileCard(false);
+  }
+}
+
+async function loadSentinelSessions() {
+  try {
+    const data = await apiFetch("/api/sentinel/sessions");
+    state.sentinelSessions = Array.isArray(data?.sessions) ? data.sessions : [];
+    renderSentinelSessionsBanner();
+  } catch {
+    state.sentinelSessions = [];
+    renderSentinelSessionsBanner();
+  }
+}
+
+async function loadNotificationPreferences() {
+  try {
+    const data = await apiFetch("/api/notifications/preferences");
+    state.notificationPrefs = data?.preferences || null;
+    renderQuietHoursCard();
+  } catch {
+    renderQuietHoursCard();
+  }
+}
+
 async function loadMemories() {
   try {
-    const data = await apiFetch("/api/memories");
+    const params = new URLSearchParams();
+    params.set("limit", "200");
+    if (state.memorySearchQuery.trim()) {
+      params.set("q", state.memorySearchQuery.trim());
+    }
+    if (state.memoryFilter && state.memoryFilter !== "all") {
+      params.set("category", state.memoryFilter);
+    }
+    const data = await apiFetch(`/api/memories?${params.toString()}`);
     state.memories = Array.isArray(data?.memories) ? data.memories : [];
+    state.memoriesTotal = typeof data?.total === "number" ? data.total : state.memories.length;
     renderMemories();
   } catch (err) {
     showToast(`Mémoire : ${err.message}`, "err");
@@ -1162,11 +1397,86 @@ async function loadMemories() {
 
 async function loadActivity() {
   try {
-    const data = await apiFetch("/api/activity?limit=100");
+    const params = new URLSearchParams();
+    params.set("limit", "100");
+    if (state.activityCategoryFilter && state.activityCategoryFilter !== "all") {
+      params.set("category", state.activityCategoryFilter);
+    }
+    if (state.activityStatusFilter && state.activityStatusFilter !== "all") {
+      params.set("status", state.activityStatusFilter);
+    }
+    if (state.activitySearchQuery.trim()) {
+      params.set("q", state.activitySearchQuery.trim());
+    }
+    const data = await apiFetch(`/api/activity?${params.toString()}`);
     state.activity = Array.isArray(data?.items) ? data.items : [];
+    state.activityTotal = typeof data?.total === "number" ? data.total : state.activity.length;
     renderActivity();
   } catch (err) {
     showToast(`Activité : ${err.message}`, "err");
+  }
+}
+
+async function loadRoutineRuns(routineId) {
+  if (!routineId) return;
+  const prev = state.routineRunsById.get(routineId);
+  state.routineRunsById.set(routineId, {
+    loading: true,
+    error: "",
+    runs: prev?.runs || [],
+    stats: prev?.stats || null,
+  });
+  renderRoutines();
+  try {
+    const data = await apiFetch(`/api/routines/${encodeURIComponent(routineId)}/runs?limit=20`);
+    state.routineRunsById.set(routineId, {
+      loading: false,
+      error: "",
+      runs: Array.isArray(data?.runs) ? data.runs : [],
+      stats: data?.stats || { total: 0, alerts: 0, silent: 0 },
+    });
+  } catch (err) {
+    state.routineRunsById.set(routineId, {
+      loading: false,
+      error: err.message || "Impossible de charger l'historique.",
+      runs: prev?.runs || [],
+      stats: prev?.stats || null,
+    });
+  }
+  renderRoutines();
+}
+
+async function searchMessagesCrossThread(query) {
+  const trimmed = String(query || "").trim();
+  state.sidebarSearchQuery = trimmed;
+  const seq = ++state.sidebarSearchSeq;
+
+  const clearBtn = $("btn-clear-sidebar-search");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !trimmed);
+
+  if (!trimmed) {
+    state.sidebarSearchResults = [];
+    state.sidebarSearchLoading = false;
+    renderSidebarSearchResults();
+    return;
+  }
+
+  state.sidebarSearchLoading = true;
+  renderSidebarSearchResults();
+
+  try {
+    const data = await apiFetch(`/api/messages/search?q=${encodeURIComponent(trimmed)}&limit=20`);
+    if (seq !== state.sidebarSearchSeq) return;
+    state.sidebarSearchResults = Array.isArray(data?.results) ? data.results : [];
+  } catch (err) {
+    if (seq !== state.sidebarSearchSeq) return;
+    state.sidebarSearchResults = [];
+    showToast(`Recherche : ${err.message}`, "err");
+  } finally {
+    if (seq === state.sidebarSearchSeq) {
+      state.sidebarSearchLoading = false;
+      renderSidebarSearchResults();
+    }
   }
 }
 
@@ -1295,17 +1605,25 @@ function navigateTo(view, opts = {}) {
   closeMobileSidebar();
   updateTopbar();
 
+  if (valid !== "chat") {
+    stopBrowserPreviewPolling();
+  }
+
   if (valid === "chat") {
+    renderSentinelSessionsBanner();
     renderChat(false);
+    ensureBrowserPreviewPolling();
   } else if (valid === "connectors") {
     void loadConnectors();
     void loadChannels();
   } else if (valid === "routines") {
     void loadRoutines();
+    void loadNotificationPreferences();
   } else if (valid === "memory") {
     if (opts.subtab === "activity" || opts.subtab === "memories") {
       setMemorySubTab(opts.subtab);
     }
+    void loadProfile();
     void loadMemories();
     void loadActivity();
   } else if (valid === "files") {
@@ -1317,6 +1635,7 @@ function navigateTo(view, opts = {}) {
     void loadEngines();
     void loadHealth();
     void loadPairedDevices();
+    void loadNotificationPreferences();
     void refreshPermissionsUi();
   }
 }
@@ -1437,9 +1756,15 @@ function parseDeepLink(rawInput) {
   }
   if (head === "browser") return { kind: "view", view: "browser", canonicalHash: "#browser" };
   if (head === "routines" || head === "watchers") return { kind: "view", view: "routines", canonicalHash: "#routines" };
+  if (head === "quiet-hours") {
+    return { kind: "view", view: "routines", scrollTarget: "quiet-hours-section", canonicalHash: "#quiet-hours" };
+  }
   if (head === "extensions" || head === "connectors") return { kind: "view", view: "connectors", canonicalHash: "#extensions" };
   if (head === "channels") {
     return { kind: "view", view: "connectors", scrollTarget: "external-channels-section", canonicalHash: "#channels" };
+  }
+  if (head === "profile") {
+    return { kind: "view", view: "memory", subtab: "memories", scrollTarget: "profile-card-details", canonicalHash: "#profile" };
   }
   if (head === "memory") return { kind: "view", view: "memory", subtab: "memories", canonicalHash: "#memory" };
   if (head === "activity") return { kind: "view", view: "memory", subtab: "activity", canonicalHash: "#activity" };
@@ -1448,6 +1773,7 @@ function parseDeepLink(rawInput) {
   if (head === "permissions") {
     return { kind: "view", view: "settings", scrollTarget: "permissions-section", canonicalHash: "#permissions" };
   }
+  if (head === "voice") return { kind: "view", view: "chat", canonicalHash: "#chat" };
   if (head === "chat" || head === "home") return { kind: "view", view: "chat", canonicalHash: "#chat" };
   return null;
 }
@@ -1522,6 +1848,10 @@ async function handleDeepLink(rawTarget, opts = {}) {
       history.replaceState(null, "", parsed.canonicalHash);
     }
     if (parsed.scrollTarget) {
+      if (parsed.scrollTarget === "profile-card-details") {
+        const det = $("profile-card-details");
+        if (det) det.open = true;
+      }
       highlightSectionById(parsed.scrollTarget);
     }
     return true;
@@ -1635,17 +1965,70 @@ function renderThreadsList() {
     .join("");
 }
 
+function renderSidebarSearchResults() {
+  const resultsEl = $("sidebar-search-results");
+  const threadsEl = $("threads-list");
+  if (!resultsEl || !threadsEl) return;
+
+  const q = state.sidebarSearchQuery.trim();
+  if (!q) {
+    resultsEl.classList.add("hidden");
+    resultsEl.innerHTML = "";
+    threadsEl.classList.remove("hidden");
+    return;
+  }
+
+  threadsEl.classList.add("hidden");
+  resultsEl.classList.remove("hidden");
+
+  if (state.sidebarSearchLoading) {
+    resultsEl.innerHTML = `<div class="muted small" style="padding:10px 6px">Recherche dans tous les fils…</div>`;
+    return;
+  }
+
+  if (state.sidebarSearchResults.length === 0) {
+    resultsEl.innerHTML = `<div class="muted small" style="padding:10px 6px">Aucun message trouvé pour « ${escapeHtml(q)} ».</div>`;
+    return;
+  }
+
+  resultsEl.innerHTML = state.sidebarSearchResults
+    .map((r) => {
+      const tid = r.threadId || r.thread_id || "main";
+      const mid = r.messageId ?? r.message_id ?? "";
+      const threadTitle =
+        r.threadTitle ||
+        r.thread_title ||
+        state.threads.find((t) => t.id === tid)?.title ||
+        "Fil principal";
+      const roleLabel = r.role === "user" ? "Toi" : r.role === "routine" ? "Veille" : "Ruzu";
+      const created = r.createdAt || r.created_at;
+      const snippet = String(r.snippet || "").replace(/<\/?mark>/gi, "").replace(/<\/?b>/gi, "");
+      return (
+        `<button type="button" class="search-result-item" role="listitem" data-search-jump-thread="${escapeHtml(tid)}" data-search-jump-msg="${escapeHtml(String(mid))}">` +
+          `<div class="search-result-head">` +
+            `<span class="search-result-thread">${escapeHtml(threadTitle)}</span>` +
+            `<span class="muted">${escapeHtml(roleLabel)}${created ? ` · ${escapeHtml(formatDateTime(created))}` : ""}</span>` +
+          `</div>` +
+          `<div class="search-result-snippet">${escapeHtml(snippet)}</div>` +
+        `</button>`
+      );
+    })
+    .join("");
+}
+
 function syncThreadSelects() {
   const rtSelect = $("rt-thread");
+  const ertSelect = $("ert-thread");
   const fileSelect = $("files-thread-filter");
   const activeThreads = state.threads.filter((t) => t.status !== "archived");
 
-  if (rtSelect) {
-    const prev = rtSelect.value || "main";
-    rtSelect.innerHTML = activeThreads
+  for (const sel of [rtSelect, ertSelect]) {
+    if (!sel) continue;
+    const prev = sel.value || "main";
+    sel.innerHTML = activeThreads
       .map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.title)}${t.kind === "goal" ? " (Objectif)" : ""}</option>`)
       .join("");
-    if (activeThreads.some((t) => t.id === prev)) rtSelect.value = prev;
+    if (activeThreads.some((t) => t.id === prev)) sel.value = prev;
   }
 
   if (fileSelect) {
@@ -1660,6 +2043,9 @@ function syncThreadSelects() {
 }
 
 async function selectThread(threadId, opts = {}) {
+  if (state.activeThreadId !== threadId) {
+    stopBrowserPreviewPolling();
+  }
   state.activeThreadId = threadId;
   renderThreadsList();
   navigateTo("chat", { skipHash: true });
@@ -1671,6 +2057,20 @@ async function selectThread(threadId, opts = {}) {
   }
   try {
     await loadMessages(threadId);
+    if (opts.highlightMessageId) {
+      requestAnimationFrame(() => {
+        const targetEl = document.querySelector(
+          `#chat-messages [data-msg-id="${CSS.escape(String(opts.highlightMessageId))}"]`
+        );
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          targetEl.classList.remove("msg-highlight");
+          void targetEl.offsetWidth;
+          targetEl.classList.add("msg-highlight");
+          setTimeout(() => targetEl.classList.remove("msg-highlight"), 2000);
+        }
+      });
+    }
   } catch (err) {
     showToast(`Impossible de charger ce fil : ${err.message}`, "err");
   }
@@ -1853,6 +2253,12 @@ function renderChat(forceScrollBottom = false) {
   }
   container.innerHTML = parts.join("");
 
+  if (streaming) {
+    ensureBrowserPreviewPolling();
+  } else {
+    stopBrowserPreviewPolling();
+  }
+
   if (wasNearBottom) {
     requestAnimationFrame(() => {
       scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -1887,12 +2293,7 @@ function renderMessageHtml(msg) {
   const tools = Array.isArray(msg.tool_events) ? msg.tool_events : [];
   const toolsHtml =
     tools.length > 0
-      ? `<details class="tools-summary">` +
-          `<summary>✓ ${tools.length} action${tools.length > 1 ? "s" : ""} effectuée${tools.length > 1 ? "s" : ""}</summary>` +
-          `<ul class="tools-list">${tools
-            .map((t) => `<li><span class="status-dot ok"></span><span>${escapeHtml(humanToolAction(t, true))}</span></li>`)
-            .join("")}</ul>` +
-        `</details>`
+      ? renderToolsTimelineHtml(tools, { live: false, open: false })
       : "";
 
   const takeoverHtml = msg.takeover_requested
@@ -1942,49 +2343,457 @@ function renderMessageHtml(msg) {
   );
 }
 
+function normalizeToolStatus(tool) {
+  const raw = String(tool?.status || "").toLowerCase();
+  if (raw === "waiting_sentinel" || raw === "waiting_approval" || raw === "sentinel") {
+    return "waiting_sentinel";
+  }
+  if (raw === "running" || raw === "pending" || raw === "in_progress") {
+    return "running";
+  }
+  if (raw === "error" || raw === "failed" || raw === "denied" || raw === "blocked") {
+    return "error";
+  }
+  return "done";
+}
+
+function renderToolStepLi(tool) {
+  const st = normalizeToolStatus(tool);
+  const icon =
+    st === "waiting_sentinel"
+      ? "🛡️"
+      : st === "running"
+      ? "⏳"
+      : st === "error"
+      ? "✕"
+      : "✓";
+  const cls =
+    st === "waiting_sentinel"
+      ? "step-sentinel"
+      : st === "running"
+      ? "step-running"
+      : st === "error"
+      ? "step-error"
+      : "step-done";
+
+  const actionTitle = humanToolAction(tool, st === "done");
+  const rawSummary = String(tool?.summary || "").trim();
+  const showSummary = rawSummary && rawSummary.toLowerCase() !== actionTitle.toLowerCase();
+  const durRaw = tool?.durationMs ?? tool?.duration_ms ?? null;
+  const durText = formatDurationMs(durRaw);
+
+  return (
+    `<li class="timeline-step ${cls}">` +
+      `<div class="step-left">` +
+        `<span class="step-icon" aria-hidden="true">${icon}</span>` +
+        `<div class="step-body">` +
+          `<span class="step-title">${escapeHtml(actionTitle)}</span>` +
+          (showSummary ? `<span class="step-summary">${escapeHtml(rawSummary)}</span>` : "") +
+        `</div>` +
+      `</div>` +
+      (durText ? `<span class="step-duration">${escapeHtml(durText)}</span>` : "") +
+    `</li>`
+  );
+}
+
+function renderToolsTimelineHtml(tools, { live = false, open = false } = {}) {
+  if (!Array.isArray(tools) || tools.length === 0) return "";
+  const count = tools.length;
+  const hasWaiting = tools.some((t) => normalizeToolStatus(t) === "waiting_sentinel");
+  const hasRunning = tools.some((t) => normalizeToolStatus(t) === "running");
+  const totalMs = tools.reduce((acc, t) => {
+    const d = Number(t?.durationMs ?? t?.duration_ms ?? 0);
+    return Number.isFinite(d) && d > 0 ? acc + d : acc;
+  }, 0);
+  const totalText = totalMs > 0 ? ` · ${formatDurationMs(totalMs)}` : "";
+
+  let summaryText = "";
+  if (live) {
+    if (hasWaiting) {
+      summaryText = `🛡️ ${count} étape${count > 1 ? "s" : ""} · En attente Sentinel`;
+    } else if (hasRunning) {
+      summaryText = `⏳ ${count} étape${count > 1 ? "s" : ""} en cours…`;
+    } else {
+      summaryText = `✓ ${count} étape${count > 1 ? "s" : ""} effectuée${count > 1 ? "s" : ""}${totalText}`;
+    }
+  } else {
+    summaryText = `✓ ${count} étape${count > 1 ? "s" : ""} effectuée${count > 1 ? "s" : ""}${totalText}`;
+  }
+
+  return (
+    `<details class="live-timeline" data-live-timeline="${live ? "1" : "0"}" ${open ? "open" : ""}>` +
+      `<summary><span>${escapeHtml(summaryText)}</span></summary>` +
+      `<ul class="timeline-steps">${tools.map((t) => renderToolStepLi(t)).join("")}</ul>` +
+    `</details>`
+  );
+}
+
 function getLiveStatusLabel(tools) {
   if (!Array.isArray(tools) || tools.length === 0) return "Ruzu réfléchit…";
-  const running = [...tools]
-    .reverse()
-    .find((t) => /^(running|pending|in_progress)$/i.test(String(t.status || "")));
+  const waiting = [...tools].reverse().find((t) => normalizeToolStatus(t) === "waiting_sentinel");
+  if (waiting) return waiting.summary || "Validation Sentinel requise…";
+  const running = [...tools].reverse().find((t) => normalizeToolStatus(t) === "running");
   const target = running || tools[tools.length - 1];
-  return humanToolAction(target, false);
+  return target.summary || humanToolAction(target, false);
+}
+
+// --- Live Browser Mini-Preview (Authenticated fetch -> Blob -> ObjectURL) ---
+
+function isVaultRedactionActive() {
+  return state.pendingApprovals.length > 0;
+}
+
+function hasActiveBrowserTool(streaming) {
+  return Boolean(
+    streaming &&
+      Array.isArray(streaming.tools) &&
+      streaming.tools.some((t) => isBrowserToolName(t?.name))
+  );
+}
+
+function revokeBrowserPreviewUrl() {
+  if (state.browserPreviewBlobUrl) {
+    try {
+      URL.revokeObjectURL(state.browserPreviewBlobUrl);
+    } catch {}
+    state.browserPreviewBlobUrl = null;
+  }
+}
+
+function stopBrowserPreviewPolling({ clearUrl = true } = {}) {
+  if (state.browserPreviewPollTimer) {
+    clearInterval(state.browserPreviewPollTimer);
+    state.browserPreviewPollTimer = null;
+  }
+  state.browserPreviewInFlight = false;
+  state.browserPreviewStatus = "idle";
+  if (clearUrl) {
+    revokeBrowserPreviewUrl();
+  }
+}
+
+function renderBrowserPreviewDom() {
+  const frame = $("streaming-browser-preview-frame");
+  if (!frame) return;
+
+  const status = state.browserPreviewStatus;
+  if (status === "redacted") {
+    frame.innerHTML =
+      `<div class="browser-mini-redacted">` +
+        `<span style="font-size:1.35rem" aria-hidden="true">🛡️</span>` +
+        `<strong>Masqué · Coffre-fort actif</strong>` +
+        `<span>Capture suspendue pendant la saisie protégée de tes identifiants.</span>` +
+      `</div>`;
+    return;
+  }
+
+  if (status === "image" && state.browserPreviewBlobUrl) {
+    let img = frame.querySelector("img.browser-mini-img");
+    if (!img) {
+      frame.innerHTML = "";
+      img = document.createElement("img");
+      img.className = "browser-mini-img";
+      img.alt = "Aperçu en direct du navigateur de ta VM Ruzu";
+      frame.appendChild(img);
+    }
+    if (img.src !== state.browserPreviewBlobUrl) {
+      img.src = state.browserPreviewBlobUrl;
+    }
+    return;
+  }
+
+  if (status === "empty") {
+    frame.innerHTML = `<div class="browser-mini-empty"><span>Aucune page web active pour le moment.</span></div>`;
+    return;
+  }
+
+  if (status === "error") {
+    frame.innerHTML = `<div class="browser-mini-empty"><span>Aperçu du navigateur temporairement indisponible.</span></div>`;
+    return;
+  }
+
+  frame.innerHTML = `<div class="browser-mini-empty"><span>Capture en direct du navigateur VM…</span></div>`;
+}
+
+async function fetchBrowserPreviewOnce() {
+  if (state.browserPreviewInFlight) return;
+  const streaming = state.streamingByThread.get(state.activeThreadId);
+  if (state.currentView !== "chat" || !hasActiveBrowserTool(streaming)) {
+    stopBrowserPreviewPolling();
+    return;
+  }
+
+  if (isVaultRedactionActive()) {
+    revokeBrowserPreviewUrl();
+    state.browserPreviewStatus = "redacted";
+    renderBrowserPreviewDom();
+    return;
+  }
+
+  state.browserPreviewInFlight = true;
+  try {
+    const res = await fetch("/api/browser/screenshot", {
+      method: "GET",
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+
+    if (res.status === 401) {
+      stopBrowserPreviewPolling();
+      handleUnauthorized("Session expirée.");
+      return;
+    }
+
+    // Re-check stream is still active before updating DOM or creating ObjectURL
+    const currentStream = state.streamingByThread.get(state.activeThreadId);
+    if (state.currentView !== "chat" || !hasActiveBrowserTool(currentStream)) {
+      stopBrowserPreviewPolling();
+      return;
+    }
+
+    if (res.status === 423) {
+      revokeBrowserPreviewUrl();
+      state.browserPreviewStatus = "redacted";
+      renderBrowserPreviewDom();
+      return;
+    }
+
+    if (res.status === 204) {
+      revokeBrowserPreviewUrl();
+      state.browserPreviewStatus = "empty";
+      renderBrowserPreviewDom();
+      return;
+    }
+
+    if (!res.ok) {
+      state.browserPreviewStatus = "error";
+      renderBrowserPreviewDom();
+      return;
+    }
+
+    const blob = await res.blob();
+    // Final guard against race with chat:done
+    if (state.currentView !== "chat" || !hasActiveBrowserTool(state.streamingByThread.get(state.activeThreadId))) {
+      stopBrowserPreviewPolling();
+      return;
+    }
+
+    const nextUrl = URL.createObjectURL(blob);
+    const prevUrl = state.browserPreviewBlobUrl;
+    state.browserPreviewBlobUrl = nextUrl;
+    state.browserPreviewStatus = "image";
+    renderBrowserPreviewDom();
+    if (prevUrl) {
+      try {
+        URL.revokeObjectURL(prevUrl);
+      } catch {}
+    }
+  } catch {
+    if (state.browserPreviewStatus !== "image") {
+      state.browserPreviewStatus = "error";
+      renderBrowserPreviewDom();
+    }
+  } finally {
+    state.browserPreviewInFlight = false;
+  }
+}
+
+function ensureBrowserPreviewPolling() {
+  const streaming = state.streamingByThread.get(state.activeThreadId);
+  const active = state.currentView === "chat" && hasActiveBrowserTool(streaming);
+  if (!active) {
+    stopBrowserPreviewPolling();
+    return;
+  }
+  if (!state.browserPreviewPollTimer) {
+    state.browserPreviewStatus = state.browserPreviewBlobUrl ? "image" : "loading";
+    renderBrowserPreviewDom();
+    void fetchBrowserPreviewOnce();
+    state.browserPreviewPollTimer = setInterval(() => {
+      void fetchBrowserPreviewOnce();
+    }, 2500);
+  } else {
+    renderBrowserPreviewDom();
+  }
+}
+
+// --- Active Sentinel 30-min Sessions Banner ---
+
+function getSessionRemainingSeconds(session) {
+  if (session?.expiresAt) {
+    return Math.max(0, Math.ceil((Number(session.expiresAt) - Date.now()) / 1000));
+  }
+  return Math.max(0, Math.floor(Number(session?.remainingSeconds || 0)));
+}
+
+function renderSentinelSessionsBanner() {
+  const banner = $("sentinel-sessions-banner");
+  if (!banner) return;
+
+  const active = (state.sentinelSessions || []).filter((s) => getSessionRemainingSeconds(s) > 0);
+  state.sentinelSessions = active;
+
+  if (active.length === 0) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    if (state.sentinelSessionsTimer) {
+      clearInterval(state.sentinelSessionsTimer);
+      state.sentinelSessionsTimer = null;
+    }
+    return;
+  }
+
+  banner.classList.remove("hidden");
+  banner.innerHTML =
+    `<div class="sentinel-sessions-inner">` +
+      `<span class="sentinel-sessions-label"><span aria-hidden="true">🛡️</span><span>Autorisation Sentinel active (30 min)</span></span>` +
+      `<div class="sentinel-sessions-pills">${active
+        .map((s) => {
+          const cid = s.connectorId || s.connector_id || "";
+          const name = s.displayName || s.display_name || cid;
+          const rem = getSessionRemainingSeconds(s);
+          return (
+            `<span class="sentinel-session-pill">` +
+              `<strong>${escapeHtml(name)}</strong>` +
+              `<span class="sentinel-session-timer" data-sentinel-timer="${escapeHtml(cid)}">${escapeHtml(formatCountdownSeconds(rem))}</span>` +
+              `<button type="button" class="sentinel-revoke-btn" data-revoke-sentinel-session="${escapeHtml(cid)}">Révoquer</button>` +
+            `</span>`
+          );
+        })
+        .join("")}</div>` +
+    `</div>`;
+
+  if (!state.sentinelSessionsTimer) {
+    state.sentinelSessionsTimer = setInterval(() => {
+      let anyExpired = false;
+      for (const s of state.sentinelSessions) {
+        const cid = s.connectorId || s.connector_id || "";
+        const rem = getSessionRemainingSeconds(s);
+        if (rem <= 0) {
+          anyExpired = true;
+        } else {
+          const el = document.querySelector(
+            `#sentinel-sessions-banner [data-sentinel-timer="${CSS.escape(cid)}"]`
+          );
+          if (el) el.textContent = formatCountdownSeconds(rem);
+        }
+      }
+      if (anyExpired) {
+        renderSentinelSessionsBanner();
+      }
+    }, 1000);
+  }
+}
+
+async function revokeSentinelSession(connectorId, btn) {
+  if (!connectorId) return;
+  if (btn) btn.disabled = true;
+  try {
+    const data = await apiFetch(`/api/sentinel/sessions/${encodeURIComponent(connectorId)}`, {
+      method: "DELETE",
+    });
+    state.sentinelSessions = Array.isArray(data?.sessions)
+      ? data.sessions
+      : state.sentinelSessions.filter((s) => (s.connectorId || s.connector_id) !== connectorId);
+    renderSentinelSessionsBanner();
+    showToast("Session Sentinel révoquée.", "positive");
+  } catch (err) {
+    showToast(`Révocation impossible : ${err.message}`, "err");
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderStreamingHtml(streaming) {
   const statusLabel = getLiveStatusLabel(streaming.tools);
+  const timelineHtml = renderToolsTimelineHtml(streaming.tools, {
+    live: true,
+    open: state.streamingTimelineOpen,
+  });
+  const showBrowserPreview = hasActiveBrowserTool(streaming);
   const thoughtHtml = streaming.thought?.trim()
-    ? `<details class="thought-box"><summary>Réflexion en cours</summary><pre>${escapeHtml(streaming.thought.trim())}</pre></details>`
+    ? `<details class="thought-box" data-streaming-thought="1" ${state.streamingThoughtOpen ? "open" : ""}><summary>Réflexion en cours</summary><pre>${escapeHtml(streaming.thought.trim())}</pre></details>`
     : "";
   const textHtml = streaming.text
     ? `<div class="md-prose">${renderSafeMarkdown(streaming.text)}</div>`
     : "";
+
   return (
     `<div id="streaming-card" class="streaming-card">` +
       `<div class="thinking-header">` +
         bareHouseMascotSvg(26, true) +
-        `<span class="thinking-label">${escapeHtml(statusLabel)}</span>` +
+        `<span id="streaming-header-label" class="thinking-label">${escapeHtml(statusLabel)}</span>` +
       `</div>` +
-      thoughtHtml +
-      textHtml +
+      `<div id="streaming-timeline-slot">${timelineHtml}</div>` +
+      `<div id="streaming-browser-preview-wrap" class="browser-mini-preview ${showBrowserPreview ? "" : "hidden"}">` +
+        `<div class="browser-mini-head">` +
+          `<span class="browser-mini-title"><span class="status-dot ok"></span><span>Navigateur VM en direct</span></span>` +
+          `<div class="row-xs">` +
+            `<button type="button" class="btn btn-secondary btn-sm" data-refresh-browser-preview="1" title="Actualiser l'aperçu">↻</button>` +
+            `<button type="button" class="btn btn-seal btn-sm" data-open-browser="1">Prendre la main</button>` +
+          `</div>` +
+        `</div>` +
+        `<div id="streaming-browser-preview-frame" class="browser-mini-frame"></div>` +
+      `</div>` +
+      `<div id="streaming-thought-slot">${thoughtHtml}</div>` +
+      `<div id="streaming-prose-slot">${textHtml}</div>` +
     `</div>`
   );
 }
 
-function updateStreamingCardDom() {
+function updateStreamingCardDom(changed = "all") {
   const streaming = state.streamingByThread.get(state.activeThreadId);
   const existing = $("streaming-card");
   if (!streaming) {
+    stopBrowserPreviewPolling();
     renderChat();
     return;
   }
   if (!existing) {
     renderChat(true);
+    ensureBrowserPreviewPolling();
     return;
   }
   const scrollEl = $("chat-scroll");
   const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 150;
-  existing.outerHTML = renderStreamingHtml(streaming);
+
+  if (changed === "all" || changed === "tool") {
+    const labelEl = $("streaming-header-label");
+    if (labelEl) labelEl.textContent = getLiveStatusLabel(streaming.tools);
+
+    const timelineSlot = $("streaming-timeline-slot");
+    if (timelineSlot) {
+      timelineSlot.innerHTML = renderToolsTimelineHtml(streaming.tools, {
+        live: true,
+        open: state.streamingTimelineOpen,
+      });
+    }
+
+    const previewWrap = $("streaming-browser-preview-wrap");
+    const showBrowserPreview = hasActiveBrowserTool(streaming);
+    if (previewWrap) {
+      previewWrap.classList.toggle("hidden", !showBrowserPreview);
+    }
+    ensureBrowserPreviewPolling();
+  }
+
+  if (changed === "all" || changed === "thought") {
+    const thoughtSlot = $("streaming-thought-slot");
+    if (thoughtSlot) {
+      thoughtSlot.innerHTML = streaming.thought?.trim()
+        ? `<details class="thought-box" data-streaming-thought="1" ${state.streamingThoughtOpen ? "open" : ""}><summary>Réflexion en cours</summary><pre>${escapeHtml(streaming.thought.trim())}</pre></details>`
+        : "";
+    }
+  }
+
+  if (changed === "all" || changed === "delta") {
+    const proseSlot = $("streaming-prose-slot");
+    if (proseSlot) {
+      proseSlot.innerHTML = streaming.text
+        ? `<div class="md-prose">${renderSafeMarkdown(streaming.text)}</div>`
+        : "";
+    }
+  }
+
   if (nearBottom) {
     scrollEl.scrollTop = scrollEl.scrollHeight;
   }
@@ -2070,6 +2879,7 @@ async function cancelGeneration() {
   try {
     await apiFetch("/api/cancel", { method: "POST" });
     state.streamingByThread.delete(state.activeThreadId);
+    stopBrowserPreviewPolling();
     renderChat();
     syncComposerState();
     showToast("Génération interrompue.");
@@ -2926,6 +3736,191 @@ function renderRoutinePresets() {
     .join("");
 }
 
+function pad2(n) {
+  return String(Math.max(0, Math.floor(Number(n) || 0))).padStart(2, "0");
+}
+
+function formatHm(hour, minute) {
+  return `${pad2(hour)}:${pad2(minute)}`;
+}
+
+function parseHm(str, fallbackHour, fallbackMinute) {
+  const m = String(str || "").match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return { hour: fallbackHour, minute: fallbackMinute };
+  const hour = Math.min(23, Math.max(0, Number(m[1])));
+  const minute = Math.min(59, Math.max(0, Number(m[2])));
+  return { hour, minute };
+}
+
+function renderQuietHoursCard() {
+  const p = state.notificationPrefs || {
+    enabled: false,
+    startHour: 22,
+    startMinute: 30,
+    endHour: 7,
+    endMinute: 30,
+    timezone: "Europe/Paris",
+    allowSentinelUrgent: true,
+    digestPendingCount: 0,
+  };
+
+  const enabled = Boolean(p.enabled);
+  const startStr = formatHm(p.startHour ?? 22, p.startMinute ?? 30);
+  const endStr = formatHm(p.endHour ?? 7, p.endMinute ?? 30);
+  const tz = p.timezone || "Europe/Paris";
+  const allowSentinel = p.allowSentinelUrgent !== false;
+  const pending = Math.max(0, Number(p.digestPendingCount || 0));
+
+  const qhEnabled = $("qh-enabled");
+  const qhStart = $("qh-start");
+  const qhEnd = $("qh-end");
+  const qhTz = $("qh-timezone");
+  const qhAllow = $("qh-allow-sentinel");
+  const qhStatus = $("qh-status-badge");
+  const qhDigest = $("qh-digest-badge");
+
+  if (qhEnabled) qhEnabled.checked = enabled;
+  if (qhStart && document.activeElement !== qhStart) qhStart.value = startStr;
+  if (qhEnd && document.activeElement !== qhEnd) qhEnd.value = endStr;
+  if (qhTz && document.activeElement !== qhTz) qhTz.value = tz;
+  if (qhAllow) qhAllow.checked = allowSentinel;
+
+  if (qhStatus) {
+    qhStatus.textContent = enabled ? `Actif · ${startStr} → ${endStr}` : "Désactivé";
+    qhStatus.className = `pill-badge ${enabled ? "positive" : ""}`;
+  }
+  if (qhDigest) {
+    if (pending > 0) {
+      qhDigest.textContent = `${pending} alerte${pending > 1 ? "s" : ""} en attente de digest`;
+      qhDigest.className = "pill-badge accent";
+      qhDigest.classList.remove("hidden");
+    } else if (enabled) {
+      qhDigest.textContent = "Aucun digest en attente";
+      qhDigest.className = "pill-badge";
+      qhDigest.classList.remove("hidden");
+    } else {
+      qhDigest.classList.add("hidden");
+    }
+  }
+
+  // Sync compact summary in Settings view
+  const setBadge = $("settings-qh-badge");
+  const setSummary = $("settings-qh-summary");
+  if (setBadge) {
+    setBadge.textContent = enabled ? `${startStr}–${endStr}` : "Désactivé";
+    setBadge.className = `pill-badge ${enabled ? "positive" : ""}`;
+  }
+  if (setSummary) {
+    setSummary.textContent = enabled
+      ? `Actif (${startStr} → ${endStr}, ${tz})${pending > 0 ? ` · ${pending} en attente de digest` : ""}.`
+      : "Mets en pause les alertes nocturnes et reçois un seul résumé au réveil.";
+  }
+}
+
+async function saveQuietHours() {
+  const start = parseHm($("qh-start")?.value, 22, 30);
+  const end = parseHm($("qh-end")?.value, 7, 30);
+  const body = {
+    enabled: Boolean($("qh-enabled")?.checked),
+    startHour: start.hour,
+    startMinute: start.minute,
+    endHour: end.hour,
+    endMinute: end.minute,
+    timezone: ($("qh-timezone")?.value || "Europe/Paris").trim() || "Europe/Paris",
+    allowSentinelUrgent: Boolean($("qh-allow-sentinel")?.checked),
+  };
+
+  const btn = $("btn-save-quiet-hours");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await apiFetch("/api/notifications/preferences", {
+      method: "PATCH",
+      body,
+    });
+    state.notificationPrefs = data?.preferences || { ...body, digestPendingCount: state.notificationPrefs?.digestPendingCount || 0 };
+    renderQuietHoursCard();
+    showToast(body.enabled ? "Heures calmes enregistrées." : "Heures calmes désactivées.", "positive");
+  } catch (err) {
+    showToast(`Heures calmes : ${err.message}`, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderRoutineRunsSectionHtml(routineId) {
+  const entry = state.routineRunsById.get(routineId);
+  const isOpen = state.openRoutineRuns.has(routineId);
+
+  let summaryStatsHtml = "";
+  if (entry?.stats) {
+    const s = entry.stats;
+    summaryStatsHtml =
+      `<span class="row-xs">` +
+        `<span class="pill-badge">${Number(s.total || 0)} total</span>` +
+        `<span class="pill-badge positive">${Number(s.alerts || 0)} alerte${Number(s.alerts || 0) > 1 ? "s" : ""}</span>` +
+        `<span class="pill-badge">${Number(s.silent || 0)} silencieuse${Number(s.silent || 0) > 1 ? "s" : ""}</span>` +
+      `</span>`;
+  }
+
+  let bodyHtml = "";
+  if (!entry || (entry.loading && (!entry.runs || entry.runs.length === 0))) {
+    bodyHtml = `<p class="muted small" style="margin:0">Chargement de l'historique…</p>`;
+  } else if (entry.error) {
+    bodyHtml = `<div class="alert-error">${escapeHtml(entry.error)}</div>`;
+  } else {
+    const stats = entry.stats || { total: 0, alerts: 0, silent: 0 };
+    const runs = Array.isArray(entry.runs) ? entry.runs : [];
+    const statsBar =
+      `<div class="routine-runs-stats">` +
+        `<div class="row-xs">` +
+          `<span class="pill-badge">Total : ${Number(stats.total || 0)}</span>` +
+          `<span class="pill-badge positive">Alertes : ${Number(stats.alerts || 0)}</span>` +
+          `<span class="pill-badge">Silencieuses : ${Number(stats.silent || 0)}</span>` +
+        `</div>` +
+        `<button type="button" class="btn-tiny" data-refresh-routine-runs="${escapeHtml(routineId)}">${entry.loading ? "…" : "Actualiser"}</button>` +
+      `</div>`;
+
+    if (runs.length === 0) {
+      bodyHtml = `${statsBar}<p class="muted small" style="margin:0">Aucune vérification enregistrée pour l'instant.</p>`;
+    } else {
+      const itemsHtml = runs
+        .map((run) => {
+          const suppressed = Boolean(run.suppressed);
+          const status = String(run.status || (suppressed ? "silent" : "ok")).toLowerCase();
+          const stBadge =
+            status === "error"
+              ? `<span class="pill-badge err">Erreur</span>`
+              : suppressed || status === "silent"
+              ? `<span class="pill-badge">Silencieux</span>`
+              : `<span class="pill-badge positive">Alerte</span>`;
+          const durText = formatDurationMs(run.durationMs ?? run.duration_ms);
+          const ts = run.createdAt ?? run.created_at;
+          return (
+            `<div class="routine-run-item">` +
+              `<div style="min-width:0;flex:1">` +
+                `<div class="row-xs">` +
+                  stBadge +
+                  (durText ? `<span class="step-duration">${escapeHtml(durText)}</span>` : "") +
+                `</div>` +
+                (run.summary ? `<p class="routine-run-summary">${escapeHtml(run.summary)}</p>` : "") +
+              `</div>` +
+              `<span class="muted small" style="white-space:nowrap">${escapeHtml(formatDateTime(ts))}</span>` +
+            `</div>`
+          );
+        })
+        .join("");
+      bodyHtml = `${statsBar}<div class="routine-runs-list">${itemsHtml}</div>`;
+    }
+  }
+
+  return (
+    `<details class="routine-runs-details" data-routine-runs-details="${escapeHtml(routineId)}" ${isOpen ? "open" : ""}>` +
+      `<summary><span>Historique des vérifications</span>${summaryStatsHtml}</summary>` +
+      `<div class="routine-runs-body">${bodyHtml}</div>` +
+    `</details>`
+  );
+}
+
 function renderRoutines() {
   const list = $("routines-list");
   if (!list) return;
@@ -2949,42 +3944,182 @@ function renderRoutines() {
           ? `<span class="pill-badge positive">Veille silencieuse</span>`
           : `<span class="pill-badge">Récurrent</span>`;
 
+      const rawLastStatus = r.last_status ?? r.lastStatus ?? "";
+      const rawLastRunAt = r.last_run_at ?? r.lastRunAt ?? null;
       const lastStatus =
-        r.last_status === "silent"
+        rawLastStatus === "silent"
           ? "Dernier contrôle : rien à signaler"
-          : r.last_status === "ok"
+          : rawLastStatus === "ok"
           ? "Dernière exécution : OK"
-          : r.last_status
-          ? `Statut : ${r.last_status}`
+          : rawLastStatus
+          ? `Statut : ${rawLastStatus}`
           : "Jamais exécutée";
 
       return (
-        `<article class="routine-row">` +
-          `<div class="routine-main">` +
+        `<article class="routine-row routine-card-v2">` +
+          `<div class="routine-top-row">` +
+            `<div class="routine-main">` +
+              `<div class="row-sm">` +
+                `<strong>${escapeHtml(r.name)}</strong>` +
+                badge +
+                `<span class="pill-badge">${escapeHtml(describeSchedule(r))}</span>` +
+              `</div>` +
+              `<p class="routine-prompt">${escapeHtml(r.prompt)}</p>` +
+              `<div class="routine-meta">` +
+                `<span>Fil : ${escapeHtml(threadTitle)}</span>` +
+                `<span>·</span>` +
+                `<span>${escapeHtml(lastStatus)}${rawLastRunAt ? ` (${escapeHtml(formatDateTime(rawLastRunAt))})` : ""}</span>` +
+              `</div>` +
+            `</div>` +
             `<div class="row-sm">` +
-              `<strong>${escapeHtml(r.name)}</strong>` +
-              badge +
-              `<span class="pill-badge">${escapeHtml(describeSchedule(r))}</span>` +
-            `</div>` +
-            `<p class="routine-prompt">${escapeHtml(r.prompt)}</p>` +
-            `<div class="routine-meta">` +
-              `<span>Fil : ${escapeHtml(threadTitle)}</span>` +
-              `<span>·</span>` +
-              `<span>${escapeHtml(lastStatus)}${r.last_run_at ? ` (${escapeHtml(formatDateTime(r.last_run_at))})` : ""}</span>` +
+              `<label class="switch" title="Activer / mettre en pause">` +
+                `<input type="checkbox" data-toggle-routine="${escapeHtml(r.id)}" ${r.enabled ? "checked" : ""} />` +
+                `<span class="slider"></span>` +
+              `</label>` +
+              `<button type="button" class="btn btn-secondary btn-sm" data-edit-routine="${escapeHtml(r.id)}">Modifier</button>` +
+              `<button type="button" class="btn btn-secondary btn-sm" data-run-routine="${escapeHtml(r.id)}">Exécuter</button>` +
+              `<button type="button" class="btn btn-danger btn-sm" data-delete-routine="${escapeHtml(r.id)}">Supprimer</button>` +
             `</div>` +
           `</div>` +
-          `<div class="row-sm">` +
-            `<label class="switch" title="Activer / mettre en pause">` +
-              `<input type="checkbox" data-toggle-routine="${escapeHtml(r.id)}" ${r.enabled ? "checked" : ""} />` +
-              `<span class="slider"></span>` +
-            `</label>` +
-            `<button type="button" class="btn btn-secondary btn-sm" data-run-routine="${escapeHtml(r.id)}">Exécuter</button>` +
-            `<button type="button" class="btn btn-danger btn-sm" data-delete-routine="${escapeHtml(r.id)}">Supprimer</button>` +
+          `<div class="routine-snooze-row">` +
+            `<span class="routine-snooze-label">⏱ Reporter :</span>` +
+            `<button type="button" class="chip" data-snooze-routine="${escapeHtml(r.id)}" data-snooze-mode="15">+15 min</button>` +
+            `<button type="button" class="chip" data-snooze-routine="${escapeHtml(r.id)}" data-snooze-mode="60">+1 h</button>` +
+            `<button type="button" class="chip" data-snooze-routine="${escapeHtml(r.id)}" data-snooze-mode="tomorrow">Demain 9h</button>` +
           `</div>` +
+          renderRoutineRunsSectionHtml(r.id) +
         `</article>`
       );
     })
     .join("");
+}
+
+function setEditRoutineKind(kind) {
+  state.editRoutineKind = kind;
+  $("edit-routine-kind-segmented")?.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.eround === kind);
+  });
+  const isOnce = kind === "once";
+  $("ert-cron-group")?.classList.toggle("hidden", isOnce);
+  $("ert-once-group")?.classList.toggle("hidden", !isOnce);
+  $("ert-silent-row")?.classList.toggle("hidden", isOnce);
+  if (kind === "watcher" && $("ert-silent")) {
+    $("ert-silent").checked = true;
+  } else if (kind === "once" && $("ert-run-at") && !$("ert-run-at").value) {
+    $("ert-run-at").value = toDatetimeLocalValue(new Date(Date.now() + 60 * 60_000));
+  }
+}
+
+function openRoutineEditModal(routine) {
+  if (!routine) return;
+  syncThreadSelects();
+  state.editingRoutineId = routine.id;
+  const kind = routine.kind || "recurring";
+  const silent = Boolean(routine.notify_only_if_relevant ?? routine.notifyOnlyIfRelevant);
+  const tid = routine.thread_id || routine.threadId || "main";
+  const runAt = routine.run_at ?? routine.runAt ?? null;
+
+  $("ert-name").value = routine.name || "";
+  $("ert-prompt").value = routine.prompt || "";
+  $("ert-cron").value = routine.cron || "*/15 * * * *";
+  $("ert-run-at").value = runAt ? toDatetimeLocalValue(new Date(runAt)) : "";
+  $("ert-silent").checked = silent;
+  $("ert-enabled").checked = Boolean(routine.enabled);
+  const thrSelect = $("ert-thread");
+  if (thrSelect && Array.from(thrSelect.options).some((o) => o.value === tid)) {
+    thrSelect.value = tid;
+  }
+
+  setEditRoutineKind(kind);
+  $("routine-edit-modal").classList.remove("hidden");
+  setTimeout(() => $("ert-name")?.focus(), 40);
+}
+
+function closeRoutineEditModal() {
+  $("routine-edit-modal")?.classList.add("hidden");
+  state.editingRoutineId = null;
+}
+
+async function submitRoutineEditModal(e) {
+  e.preventDefault();
+  if (!state.editingRoutineId) return;
+  const kind = state.editRoutineKind;
+  const name = $("ert-name").value.trim();
+  const prompt = $("ert-prompt").value.trim();
+  if (!name || !prompt) return;
+
+  const payload = {
+    name,
+    kind,
+    prompt,
+    threadId: $("ert-thread").value || "main",
+    enabled: Boolean($("ert-enabled").checked),
+  };
+
+  if (kind === "once") {
+    const dtVal = $("ert-run-at").value;
+    const ms = dtVal ? new Date(dtVal).getTime() : NaN;
+    if (!Number.isFinite(ms)) {
+      showToast("Choisis une date et une heure valides.", "err");
+      return;
+    }
+    payload.runAt = ms;
+    payload.notifyOnlyIfRelevant = false;
+  } else {
+    payload.cron = $("ert-cron").value.trim();
+    payload.notifyOnlyIfRelevant = Boolean($("ert-silent").checked);
+  }
+
+  const btn = $("btn-submit-routine-edit");
+  btn.disabled = true;
+  try {
+    const data = await apiFetch(`/api/routines/${encodeURIComponent(state.editingRoutineId)}`, {
+      method: "PATCH",
+      body: payload,
+    });
+    if (Array.isArray(data?.routines)) {
+      state.routines = data.routines;
+      renderRoutines();
+      updateNavBadges();
+    } else {
+      await loadRoutines();
+    }
+    closeRoutineEditModal();
+    showToast("Routine mise à jour.", "positive");
+  } catch (err) {
+    showToast(err.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function snoozeRoutine(routineId, mode, btn) {
+  if (!routineId) return;
+  if (btn) btn.disabled = true;
+  const body =
+    mode === "tomorrow"
+      ? { untilTomorrowMorning: true }
+      : { minutes: Number(mode) || 15 };
+  try {
+    const data = await apiFetch(`/api/routines/${encodeURIComponent(routineId)}/snooze`, {
+      method: "POST",
+      body,
+    });
+    if (Array.isArray(data?.routines)) {
+      state.routines = data.routines;
+      renderRoutines();
+      updateNavBadges();
+    } else {
+      await loadRoutines();
+    }
+    const label =
+      mode === "tomorrow" ? "demain à 9h00" : mode === "60" ? "+1 heure" : "+15 min";
+    showToast(`Rappel reporté (${label}).`, "positive");
+  } catch (err) {
+    showToast(`Report impossible : ${err.message}`, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function setRoutineFormKind(kind) {
@@ -3023,74 +4158,331 @@ function applyDelayPreset(preset) {
 }
 
 // ============================================================================
-// Memory & Activity View
+// Memory & Activity View (Profile & Style, FTS5 Search, Pin/Edit, Consolidate,
+// Export/Import, Audit Trail v2 + CSV Export + Thread Jump)
 // ============================================================================
+
+function renderProfileCard(forceInputs = false) {
+  const p = state.profile || {};
+  const displayName = String(p.displayName || "").trim();
+  const tone = String(p.tone || "").trim();
+  const language = String(p.language || "fr").trim() || "fr";
+  const timezone = String(p.timezone || "Europe/Paris").trim() || "Europe/Paris";
+  const emailSignature = String(p.emailSignature || "");
+  const workContext = String(p.workContext || "");
+  const preferencesSummary = String(p.preferencesSummary || "");
+  const updatedAt = p.updatedAt || null;
+
+  const isConfigured = Boolean(
+    displayName || tone || emailSignature.trim() || workContext.trim() || preferencesSummary.trim()
+  );
+
+  const previewEl = $("profile-summary-preview");
+  const statusPill = $("profile-status-pill");
+  const updatedEl = $("profile-updated-at");
+
+  if (statusPill) {
+    statusPill.textContent = isConfigured ? "Configuré" : "Non configuré";
+    statusPill.className = `pill-badge ${isConfigured ? "positive" : ""}`;
+  }
+  if (previewEl) {
+    const bits = [displayName, tone, timezone].filter(Boolean);
+    previewEl.textContent = isConfigured
+      ? bits.join(" · ")
+      : "Personnalise le ton, la langue, ta signature et ton contexte pro.";
+  }
+  if (updatedEl) {
+    updatedEl.textContent = updatedAt ? `Mis à jour le ${formatDateTime(updatedAt)}` : "";
+  }
+
+  const form = $("profile-form");
+  if (!form) return;
+  const userEditing = !forceInputs && form.contains(document.activeElement);
+  if (userEditing) return;
+
+  if ($("prof-display-name")) $("prof-display-name").value = displayName;
+  if ($("prof-tone")) $("prof-tone").value = tone;
+  if ($("prof-timezone")) $("prof-timezone").value = timezone;
+  if ($("prof-email-signature")) $("prof-email-signature").value = emailSignature;
+  if ($("prof-work-context")) $("prof-work-context").value = workContext;
+  if ($("prof-preferences-summary")) $("prof-preferences-summary").value = preferencesSummary;
+
+  const langSel = $("prof-language");
+  if (langSel) {
+    if (!Array.from(langSel.options).some((o) => o.value === language)) {
+      const opt = document.createElement("option");
+      opt.value = language;
+      opt.textContent = language;
+      langSel.appendChild(opt);
+    }
+    langSel.value = language;
+  }
+}
+
+async function saveProfile(e) {
+  e.preventDefault();
+  const btn = $("btn-save-profile");
+  if (btn) btn.disabled = true;
+  try {
+    const payload = {
+      displayName: ($("prof-display-name")?.value || "").trim(),
+      tone: ($("prof-tone")?.value || "").trim(),
+      language: ($("prof-language")?.value || "fr").trim() || "fr",
+      timezone: ($("prof-timezone")?.value || "Europe/Paris").trim() || "Europe/Paris",
+      emailSignature: $("prof-email-signature")?.value || "",
+      workContext: $("prof-work-context")?.value || "",
+      preferencesSummary: $("prof-preferences-summary")?.value || "",
+    };
+    const data = await apiFetch("/api/profile", {
+      method: "PATCH",
+      body: payload,
+    });
+    state.profile = data?.profile || { ...payload, updatedAt: Date.now() };
+    renderProfileCard(true);
+    showToast("Profil & style enregistrés sur ta VM.", "positive");
+  } catch (err) {
+    showToast(`Profil : ${err.message}`, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 
 function renderMemories() {
   const list = $("memories-list");
   const countEl = $("count-memories");
-  if (countEl) countEl.textContent = String(state.memories.length);
+  const totalDisplay = state.memoriesTotal || state.memories.length;
+  if (countEl) {
+    countEl.textContent =
+      totalDisplay > state.memories.length
+        ? `${state.memories.length}/${totalDisplay}`
+        : String(state.memories.length);
+  }
   if (!list) return;
 
-  const filtered =
-    state.memoryFilter === "all"
-      ? state.memories
-      : state.memories.filter((m) => m.category === state.memoryFilter);
+  const items = state.memories;
 
-  if (filtered.length === 0) {
-    list.innerHTML = `<div class="empty-box">Aucun souvenir dans cette catégorie. Ajoute-en un ci-dessus ou demande à Ruzu de retenir tes préférences.</div>`;
+  if (items.length === 0) {
+    const emptyMsg = state.memorySearchQuery.trim()
+      ? `Aucun souvenir trouvé pour « ${escapeHtml(state.memorySearchQuery.trim())} ».`
+      : "Aucun souvenir dans cette catégorie. Ajoute-en un ci-dessus ou demande à Ruzu de retenir tes préférences.";
+    list.innerHTML = `<div class="empty-box">${emptyMsg}</div>`;
     return;
   }
 
-  list.innerHTML = filtered
+  list.innerHTML = items
     .map((m) => {
+      const isPinned = Boolean(m.pinned);
+      const isEditing = state.editingMemoryId === m.id;
       const catLabel = MEMORY_CATEGORY_LABELS[m.category] || m.category || "Fait";
+
+      if (isEditing) {
+        const catOptions = Object.entries(MEMORY_CATEGORY_LABELS)
+          .map(
+            ([val, lbl]) =>
+              `<option value="${escapeHtml(val)}" ${m.category === val ? "selected" : ""}>${escapeHtml(lbl)}</option>`
+          )
+          .join("");
+        return (
+          `<article class="memory-row ${isPinned ? "pinned" : ""}">` +
+            `<form class="memory-inline-edit" data-memory-edit-form="${escapeHtml(m.id)}">` +
+              `<textarea name="content" rows="2" maxlength="600" required>${escapeHtml(m.content || "")}</textarea>` +
+              `<div class="memory-inline-edit-row">` +
+                `<div class="row-sm">` +
+                  `<select name="category" class="select-sm">${catOptions}</select>` +
+                  `<label class="checkbox-label"><input type="checkbox" name="pinned" ${isPinned ? "checked" : ""} /><span>Épingler</span></label>` +
+                `</div>` +
+                `<div class="row-xs">` +
+                  `<button type="button" class="btn btn-secondary btn-sm" data-cancel-edit-memory="1">Annuler</button>` +
+                  `<button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>` +
+                `</div>` +
+              `</div>` +
+            `</form>` +
+          `</article>`
+        );
+      }
+
       return (
-        `<article class="memory-row">` +
+        `<article class="memory-row ${isPinned ? "pinned" : ""}">` +
           `<div class="routine-main">` +
             `<div class="row-sm">` +
+              (isPinned ? `<span class="pill-badge accent">📌 Épinglé</span>` : "") +
               `<span class="pill-badge positive">${escapeHtml(catLabel)}</span>` +
-              `<span class="pill-badge">${m.source === "user" ? "Ajouté par toi" : "Appris par Ruzu"}</span>` +
+              `<span class="pill-badge">${m.source === "user" ? "Ajouté par toi" : m.source === "import" ? "Importé" : "Appris par Ruzu"}</span>` +
               `<span class="muted small">${escapeHtml(formatDateTime(m.updatedAt || m.createdAt))}</span>` +
             `</div>` +
             `<div style="margin-top:4px">${escapeHtml(m.content)}</div>` +
           `</div>` +
-          `<button type="button" class="btn btn-danger btn-sm" data-delete-memory="${escapeHtml(m.id)}">Oublier</button>` +
+          `<div class="memory-actions">` +
+            `<button type="button" class="btn ${isPinned ? "btn-positive" : "btn-secondary"} btn-sm" data-pin-memory="${escapeHtml(m.id)}" data-pinned="${isPinned ? "1" : "0"}" title="${isPinned ? "Désépingler" : "Épingler en priorité"}">${isPinned ? "📌 Épinglé" : "☆ Épingler"}</button>` +
+            `<button type="button" class="btn btn-secondary btn-sm" data-edit-memory="${escapeHtml(m.id)}">Modifier</button>` +
+            `<button type="button" class="btn btn-danger btn-sm" data-delete-memory="${escapeHtml(m.id)}">Oublier</button>` +
+          `</div>` +
         `</article>`
       );
     })
     .join("");
 }
 
+async function consolidateMemories() {
+  const btn = $("btn-consolidate-memories");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await apiFetch("/api/memories/consolidate", { method: "POST" });
+    const merged = Number(data?.mergedCount || 0);
+    if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+      await loadMemories();
+    } else if (Array.isArray(data?.memories)) {
+      state.memories = data.memories;
+      state.memoriesTotal = data.memories.length;
+      renderMemories();
+    } else {
+      await loadMemories();
+    }
+    showToast(
+      merged > 0
+        ? `${merged} souvenir${merged > 1 ? "s" : ""} fusionné${merged > 1 ? "s" : ""} / dédupliqué${merged > 1 ? "s" : ""}.`
+        : "Mémoire déjà propre : aucun doublon détecté.",
+      "positive"
+    );
+  } catch (err) {
+    showToast(`Consolidation : ${err.message}`, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function exportMemories(format) {
+  const cleanFmt = format === "md" ? "md" : "json";
+  try {
+    const filename = await authenticatedDownload(
+      `/api/memories/export?format=${encodeURIComponent(cleanFmt)}`,
+      `ruzu-memoire.${cleanFmt}`
+    );
+    showToast(`Export téléchargé : ${filename}`, "positive");
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
+async function importMemoriesFromFile(file) {
+  if (!file) return;
+  try {
+    const rawText = await file.text();
+    const parsed = JSON.parse(rawText);
+    let payload = null;
+    if (Array.isArray(parsed)) {
+      payload = { memories: parsed };
+    } else if (parsed && typeof parsed === "object") {
+      payload = {
+        memories: Array.isArray(parsed.memories) ? parsed.memories : undefined,
+        profile: parsed.profile && typeof parsed.profile === "object" ? parsed.profile : undefined,
+      };
+    }
+    if (!payload || (!payload.memories && !payload.profile)) {
+      throw new Error("Format JSON invalide (attendu : { memories, profile } ou un tableau de souvenirs).");
+    }
+    const data = await apiFetch("/api/memories/import", {
+      method: "POST",
+      body: payload,
+    });
+    if (data?.profile) {
+      state.profile = data.profile;
+      renderProfileCard(true);
+    }
+    if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+      await loadMemories();
+    } else if (Array.isArray(data?.memories)) {
+      state.memories = data.memories;
+      state.memoriesTotal = data.memories.length;
+      renderMemories();
+    } else {
+      await loadMemories();
+    }
+    const count = Number(data?.importedCount || 0);
+    showToast(`Import réussi (${count} souvenir${count > 1 ? "s" : ""} ajouté${count > 1 ? "s" : ""}).`, "positive");
+  } catch (err) {
+    showToast(`Import impossible : ${err.message}`, "err");
+  }
+}
+
 function renderActivity() {
   const list = $("activity-list");
   const countEl = $("count-activity");
-  if (countEl) countEl.textContent = String(state.activity.length);
+  const totalDisplay = state.activityTotal || state.activity.length;
+  const hasFilter =
+    state.activityCategoryFilter !== "all" ||
+    state.activityStatusFilter !== "all" ||
+    Boolean(state.activitySearchQuery.trim());
+  if (countEl) {
+    countEl.textContent =
+      totalDisplay > state.activity.length
+        ? `${state.activity.length}/${totalDisplay}`
+        : String(state.activity.length);
+  }
   if (!list) return;
 
   if (state.activity.length === 0) {
-    list.innerHTML = `<div class="empty-box">Aucune action enregistrée dans le journal Sentinel pour l'instant.</div>`;
+    list.innerHTML = `<div class="empty-box">${hasFilter ? "Aucune action ne correspond à ces filtres." : "Aucune action enregistrée dans le journal Sentinel pour l'instant."}</div>`;
     return;
   }
 
   list.innerHTML = state.activity
     .map((item) => {
       const st = ACTIVITY_STATUS_LABELS[item.status] || { label: item.status || "OK", cls: "" };
+      const catLabel = ACTIVITY_CATEGORY_LABELS[item.category] || item.category || "action";
+      const durText = formatDurationMs(item.durationMs ?? item.duration_ms);
+      const engineId = item.engineId ?? item.engine_id ?? "";
+      const threadId = item.threadId ?? item.thread_id ?? "";
+      const threadTitle = threadId
+        ? state.threads.find((t) => t.id === threadId)?.title || "Ouvrir le fil"
+        : "";
+
       return (
         `<article class="activity-row">` +
           `<div style="min-width:0;flex:1">` +
             `<div class="row-sm">` +
               `<span class="pill-badge ${st.cls}">${escapeHtml(st.label)}</span>` +
-              `<span class="pill-badge">${escapeHtml(item.category || "action")}</span>` +
+              `<span class="pill-badge">${escapeHtml(catLabel)}</span>` +
+              (durText ? `<span class="step-duration">${escapeHtml(durText)}</span>` : "") +
+              (engineId ? `<span class="cap-tag">${escapeHtml(engineId)}</span>` : "") +
               `<strong>${escapeHtml(item.title)}</strong>` +
             `</div>` +
             (item.detail ? `<p class="activity-detail">${escapeHtml(item.detail)}</p>` : "") +
           `</div>` +
-          `<span class="muted small" style="white-space:nowrap">${escapeHtml(formatDateTime(item.createdAt))}</span>` +
+          `<div class="activity-row-right">` +
+            `<span class="muted small" style="white-space:nowrap">${escapeHtml(formatDateTime(item.createdAt || item.created_at))}</span>` +
+            (threadId
+              ? `<button type="button" class="activity-jump-btn" data-jump-thread="${escapeHtml(threadId)}" title="Ouvrir le fil associé">💬 ${escapeHtml(threadTitle)} →</button>`
+              : "") +
+          `</div>` +
         `</article>`
       );
     })
     .join("");
+}
+
+async function exportActivityCsv() {
+  const btn = $("btn-export-activity-csv");
+  if (btn) btn.disabled = true;
+  try {
+    const params = new URLSearchParams();
+    params.set("format", "csv");
+    if (state.activityCategoryFilter && state.activityCategoryFilter !== "all") {
+      params.set("category", state.activityCategoryFilter);
+    }
+    if (state.activityStatusFilter && state.activityStatusFilter !== "all") {
+      params.set("status", state.activityStatusFilter);
+    }
+    if (state.activitySearchQuery.trim()) {
+      params.set("q", state.activitySearchQuery.trim());
+    }
+    const filename = await authenticatedDownload(`/api/activity/export?${params.toString()}`, "ruzu-audit.csv");
+    showToast(`Journal exporté : ${filename}`, "positive");
+  } catch (err) {
+    showToast(err.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 // ============================================================================
@@ -3848,12 +5240,56 @@ function bindEvents() {
     });
   }
 
-  // Threads sidebar controls
+  // Threads sidebar controls & cross-thread search
   $("btn-new-thread").addEventListener("click", () => openThreadModal(null));
   $("btn-toggle-archived").addEventListener("click", () => {
     state.showArchivedThreads = !state.showArchivedThreads;
     $("btn-toggle-archived").classList.toggle("active", state.showArchivedThreads);
     renderThreadsList();
+  });
+
+  $("sidebar-msg-search")?.addEventListener("input", (e) => {
+    const val = e.target.value;
+    $("btn-clear-sidebar-search")?.classList.toggle("hidden", !val.trim());
+    if (state.sidebarSearchTimer) clearTimeout(state.sidebarSearchTimer);
+    if (!val.trim()) {
+      void searchMessagesCrossThread("");
+      return;
+    }
+    state.sidebarSearchTimer = setTimeout(() => {
+      void searchMessagesCrossThread(val);
+    }, 220);
+  });
+
+  $("sidebar-msg-search")?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.target.value = "";
+      void searchMessagesCrossThread("");
+    }
+  });
+
+  $("btn-clear-sidebar-search")?.addEventListener("click", () => {
+    const inp = $("sidebar-msg-search");
+    if (inp) {
+      inp.value = "";
+      inp.focus();
+    }
+    void searchMessagesCrossThread("");
+  });
+
+  $("sidebar-search-results")?.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-search-jump-thread]");
+    if (!item) return;
+    const tid = item.dataset.searchJumpThread;
+    const mid = item.dataset.searchJumpMsg || "";
+    void selectThread(tid, { highlightMessageId: mid || undefined });
+  });
+
+  // Active Sentinel 30-min sessions banner
+  $("sentinel-sessions-banner")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-revoke-sentinel-session]");
+    if (!btn) return;
+    void revokeSentinelSession(btn.dataset.revokeSentinelSession, btn);
   });
 
   $("threads-list").addEventListener("click", (e) => {
@@ -3951,11 +5387,31 @@ function bindEvents() {
       navigateTo("browser");
       return;
     }
+    if (e.target.closest("[data-refresh-browser-preview]")) {
+      void fetchBrowserPreviewOnce();
+      return;
+    }
     const dlArt = e.target.closest("[data-download-artifact]");
     if (dlArt) {
       void downloadArtifactById(dlArt.dataset.downloadArtifact);
     }
   });
+
+  $("chat-messages").addEventListener(
+    "toggle",
+    (e) => {
+      const tl = e.target.closest('[data-live-timeline="1"]');
+      if (tl) {
+        state.streamingTimelineOpen = Boolean(tl.open);
+        return;
+      }
+      const th = e.target.closest('[data-streaming-thought="1"]');
+      if (th) {
+        state.streamingThoughtOpen = Boolean(th.open);
+      }
+    },
+    true
+  );
 
   // Scroll to bottom indicator
   const chatScroll = $("chat-scroll");
@@ -4496,8 +5952,40 @@ function bindEvents() {
     }
   });
 
-  // Routines & Proactive Watchers events
-  $("btn-refresh-routines").addEventListener("click", () => void loadRoutines());
+  // Routines, Proactive Watchers & Quiet Hours events
+  $("btn-refresh-routines").addEventListener("click", () => {
+    void loadRoutines();
+    void loadNotificationPreferences();
+  });
+
+  $("quiet-hours-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void saveQuietHours();
+  });
+  $("qh-enabled")?.addEventListener("change", () => {
+    void saveQuietHours();
+  });
+  $("btn-qh-detect-tz")?.addEventListener("click", () => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz && $("qh-timezone")) {
+        $("qh-timezone").value = tz;
+        showToast(`Fuseau détecté : ${tz}`, "positive");
+      }
+    } catch {}
+  });
+
+  $("btn-close-routine-edit")?.addEventListener("click", closeRoutineEditModal);
+  $("btn-cancel-routine-edit")?.addEventListener("click", closeRoutineEditModal);
+  $("routine-edit-form")?.addEventListener("submit", submitRoutineEditModal);
+  $("edit-routine-kind-segmented")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-eround]");
+    if (btn) setEditRoutineKind(btn.dataset.eround);
+  });
+  $("ert-cron-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-ecron]");
+    if (chip && $("ert-cron")) $("ert-cron").value = chip.dataset.ecron;
+  });
 
   $("routine-kind-segmented").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-rkind]");
@@ -4573,15 +6061,56 @@ function bindEvents() {
     }
   });
 
+  $("routines-list").addEventListener(
+    "toggle",
+    (e) => {
+      const det = e.target.closest("[data-routine-runs-details]");
+      if (!det) return;
+      const rid = det.dataset.routineRunsDetails;
+      if (det.open) {
+        state.openRoutineRuns.add(rid);
+        if (!state.routineRunsById.has(rid)) {
+          void loadRoutineRuns(rid);
+        }
+      } else {
+        state.openRoutineRuns.delete(rid);
+      }
+    },
+    true
+  );
+
   $("routines-list").addEventListener("click", async (e) => {
+    const editBtn = e.target.closest("[data-edit-routine]");
+    if (editBtn) {
+      const routine = state.routines.find((r) => r.id === editBtn.dataset.editRoutine);
+      if (routine) openRoutineEditModal(routine);
+      return;
+    }
+
+    const snoozeBtn = e.target.closest("[data-snooze-routine]");
+    if (snoozeBtn) {
+      void snoozeRoutine(snoozeBtn.dataset.snoozeRoutine, snoozeBtn.dataset.snoozeMode, snoozeBtn);
+      return;
+    }
+
+    const refreshRunsBtn = e.target.closest("[data-refresh-routine-runs]");
+    if (refreshRunsBtn) {
+      void loadRoutineRuns(refreshRunsBtn.dataset.refreshRoutineRuns);
+      return;
+    }
+
     const runBtn = e.target.closest("[data-run-routine]");
     if (runBtn) {
+      const rid = runBtn.dataset.runRoutine;
       runBtn.disabled = true;
       try {
-        const res = await apiFetch(`/api/routines/${encodeURIComponent(runBtn.dataset.runRoutine)}/run`, {
+        const res = await apiFetch(`/api/routines/${encodeURIComponent(rid)}/run`, {
           method: "POST",
         });
         await loadRoutines();
+        if (state.openRoutineRuns.has(rid)) {
+          void loadRoutineRuns(rid);
+        }
         showToast(res?.silent ? "Contrôle terminé : rien à signaler." : "Exécution terminée.", "positive");
       } catch (err) {
         showToast(err.message, "err");
@@ -4592,9 +6121,12 @@ function bindEvents() {
     }
     const delBtn = e.target.closest("[data-delete-routine]");
     if (delBtn) {
+      const rid = delBtn.dataset.deleteRoutine;
       if (!confirm("Supprimer cette routine / veille ?")) return;
       try {
-        await apiFetch(`/api/routines/${encodeURIComponent(delBtn.dataset.deleteRoutine)}`, { method: "DELETE" });
+        await apiFetch(`/api/routines/${encodeURIComponent(rid)}`, { method: "DELETE" });
+        state.openRoutineRuns.delete(rid);
+        state.routineRunsById.delete(rid);
         await loadRoutines();
         showToast("Supprimée.", "positive");
       } catch (err) {
@@ -4643,8 +6175,9 @@ function bindEvents() {
     }
   });
 
-  // Memory & Activity events
+  // Memory v2, Profile & Audit Trail v2 events
   $("btn-refresh-memory").addEventListener("click", () => {
+    void loadProfile();
     void loadMemories();
     void loadActivity();
   });
@@ -4655,12 +6188,61 @@ function bindEvents() {
     setMemorySubTab(btn.dataset.memtab);
   });
 
+  $("profile-form")?.addEventListener("submit", saveProfile);
+  $("profile-tone-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-tone-preset]");
+    if (chip && $("prof-tone")) {
+      $("prof-tone").value = chip.dataset.tonePreset || "";
+      $("prof-tone").focus();
+    }
+  });
+  $("btn-prof-detect-tz")?.addEventListener("click", () => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz && $("prof-timezone")) {
+        $("prof-timezone").value = tz;
+        showToast(`Fuseau détecté : ${tz}`, "positive");
+      }
+    } catch {}
+  });
+
+  $("memory-search-input")?.addEventListener("input", (e) => {
+    const val = e.target.value;
+    state.memorySearchQuery = val;
+    $("btn-clear-memory-search")?.classList.toggle("hidden", !val.trim());
+    if (state.memorySearchTimer) clearTimeout(state.memorySearchTimer);
+    state.memorySearchTimer = setTimeout(() => {
+      void loadMemories();
+    }, 220);
+  });
+
+  $("btn-clear-memory-search")?.addEventListener("click", () => {
+    const inp = $("memory-search-input");
+    if (inp) {
+      inp.value = "";
+      inp.focus();
+    }
+    state.memorySearchQuery = "";
+    $("btn-clear-memory-search")?.classList.add("hidden");
+    void loadMemories();
+  });
+
+  $("btn-consolidate-memories")?.addEventListener("click", () => void consolidateMemories());
+  $("btn-export-memories-json")?.addEventListener("click", () => void exportMemories("json"));
+  $("btn-export-memories-md")?.addEventListener("click", () => void exportMemories("md"));
+  $("btn-import-memories")?.addEventListener("click", () => $("memory-import-file")?.click());
+  $("memory-import-file")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) void importMemoriesFromFile(file);
+    e.target.value = "";
+  });
+
   $("memory-filter-chips").addEventListener("click", (e) => {
     const chip = e.target.closest("[data-mcat]");
     if (!chip) return;
     state.memoryFilter = chip.dataset.mcat;
     $("memory-filter-chips").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
-    renderMemories();
+    void loadMemories();
   });
 
   $("memory-add-form").addEventListener("submit", async (e) => {
@@ -4673,9 +6255,16 @@ function bindEvents() {
         method: "POST",
         body: { content, category },
       });
-      if (Array.isArray(data?.memories)) state.memories = data.memories;
       $("mem-content").value = "";
-      renderMemories();
+      if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+        await loadMemories();
+      } else if (Array.isArray(data?.memories)) {
+        state.memories = data.memories;
+        state.memoriesTotal = data.memories.length;
+        renderMemories();
+      } else {
+        await loadMemories();
+      }
       showToast("Souvenir enregistré.", "positive");
     } catch (err) {
       showToast(err.message, "err");
@@ -4683,15 +6272,152 @@ function bindEvents() {
   });
 
   $("memories-list").addEventListener("click", async (e) => {
+    const pinBtn = e.target.closest("[data-pin-memory]");
+    if (pinBtn) {
+      const id = pinBtn.dataset.pinMemory;
+      const nextPinned = pinBtn.dataset.pinned !== "1";
+      pinBtn.disabled = true;
+      try {
+        const data = await apiFetch(`/api/memories/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { pinned: nextPinned },
+        });
+        if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+          await loadMemories();
+        } else if (Array.isArray(data?.memories)) {
+          state.memories = data.memories;
+          state.memoriesTotal = data.memories.length;
+          renderMemories();
+        } else {
+          await loadMemories();
+        }
+        showToast(nextPinned ? "Souvenir épinglé en priorité." : "Souvenir désépinglé.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+        pinBtn.disabled = false;
+      }
+      return;
+    }
+
+    const editBtn = e.target.closest("[data-edit-memory]");
+    if (editBtn) {
+      state.editingMemoryId = editBtn.dataset.editMemory;
+      renderMemories();
+      const ta = $("memories-list")?.querySelector("textarea[name='content']");
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+      return;
+    }
+
+    if (e.target.closest("[data-cancel-edit-memory]")) {
+      state.editingMemoryId = null;
+      renderMemories();
+      return;
+    }
+
     const btn = e.target.closest("[data-delete-memory]");
     if (!btn) return;
+    const id = btn.dataset.deleteMemory;
     try {
-      const data = await apiFetch(`/api/memories/${encodeURIComponent(btn.dataset.deleteMemory)}`, { method: "DELETE" });
-      if (Array.isArray(data?.memories)) state.memories = data.memories;
-      renderMemories();
+      const data = await apiFetch(`/api/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (state.editingMemoryId === id) state.editingMemoryId = null;
+      if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+        await loadMemories();
+      } else if (Array.isArray(data?.memories)) {
+        state.memories = data.memories;
+        state.memoriesTotal = data.memories.length;
+        renderMemories();
+      } else {
+        await loadMemories();
+      }
       showToast("Souvenir effacé.", "positive");
     } catch (err) {
       showToast(err.message, "err");
+    }
+  });
+
+  $("memories-list").addEventListener("submit", async (e) => {
+    const form = e.target.closest("[data-memory-edit-form]");
+    if (!form) return;
+    e.preventDefault();
+    const id = form.dataset.memoryEditForm;
+    const content = (form.querySelector('textarea[name="content"]')?.value || "").trim();
+    const category = form.querySelector('select[name="category"]')?.value || "fact";
+    const pinned = Boolean(form.querySelector('input[name="pinned"]')?.checked);
+    if (!content) return;
+
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const data = await apiFetch(`/api/memories/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: { content, category, pinned },
+      });
+      state.editingMemoryId = null;
+      if (state.memorySearchQuery.trim() || state.memoryFilter !== "all") {
+        await loadMemories();
+      } else if (Array.isArray(data?.memories)) {
+        state.memories = data.memories;
+        state.memoriesTotal = data.memories.length;
+        renderMemories();
+      } else {
+        await loadMemories();
+      }
+      showToast("Souvenir mis à jour.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  // Audit Trail v2 search, filters, CSV export & thread jump
+  $("activity-search-input")?.addEventListener("input", (e) => {
+    const val = e.target.value;
+    state.activitySearchQuery = val;
+    $("btn-clear-activity-search")?.classList.toggle("hidden", !val.trim());
+    if (state.activitySearchTimer) clearTimeout(state.activitySearchTimer);
+    state.activitySearchTimer = setTimeout(() => {
+      void loadActivity();
+    }, 220);
+  });
+
+  $("btn-clear-activity-search")?.addEventListener("click", () => {
+    const inp = $("activity-search-input");
+    if (inp) {
+      inp.value = "";
+      inp.focus();
+    }
+    state.activitySearchQuery = "";
+    $("btn-clear-activity-search")?.classList.add("hidden");
+    void loadActivity();
+  });
+
+  $("activity-category-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-acat]");
+    if (!chip) return;
+    state.activityCategoryFilter = chip.dataset.acat;
+    $("activity-category-chips").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+    void loadActivity();
+  });
+
+  $("activity-status-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-astatus]");
+    if (!chip) return;
+    state.activityStatusFilter = chip.dataset.astatus;
+    $("activity-status-chips").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+    void loadActivity();
+  });
+
+  $("btn-export-activity-csv")?.addEventListener("click", () => void exportActivityCsv());
+
+  $("activity-list")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-jump-thread]");
+    if (!btn) return;
+    const tid = btn.dataset.jumpThread;
+    if (tid) {
+      void handleDeepLink(`#thread/${encodeURIComponent(tid)}`);
     }
   });
 
@@ -4767,7 +6493,12 @@ function bindEvents() {
     void loadEngines();
     void loadHealth();
     void loadPairedDevices();
+    void loadNotificationPreferences();
     void refreshPermissionsUi();
+  });
+
+  $("btn-settings-open-qh")?.addEventListener("click", () => {
+    void handleDeepLink("#quiet-hours");
   });
 
   $("btn-enable-web-push").addEventListener("click", () => void enableWebPush());
@@ -4929,6 +6660,17 @@ function bindEvents() {
     if (e.key === "Escape") {
       if (!$("thread-modal").classList.contains("hidden")) closeThreadModal();
       if (!$("preview-modal").classList.contains("hidden")) closePreviewModal();
+      if ($("routine-edit-modal") && !$("routine-edit-modal").classList.contains("hidden")) {
+        closeRoutineEditModal();
+      }
+    }
+  });
+
+  window.addEventListener("beforeunload", () => {
+    stopBrowserPreviewPolling();
+    if (state.sentinelSessionsTimer) {
+      clearInterval(state.sentinelSessionsTimer);
+      state.sentinelSessionsTimer = null;
     }
   });
 }
@@ -4952,6 +6694,8 @@ async function enterApp() {
     loadConnectors(),
     loadChannels(),
     loadRoutines(),
+    loadNotificationPreferences(),
+    loadSentinelSessions(),
     loadArtifacts(),
     fetchPendingApprovals(),
   ]);

@@ -10,9 +10,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.agydots.dot.MainActivity
 import com.agydots.dot.R
+import com.agydots.dot.data.DeepLinkRouter
+import com.agydots.dot.data.RuzuDestination
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 
@@ -117,7 +120,10 @@ object DotNotifications {
         openBrowser: Boolean = false,
         channel: String? = null,
         deepLink: String? = null,
-        type: String? = null
+        type: String? = null,
+        approvalId: String? = null,
+        routineId: String? = null,
+        threadId: String? = null
     ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -134,13 +140,21 @@ object DotNotifications {
 
         val effectiveDeepLink = deepLink?.trim()?.takeIf { it.isNotEmpty() }
             ?: if (openBrowser) "ruzu://browser" else null
+        val parsedDest = DeepLinkRouter.parse(effectiveDeepLink)
+        val effectiveApprovalId = approvalId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (parsedDest as? RuzuDestination.Approval)?.approvalId
+        val effectiveRoutineId = routineId?.trim()?.takeIf { it.isNotEmpty() }
+        val effectiveThreadId = threadId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (parsedDest as? RuzuDestination.Thread)?.threadId
+            ?: "main"
+
         val channelId = resolveChannelId(
             channel = channel,
             type = type,
             deepLink = effectiveDeepLink,
             openBrowser = openBrowser
         )
-        val notificationId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val notificationId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt().coerceAtLeast(1)
         val requestCode = ((effectiveDeepLink ?: title).hashCode() and 0x7FFFFFFF)
 
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -174,15 +188,91 @@ object DotNotifications {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
 
-        val actionLabel = actionLabelForDeepLink(effectiveDeepLink, openBrowser)
-        if (!actionLabel.isNullOrBlank()) {
-            val actionPendingIntent = PendingIntent.getActivity(
+        var addedDirectActions = false
+
+        // Direct-action buttons for Sentinel approval notifications
+        if (channelId == CHANNEL_SENTINEL && !effectiveApprovalId.isNullOrBlank()) {
+            val approveIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_SENTINEL_APPROVE
+                putExtra(NotificationActionReceiver.EXTRA_APPROVAL_ID, effectiveApprovalId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val approvePi = PendingIntent.getBroadcast(
                 context,
-                (requestCode xor 0x5A5A) and 0x7FFFFFFF,
-                intent,
+                (notificationId xor 0x1111) and 0x7FFFFFFF,
+                approveIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, actionLabel, actionPendingIntent)
+            builder.addAction(0, "Autoriser", approvePi)
+
+            val rejectIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_SENTINEL_REJECT
+                putExtra(NotificationActionReceiver.EXTRA_APPROVAL_ID, effectiveApprovalId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val rejectPi = PendingIntent.getBroadcast(
+                context,
+                (notificationId xor 0x2222) and 0x7FFFFFFF,
+                rejectIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Refuser", rejectPi)
+            addedDirectActions = true
+        }
+
+        // Direct-action buttons for Proactive Watcher / Routine notifications (+15 min snooze & Direct Reply)
+        if ((channelId == CHANNEL_WATCHERS || channelId == CHANNEL_ROUTINES) && !effectiveRoutineId.isNullOrBlank()) {
+            val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_ROUTINE_SNOOZE_15M
+                putExtra(NotificationActionReceiver.EXTRA_ROUTINE_ID, effectiveRoutineId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val snoozePi = PendingIntent.getBroadcast(
+                context,
+                (notificationId xor 0x3333) and 0x7FFFFFFF,
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "+15 min", snoozePi)
+
+            val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_DIRECT_REPLY
+                putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, effectiveThreadId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val replyPi = PendingIntent.getBroadcast(
+                context,
+                (notificationId xor 0x4444) and 0x7FFFFFFF,
+                replyIntent,
+                replyFlags
+            )
+            val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_DIRECT_REPLY)
+                .setLabel("Répondre à Ruzu…")
+                .build()
+            val replyAction = NotificationCompat.Action.Builder(0, "Répondre", replyPi)
+                .addRemoteInput(remoteInput)
+                .setAllowGeneratedReplies(true)
+                .build()
+            builder.addAction(replyAction)
+            addedDirectActions = true
+        }
+
+        if (!addedDirectActions) {
+            val actionLabel = actionLabelForDeepLink(effectiveDeepLink, openBrowser)
+            if (!actionLabel.isNullOrBlank()) {
+                val actionPendingIntent = PendingIntent.getActivity(
+                    context,
+                    (requestCode xor 0x5A5A) and 0x7FFFFFFF,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, actionLabel, actionPendingIntent)
+            }
         }
 
         return runCatching {

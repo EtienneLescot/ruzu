@@ -6,12 +6,26 @@ enum RuzuNotificationCategory {
     static let sentinel = "RUZU_SENTINEL"
     static let takeover = "RUZU_TAKEOVER"
     static let watcher = "RUZU_WATCHER"
+    static let routine = "RUZU_ROUTINE"
 }
 
 enum RuzuNotificationAction {
+    static let approveSentinel = "APPROVE_SENTINEL"
+    static let denySentinel = "DENY_SENTINEL"
     static let openApproval = "OPEN_APPROVAL"
     static let openBrowser = "OPEN_BROWSER"
     static let openThread = "OPEN_THREAD"
+    static let snooze15m = "SNOOZE_15M"
+    static let snooze1h = "SNOOZE_1H"
+    static let quickReply = "QUICK_REPLY"
+}
+
+struct ResolvedNotificationPayload: Equatable, Sendable {
+    let deepLink: String?
+    let threadId: String?
+    let approvalId: String?
+    let routineId: String?
+    let notifType: String?
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -68,14 +82,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     private func registerNotificationCategories(on center: UNUserNotificationCenter) {
+        let approveSentinelAction = UNNotificationAction(
+            identifier: RuzuNotificationAction.approveSentinel,
+            title: "Autoriser",
+            options: [.authenticationRequired]
+        )
+        let denySentinelAction = UNNotificationAction(
+            identifier: RuzuNotificationAction.denySentinel,
+            title: "Refuser",
+            options: [.destructive, .authenticationRequired]
+        )
         let openApprovalAction = UNNotificationAction(
             identifier: RuzuNotificationAction.openApproval,
-            title: "Ouvrir la validation",
+            title: "Voir",
             options: [.foreground]
         )
         let sentinelCategory = UNNotificationCategory(
             identifier: RuzuNotificationCategory.sentinel,
-            actions: [openApprovalAction],
+            actions: [approveSentinelAction, denySentinelAction, openApprovalAction],
             intentIdentifiers: [],
             options: []
         )
@@ -92,6 +116,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             options: []
         )
 
+        let snooze15mAction = UNNotificationAction(
+            identifier: RuzuNotificationAction.snooze15m,
+            title: "+15 min",
+            options: []
+        )
+        let snooze1hAction = UNNotificationAction(
+            identifier: RuzuNotificationAction.snooze1h,
+            title: "+1 h",
+            options: []
+        )
+        let quickReplyAction = UNTextInputNotificationAction(
+            identifier: RuzuNotificationAction.quickReply,
+            title: "Répondre",
+            options: [],
+            textInputButtonTitle: "Envoyer",
+            textInputPlaceholder: "Réponse rapide à Ruzu…"
+        )
         let openThreadAction = UNNotificationAction(
             identifier: RuzuNotificationAction.openThread,
             title: "Ouvrir le fil",
@@ -99,12 +140,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         )
         let watcherCategory = UNNotificationCategory(
             identifier: RuzuNotificationCategory.watcher,
-            actions: [openThreadAction],
+            actions: [quickReplyAction, snooze15mAction, snooze1hAction, openThreadAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        let routineCategory = UNNotificationCategory(
+            identifier: RuzuNotificationCategory.routine,
+            actions: [quickReplyAction, snooze15mAction, snooze1hAction, openThreadAction],
             intentIdentifiers: [],
             options: []
         )
 
-        center.setNotificationCategories([sentinelCategory, takeoverCategory, watcherCategory])
+        center.setNotificationCategories([
+            sentinelCategory,
+            takeoverCategory,
+            watcherCategory,
+            routineCategory
+        ])
     }
 
     private func dispatchDeepLink(_ url: URL) {
@@ -126,11 +178,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let pushKey = KeychainStore().load().pushE2eKey
-        let targetUrl = Self.resolveDeepLinkUrl(
+        let cfg = KeychainStore().load()
+        let actionIdentifier = response.actionIdentifier
+        let userText = (response as? UNTextInputNotificationResponse)?.userText
+        let payload = Self.resolvePayload(
             userInfo: response.notification.request.content.userInfo,
-            actionIdentifier: response.actionIdentifier,
-            pushE2eKey: pushKey
+            pushE2eKey: cfg.pushE2eKey
+        )
+
+        let handledInBackground = await Self.executeDirectActionIfNeeded(
+            actionIdentifier: actionIdentifier,
+            payload: payload,
+            userText: userText,
+            config: cfg
+        )
+        if handledInBackground {
+            return
+        }
+
+        let targetUrl = Self.resolveDeepLinkUrl(
+            payload: payload,
+            actionIdentifier: actionIdentifier
         )
         guard let targetUrl else { return }
         await MainActor.run {
@@ -138,14 +206,52 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    nonisolated static func resolveDeepLinkUrl(
-        userInfo: [AnyHashable: Any],
+    nonisolated private static func executeDirectActionIfNeeded(
         actionIdentifier: String,
+        payload: ResolvedNotificationPayload,
+        userText: String?,
+        config: HubConfig
+    ) async -> Bool {
+        guard config.isConfigured && !config.isDemoMode && !config.serverUrl.isEmpty else {
+            return false
+        }
+        let client = HubClient(config: config)
+        switch actionIdentifier {
+        case RuzuNotificationAction.approveSentinel:
+            guard let approvalId = payload.approvalId, !approvalId.isEmpty else { return false }
+            try? await client.submitChoiceApproval(id: approvalId, choiceId: "approve")
+            return true
+        case RuzuNotificationAction.denySentinel:
+            guard let approvalId = payload.approvalId, !approvalId.isEmpty else { return false }
+            try? await client.rejectVaultApproval(id: approvalId)
+            return true
+        case RuzuNotificationAction.snooze15m:
+            guard let routineId = payload.routineId, !routineId.isEmpty else { return false }
+            _ = try? await client.snoozeRoutine(id: routineId, minutes: 15)
+            return true
+        case RuzuNotificationAction.snooze1h:
+            guard let routineId = payload.routineId, !routineId.isEmpty else { return false }
+            _ = try? await client.snoozeRoutine(id: routineId, minutes: 60)
+            return true
+        case RuzuNotificationAction.quickReply:
+            let cleanReply = userText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !cleanReply.isEmpty else { return false }
+            let targetThread = (payload.threadId?.isEmpty == false) ? payload.threadId! : "main"
+            _ = try? await client.sendMessage(text: cleanReply, images: [], threadId: targetThread)
+            return true
+        default:
+            return false
+        }
+    }
+
+    nonisolated static func resolvePayload(
+        userInfo: [AnyHashable: Any],
         pushE2eKey: String?
-    ) -> URL? {
+    ) -> ResolvedNotificationPayload {
         var deepLink = userInfo["deepLink"] as? String
         var threadId = userInfo["threadId"] as? String
         var approvalId = userInfo["approvalId"] as? String
+        var routineId = userInfo["routineId"] as? String
         var notifType = userInfo["type"] as? String
 
         // Decrypt zero-knowledge E2EE payload (`ruzu_enc: { iv, ct }`) if present
@@ -165,41 +271,64 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 if let dLink = decrypted.deepLink, !dLink.isEmpty { deepLink = dLink }
                 if let dThread = decrypted.threadId, !dThread.isEmpty { threadId = dThread }
                 if let dApproval = decrypted.approvalId, !dApproval.isEmpty { approvalId = dApproval }
+                if let dRoutine = decrypted.routineId, !dRoutine.isEmpty { routineId = dRoutine }
                 if let dType = decrypted.type, !dType.isEmpty { notifType = dType }
             }
         }
 
+        return ResolvedNotificationPayload(
+            deepLink: deepLink,
+            threadId: threadId,
+            approvalId: approvalId,
+            routineId: routineId,
+            notifType: notifType
+        )
+    }
+
+    nonisolated static func resolveDeepLinkUrl(
+        userInfo: [AnyHashable: Any],
+        actionIdentifier: String,
+        pushE2eKey: String?
+    ) -> URL? {
+        let payload = resolvePayload(userInfo: userInfo, pushE2eKey: pushE2eKey)
+        return resolveDeepLinkUrl(payload: payload, actionIdentifier: actionIdentifier)
+    }
+
+    nonisolated static func resolveDeepLinkUrl(
+        payload: ResolvedNotificationPayload,
+        actionIdentifier: String
+    ) -> URL? {
         switch actionIdentifier {
         case RuzuNotificationAction.openBrowser:
             return URL(string: "ruzu://browser")
         case RuzuNotificationAction.openApproval:
-            if let approvalId, !approvalId.isEmpty {
+            if let approvalId = payload.approvalId, !approvalId.isEmpty {
                 return URL(string: "ruzu://approval/\(approvalId)")
             }
         case RuzuNotificationAction.openThread:
-            if let threadId, !threadId.isEmpty {
+            if let threadId = payload.threadId, !threadId.isEmpty {
                 return URL(string: "ruzu://thread/\(threadId)")
             }
         default:
             break
         }
 
-        if let deepLink, !deepLink.isEmpty, let parsedUrl = URL(string: deepLink) {
+        if let deepLink = payload.deepLink, !deepLink.isEmpty, let parsedUrl = URL(string: deepLink) {
             return parsedUrl
         }
-        if let approvalId, !approvalId.isEmpty {
+        if let approvalId = payload.approvalId, !approvalId.isEmpty {
             return URL(string: "ruzu://approval/\(approvalId)")
         }
-        if notifType == "takeover" {
+        if payload.notifType == "takeover" {
             return URL(string: "ruzu://browser")
         }
-        if let threadId, !threadId.isEmpty {
+        if let threadId = payload.threadId, !threadId.isEmpty {
             return URL(string: "ruzu://thread/\(threadId)")
         }
-        if notifType == "routine" || notifType == "watcher" {
+        if payload.notifType == "routine" || payload.notifType == "watcher" {
             return URL(string: "ruzu://routines")
         }
-        if notifType == "test" {
+        if payload.notifType == "test" {
             return URL(string: "ruzu://permissions")
         }
         return nil

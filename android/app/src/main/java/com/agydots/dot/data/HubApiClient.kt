@@ -81,6 +81,22 @@ class HubApiClient {
         return resp.messages
     }
 
+    suspend fun searchMessagesCrossThread(
+        query: String,
+        threadId: String? = null,
+        limit: Int = 20
+    ): List<CrossThreadSearchHit> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val params = buildList {
+            add("q=${encodeQueryComponent(clean)}")
+            if (!threadId.isNullOrBlank()) add("threadId=${encodeQueryComponent(threadId.trim())}")
+            add("limit=$limit")
+        }.joinToString("&")
+        val resp: CrossThreadSearchResponse = executeJson(requestBuilder("/api/messages/search?$params").get().build())
+        return resp.results
+    }
+
     suspend fun resetThread(threadId: String = "main") {
         val encoded = encodeQueryComponent(threadId.ifBlank { "main" })
         executeEmpty(requestBuilder("/api/messages?threadId=$encoded").delete().build())
@@ -143,6 +159,26 @@ class HubApiClient {
         return resp.tabs
     }
 
+    suspend fun fetchBrowserScreenshot(): BrowserScreenshotResult = withContext(Dispatchers.IO) {
+        val request = requestBuilder("/api/browser/screenshot").get().build()
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                when {
+                    response.code == 423 -> BrowserScreenshotResult.RedactedVaultActive
+                    response.code == 204 || !response.isSuccessful -> BrowserScreenshotResult.Empty
+                    else -> {
+                        val bytes = response.body?.bytes()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            BrowserScreenshotResult.Image(bytes)
+                        } else {
+                            BrowserScreenshotResult.Empty
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(BrowserScreenshotResult.Empty)
+    }
+
     suspend fun listRoutines(): List<RoutineRecord> {
         val resp: RoutinesResponse = executeJson(requestBuilder("/api/routines").get().build())
         return resp.routines
@@ -189,10 +225,46 @@ class HubApiClient {
     }
 
     suspend fun toggleRoutine(id: String, enabled: Boolean): RoutineRecord {
-        val body = hubJson.encodeToString(UpdateRoutineRequest(enabled = enabled))
-            .toRequestBody(JSON_MEDIA_TYPE)
-        val resp: RoutineSingleResponse = executeJson(requestBuilder("/api/routines/$id").patch(body).build())
+        return updateRoutine(id, UpdateRoutineRequest(enabled = enabled))
+    }
+
+    suspend fun updateRoutine(id: String, request: UpdateRoutineRequest): RoutineRecord {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        val resp: RoutineSingleResponse = executeJson(requestBuilder("/api/routines/$encoded").patch(body).build())
         return resp.routine
+    }
+
+    suspend fun snoozeRoutine(
+        id: String,
+        minutes: Int? = null,
+        untilTomorrowMorning: Boolean? = null
+    ): SnoozeRoutineResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(
+            SnoozeRoutineRequest(minutes = minutes, untilTomorrowMorning = untilTomorrowMorning)
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/routines/$encoded/snooze").post(body).build())
+    }
+
+    suspend fun getRoutineRuns(id: String, limit: Int = 20): RoutineRunsResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(requestBuilder("/api/routines/$encoded/runs?limit=$limit").get().build())
+    }
+
+    suspend fun getNotificationPrefs(): QuietHoursConfig {
+        val resp: NotificationPrefsResponse = executeJson(
+            requestBuilder("/api/notifications/preferences").get().build()
+        )
+        return resp.preferences
+    }
+
+    suspend fun saveNotificationPrefs(request: UpdateNotificationPrefsRequest): QuietHoursConfig {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        val resp: NotificationPrefsResponse = executeJson(
+            requestBuilder("/api/notifications/preferences").patch(body).build()
+        )
+        return resp.preferences
     }
 
     suspend fun deleteRoutine(id: String) {
@@ -285,8 +357,17 @@ class HubApiClient {
         return executeJson(requestBuilder("/api/connections").get().build())
     }
 
-    suspend fun getMemories(): List<MemoryRecord> {
-        val resp: MemoriesResponse = executeJson(requestBuilder("/api/memories").get().build())
+    suspend fun getMemories(
+        query: String? = null,
+        category: String? = null,
+        limit: Int = 200
+    ): List<MemoryRecord> {
+        val params = buildList {
+            if (!query.isNullOrBlank()) add("q=${encodeQueryComponent(query.trim())}")
+            if (!category.isNullOrBlank()) add("category=${encodeQueryComponent(category.trim())}")
+            add("limit=$limit")
+        }.joinToString("&")
+        val resp: MemoriesResponse = executeJson(requestBuilder("/api/memories?$params").get().build())
         return resp.memories
     }
 
@@ -300,6 +381,34 @@ class HubApiClient {
         return resp.memories
     }
 
+    suspend fun updateMemory(id: String, request: UpdateMemoryRequest): MemoryMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/memories/$encoded").patch(body).build())
+    }
+
+    suspend fun consolidateMemories(): ConsolidateMemoriesResponse {
+        return executeJson(
+            requestBuilder("/api/memories/consolidate")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun exportMemoriesToFile(format: String, targetFile: File): File =
+        downloadPathToFile("/api/memories/export?format=${encodeQueryComponent(format)}", targetFile)
+
+    suspend fun getUserProfile(): UserProfile {
+        val resp: ProfileResponse = executeJson(requestBuilder("/api/profile").get().build())
+        return resp.profile
+    }
+
+    suspend fun updateUserProfile(request: UpdateProfileRequest): UserProfile {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        val resp: ProfileResponse = executeJson(requestBuilder("/api/profile").patch(body).build())
+        return resp.profile
+    }
+
     suspend fun deleteMemory(id: String): List<MemoryRecord> {
         val encoded = encodeQueryComponent(id.trim())
         val resp: MemoryMutationResponse = executeJson(
@@ -308,12 +417,62 @@ class HubApiClient {
         return resp.memories
     }
 
-    suspend fun getActivity(limit: Int = 80): List<ActivityLogRecord> {
+    suspend fun getActivity(
+        limit: Int = 100,
+        category: String? = null,
+        status: String? = null,
+        query: String? = null,
+        threadId: String? = null
+    ): List<ActivityLogRecord> {
+        val params = buildList {
+            add("limit=$limit")
+            if (!category.isNullOrBlank()) add("category=${encodeQueryComponent(category.trim())}")
+            if (!status.isNullOrBlank()) add("status=${encodeQueryComponent(status.trim())}")
+            if (!query.isNullOrBlank()) add("q=${encodeQueryComponent(query.trim())}")
+            if (!threadId.isNullOrBlank()) add("threadId=${encodeQueryComponent(threadId.trim())}")
+        }.joinToString("&")
         val resp: ActivityLogResponse = executeJson(
-            requestBuilder("/api/activity?limit=$limit").get().build()
+            requestBuilder("/api/activity?$params").get().build()
         )
         return resp.items
     }
+
+    suspend fun exportActivityToFile(format: String = "csv", targetFile: File): File =
+        downloadPathToFile("/api/activity/export?format=${encodeQueryComponent(format)}", targetFile)
+
+    suspend fun getSentinelSessions(): List<SentinelSessionView> {
+        val resp: SentinelSessionsResponse = executeJson(
+            requestBuilder("/api/sentinel/sessions").get().build()
+        )
+        return resp.sessions
+    }
+
+    suspend fun revokeSentinelSession(connectorId: String): List<SentinelSessionView> {
+        val encoded = encodeQueryComponent(connectorId.trim())
+        val resp: SentinelRevokeResponse = executeJson(
+            requestBuilder("/api/sentinel/sessions/$encoded").delete().build()
+        )
+        return resp.sessions
+    }
+
+    private suspend fun downloadPathToFile(path: String, targetFile: File): File =
+        withContext(Dispatchers.IO) {
+            val request = requestBuilder(path).get().build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val raw = response.body?.string().orEmpty()
+                    throw IOException(extractError(response.code, raw))
+                }
+                val body = response.body ?: throw IOException("Fichier vide")
+                targetFile.parentFile?.mkdirs()
+                body.byteStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            targetFile
+        }
 
     suspend fun startAgentSiteConnection(domain: String, url: String? = null): StartAgentConnectionResponse {
         val body = hubJson.encodeToString(
@@ -697,4 +856,10 @@ class HubApiClient {
             return URLEncoder.encode(value, "UTF-8").replace("+", "%20")
         }
     }
+}
+
+sealed interface BrowserScreenshotResult {
+    data class Image(val bytes: ByteArray) : BrowserScreenshotResult
+    data object RedactedVaultActive : BrowserScreenshotResult
+    data object Empty : BrowserScreenshotResult
 }

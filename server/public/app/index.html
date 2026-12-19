@@ -146,6 +146,12 @@
             </button>
           </div>
         </div>
+        <div class="sidebar-search-wrap">
+          <svg class="sidebar-search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="sidebar-msg-search" class="sidebar-search-input" type="search" placeholder="Chercher dans tous les fils…" autocomplete="off" spellcheck="false" aria-label="Recherche cross-fils" />
+          <button type="button" id="btn-clear-sidebar-search" class="sidebar-search-clear hidden" aria-label="Effacer la recherche" title="Effacer">✕</button>
+        </div>
+        <div id="sidebar-search-results" class="sidebar-search-results hidden" role="list" aria-label="Résultats de recherche"></div>
         <div id="threads-list" class="threads-list" role="list"></div>
       </div>
 
@@ -190,6 +196,7 @@
 
       <!-- VIEW 1: CHAT -->
       <section id="view-chat" class="view active" aria-label="Discussion">
+        <div id="sentinel-sessions-banner" class="sentinel-sessions-banner hidden" role="region" aria-label="Sessions Sentinel actives"></div>
         <div id="chat-dropzone" class="chat-dropzone hidden" aria-hidden="true">
           <div class="dropzone-box">Dépose une image pour l'envoyer à Ruzu</div>
         </div>
@@ -507,6 +514,51 @@
             <div id="routines-list" class="stack-sm"></div>
           </div>
 
+          <div id="quiet-hours-section" class="section-block">
+            <div class="card quiet-hours-card">
+              <div class="card-head">
+                <div>
+                  <div class="row-sm">
+                    <h3>Heures calmes &amp; Digest matinal</h3>
+                    <span id="qh-status-badge" class="pill-badge">Désactivé</span>
+                    <span id="qh-digest-badge" class="pill-badge hidden">0 en attente</span>
+                  </div>
+                  <p class="muted small" style="margin:4px 0 0">Met en attente les alertes de veille pendant la nuit et envoie un seul « Résumé de la nuit » au réveil.</p>
+                </div>
+                <label class="switch" title="Activer les heures calmes">
+                  <input type="checkbox" id="qh-enabled" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <form id="quiet-hours-form" class="form-grid">
+                <div class="field">
+                  <label for="qh-start">Début des heures calmes</label>
+                  <input id="qh-start" type="time" value="22:30" required />
+                </div>
+                <div class="field">
+                  <label for="qh-end">Fin (envoi du digest matinal)</label>
+                  <input id="qh-end" type="time" value="07:30" required />
+                </div>
+                <div class="field field-full">
+                  <label for="qh-timezone">Fuseau horaire</label>
+                  <div class="row-sm">
+                    <input id="qh-timezone" type="text" list="tz-list" value="Europe/Paris" placeholder="Europe/Paris" style="flex:1;min-width:180px" />
+                    <button type="button" id="btn-qh-detect-tz" class="btn btn-secondary btn-sm">Détecter</button>
+                  </div>
+                </div>
+                <div class="field field-full">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="qh-allow-sentinel" checked />
+                    <span>Autoriser les validations Sentinel urgentes à passer pendant les heures calmes</span>
+                  </label>
+                </div>
+                <div class="field field-full row-end">
+                  <button type="submit" id="btn-save-quiet-hours" class="btn btn-primary btn-sm">Enregistrer les heures calmes</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
           <div class="section-block">
             <div class="card">
               <div class="card-head">
@@ -592,6 +644,71 @@
           </div>
 
           <div id="panel-memories" class="section-block">
+            <!-- Collapsible Profile & Style Card -->
+            <details id="profile-card-details" class="card profile-card">
+              <summary class="profile-card-summary">
+                <div class="profile-summary-left">
+                  <span class="profile-icon" aria-hidden="true">✦</span>
+                  <div>
+                    <strong>Mon Profil &amp; Style</strong>
+                    <span id="profile-summary-preview" class="muted small profile-summary-sub">Personnalise le ton, la langue, ta signature et ton contexte pro.</span>
+                  </div>
+                </div>
+                <span id="profile-status-pill" class="pill-badge">Non configuré</span>
+              </summary>
+              <form id="profile-form" class="form-grid profile-form-body">
+                <div class="field">
+                  <label for="prof-display-name">Prénom / Nom d'affichage</label>
+                  <input id="prof-display-name" type="text" maxlength="100" placeholder="ex. Étienne" />
+                </div>
+                <div class="field">
+                  <label for="prof-language">Langue principale</label>
+                  <select id="prof-language">
+                    <option value="fr">Français (fr)</option>
+                    <option value="en">English (en)</option>
+                    <option value="es">Español (es)</option>
+                    <option value="de">Deutsch (de)</option>
+                    <option value="it">Italiano (it)</option>
+                    <option value="pt">Português (pt)</option>
+                    <option value="ja">日本語 (ja)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="prof-tone">Ton &amp; style de réponse</label>
+                  <input id="prof-tone" type="text" maxlength="140" placeholder="ex. Direct, concis, tutoiement" />
+                  <div class="chips-row" id="profile-tone-chips">
+                    <button type="button" class="chip" data-tone-preset="Direct et concis">Direct &amp; concis</button>
+                    <button type="button" class="chip" data-tone-preset="Chaleureux et naturel (tutoiement)">Chaleureux</button>
+                    <button type="button" class="chip" data-tone-preset="Professionnel et structuré">Professionnel</button>
+                    <button type="button" class="chip" data-tone-preset="Formel (vouvoiement)">Formel</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="prof-timezone">Fuseau horaire</label>
+                  <div class="row-sm">
+                    <input id="prof-timezone" type="text" list="tz-list" placeholder="Europe/Paris" style="flex:1;min-width:150px" />
+                    <button type="button" id="btn-prof-detect-tz" class="btn btn-secondary btn-sm">Détecter</button>
+                  </div>
+                </div>
+                <div class="field field-full">
+                  <label for="prof-email-signature">Signature d'email</label>
+                  <textarea id="prof-email-signature" rows="2" maxlength="600" placeholder="ex. Bien cordialement,&#10;Étienne"></textarea>
+                </div>
+                <div class="field field-full">
+                  <label for="prof-work-context">Contexte professionnel &amp; rôle</label>
+                  <textarea id="prof-work-context" rows="2" maxlength="1000" placeholder="ex. Fondateur produit à Paris, collabore avec des équipes tech et design…"></textarea>
+                </div>
+                <div class="field field-full">
+                  <label for="prof-preferences-summary">Préférences globales</label>
+                  <textarea id="prof-preferences-summary" rows="2" maxlength="1200" placeholder="ex. Synthèses en points clés, vols directs le matin, privilégie les trains en Europe…"></textarea>
+                </div>
+                <div class="field field-full profile-form-foot">
+                  <span id="profile-updated-at" class="muted small"></span>
+                  <button type="submit" id="btn-save-profile" class="btn btn-primary btn-sm">Enregistrer mon profil</button>
+                </div>
+              </form>
+            </details>
+
             <form id="memory-add-form" class="card form-inline-card">
               <div class="form-grid">
                 <div class="field field-grow">
@@ -614,6 +731,22 @@
               </div>
             </form>
 
+            <!-- Memory v2 Search & Actions Toolbar -->
+            <div class="toolbar-card">
+              <div class="search-input-wrap">
+                <svg class="search-input-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="memory-search-input" class="search-input" type="search" placeholder="Rechercher dans ta mémoire…" autocomplete="off" aria-label="Rechercher dans la mémoire" />
+                <button type="button" id="btn-clear-memory-search" class="search-clear-btn hidden" aria-label="Effacer la recherche">✕</button>
+              </div>
+              <div class="toolbar-actions">
+                <button type="button" id="btn-consolidate-memories" class="btn btn-positive btn-sm" title="Fusionner les doublons et résoudre les conflits">✦ Consolider / dédupliquer</button>
+                <button type="button" id="btn-export-memories-json" class="btn btn-secondary btn-sm">Exporter JSON</button>
+                <button type="button" id="btn-export-memories-md" class="btn btn-secondary btn-sm">Exporter MD</button>
+                <button type="button" id="btn-import-memories" class="btn btn-secondary btn-sm">Importer</button>
+                <input type="file" id="memory-import-file" accept=".json,application/json" class="hidden" />
+              </div>
+            </div>
+
             <div class="chips-row" id="memory-filter-chips">
               <button type="button" class="chip active" data-mcat="all">Tout</button>
               <button type="button" class="chip" data-mcat="preference">Préférences</button>
@@ -627,6 +760,41 @@
           </div>
 
           <div id="panel-activity" class="section-block hidden">
+            <!-- Audit Trail v2 Search, Filter Chips & CSV Export -->
+            <div class="toolbar-card">
+              <div class="search-input-wrap">
+                <svg class="search-input-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="activity-search-input" class="search-input" type="search" placeholder="Rechercher une action, un outil, un domaine…" autocomplete="off" aria-label="Rechercher dans le journal d'activité" />
+                <button type="button" id="btn-clear-activity-search" class="search-clear-btn hidden" aria-label="Effacer la recherche">✕</button>
+              </div>
+              <div class="toolbar-actions">
+                <button type="button" id="btn-export-activity-csv" class="btn btn-secondary btn-sm">⬇ Exporter CSV</button>
+              </div>
+            </div>
+
+            <div class="audit-filters-stack">
+              <div class="chips-row" id="activity-category-chips" aria-label="Filtrer par catégorie">
+                <button type="button" class="chip active" data-acat="all">Toutes catégories</button>
+                <button type="button" class="chip" data-acat="connector">Connecteur</button>
+                <button type="button" class="chip" data-acat="sentinel">Sentinel</button>
+                <button type="button" class="chip" data-acat="browser">Navigateur</button>
+                <button type="button" class="chip" data-acat="memory">Mémoire</button>
+                <button type="button" class="chip" data-acat="routine">Routine</button>
+                <button type="button" class="chip" data-acat="vault">Coffre</button>
+                <button type="button" class="chip" data-acat="workspace">Fichiers</button>
+                <button type="button" class="chip" data-acat="channel">Canal</button>
+              </div>
+              <div class="chips-row" id="activity-status-chips" aria-label="Filtrer par statut">
+                <button type="button" class="chip active" data-astatus="all">Tous statuts</button>
+                <button type="button" class="chip" data-astatus="ok">OK</button>
+                <button type="button" class="chip" data-astatus="approved">Approuvé</button>
+                <button type="button" class="chip" data-astatus="draft">Brouillon</button>
+                <button type="button" class="chip" data-astatus="denied">Refusé</button>
+                <button type="button" class="chip" data-astatus="blocked">Bloqué</button>
+                <button type="button" class="chip" data-astatus="error">Erreur</button>
+              </div>
+            </div>
+
             <div id="activity-list" class="timeline-list"></div>
           </div>
         </div>
@@ -720,6 +888,17 @@
                   <div class="row-xs">
                     <span id="perm-mic-badge" class="pill-badge">Vérification…</span>
                     <button type="button" id="btn-request-mic" class="btn btn-secondary btn-sm hidden">Autoriser</button>
+                  </div>
+                </div>
+                <div class="divider"></div>
+                <div class="perm-row">
+                  <div class="perm-info">
+                    <strong>Heures calmes &amp; Digest matinal</strong>
+                    <p class="muted small" id="settings-qh-summary">Mets en pause les alertes nocturnes et reçois un seul résumé au réveil.</p>
+                  </div>
+                  <div class="row-xs">
+                    <span id="settings-qh-badge" class="pill-badge">Désactivé</span>
+                    <button type="button" id="btn-settings-open-qh" class="btn btn-secondary btn-sm">Configurer →</button>
                   </div>
                 </div>
               </div>
@@ -842,6 +1021,83 @@
       <div id="sentinel-body" class="sentinel-body"></div>
       <div id="sentinel-error" class="alert-error hidden" role="alert"></div>
       <div id="sentinel-actions" class="sentinel-actions"></div>
+    </div>
+  </div>
+
+  <!-- Shared Timezone Suggestions -->
+  <datalist id="tz-list">
+    <option value="Europe/Paris"></option>
+    <option value="Europe/Brussels"></option>
+    <option value="Europe/Zurich"></option>
+    <option value="Europe/London"></option>
+    <option value="Europe/Berlin"></option>
+    <option value="Europe/Madrid"></option>
+    <option value="America/Montreal"></option>
+    <option value="America/New_York"></option>
+    <option value="America/Los_Angeles"></option>
+    <option value="Asia/Tokyo"></option>
+    <option value="UTC"></option>
+  </datalist>
+
+  <!-- MODAL: EDIT ROUTINE / WATCHER / REMINDER -->
+  <div id="routine-edit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="routine-edit-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3 id="routine-edit-title">Modifier la veille / routine</h3>
+        <button type="button" id="btn-close-routine-edit" class="btn-icon" aria-label="Fermer">✕</button>
+      </div>
+      <form id="routine-edit-form" class="form-grid">
+        <div class="field field-full">
+          <div class="segmented" id="edit-routine-kind-segmented" role="tablist">
+            <button type="button" class="seg-btn active" data-eround="watcher">Veille silencieuse</button>
+            <button type="button" class="seg-btn" data-eround="recurring">Routine récurrente</button>
+            <button type="button" class="seg-btn" data-eround="once">Rappel ponctuel</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ert-name">Nom</label>
+          <input id="ert-name" type="text" required maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="ert-thread">Fil de destination</label>
+          <select id="ert-thread"></select>
+        </div>
+        <div id="ert-cron-group" class="field field-full">
+          <label for="ert-cron">Fréquence (expression cron)</label>
+          <div class="chips-row" id="ert-cron-chips" style="margin-bottom:8px">
+            <button type="button" class="chip" data-ecron="*/15 * * * *">Toutes les 15 min</button>
+            <button type="button" class="chip" data-ecron="0 * * * *">Toutes les heures</button>
+            <button type="button" class="chip" data-ecron="0 */4 * * *">Toutes les 4h</button>
+            <button type="button" class="chip" data-ecron="0 8 * * 1-5">Lun–Ven 8h</button>
+            <button type="button" class="chip" data-ecron="0 8 * * *">Tous les jours 8h</button>
+          </div>
+          <input id="ert-cron" type="text" placeholder="*/15 * * * *" />
+        </div>
+        <div id="ert-once-group" class="field field-full hidden">
+          <label for="ert-run-at">Date et heure du rappel</label>
+          <input id="ert-run-at" type="datetime-local" />
+        </div>
+        <div class="field field-full">
+          <label for="ert-prompt">Instruction pour Ruzu</label>
+          <textarea id="ert-prompt" rows="4" required></textarea>
+        </div>
+        <div class="field field-full" id="ert-silent-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="ert-silent" />
+            <span>Alerter uniquement si quelque chose d'important ou nouveau est détecté (mode veille silencieuse)</span>
+          </label>
+        </div>
+        <div class="field field-full">
+          <label class="checkbox-label">
+            <input type="checkbox" id="ert-enabled" checked />
+            <span>Routine active</span>
+          </label>
+        </div>
+        <div class="field field-full row-end">
+          <button type="button" id="btn-cancel-routine-edit" class="btn btn-secondary btn-sm">Annuler</button>
+          <button type="submit" id="btn-submit-routine-edit" class="btn btn-primary btn-sm">Enregistrer</button>
+        </div>
+      </form>
     </div>
   </div>
 

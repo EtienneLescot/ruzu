@@ -1,7 +1,7 @@
 import cron, { type ScheduledTask } from "node-cron";
 import type { AcpClient } from "./acp-client.js";
 import type { ChatMessage, HubDatabase, RoutineKind, RoutineRecord } from "./db.js";
-import { sendPushNotification } from "./push.js";
+import { isInQuietHours, sendPushNotification, type SendPushOptions } from "./push.js";
 
 export interface RoutinePreset {
   id: string;
@@ -104,6 +104,10 @@ export class RoutineScheduler {
   private runningIds = new Set<string>();
   private readonly onceTickMs: number;
   private readonly onExternalAlert?: (msg: ChatMessage, routine: RoutineRecord) => Promise<void> | void;
+  private readonly onDigestMessage?: (msg: ChatMessage, count: number) => void;
+  private readonly onNotificationPrefsChanged?: () => void;
+  private readonly pushOptions?: SendPushOptions;
+  private flushingDigest = false;
 
   constructor(
     private db: HubDatabase,
@@ -114,10 +118,16 @@ export class RoutineScheduler {
     opts?: {
       onceTickMs?: number;
       onExternalAlert?: (msg: ChatMessage, routine: RoutineRecord) => Promise<void> | void;
+      onDigestMessage?: (msg: ChatMessage, count: number) => void;
+      onNotificationPrefsChanged?: () => void;
+      pushOptions?: SendPushOptions;
     }
   ) {
     this.onceTickMs = opts?.onceTickMs ?? 30_000;
     this.onExternalAlert = opts?.onExternalAlert;
+    this.onDigestMessage = opts?.onDigestMessage;
+    this.onNotificationPrefsChanged = opts?.onNotificationPrefsChanged;
+    this.pushOptions = opts?.pushOptions;
   }
 
   start(): void {
@@ -147,12 +157,94 @@ export class RoutineScheduler {
       this.tasks.set(routine.id, task);
     }
 
-    // Periodic ticker for one-shot reminders (`kind === 'once'` & `run_at <= Date.now()`)
+    // Periodic ticker for one-shot reminders (`kind === 'once'` & `run_at <= Date.now()`) & quiet-hours digest flush
     this.onceTicker = setInterval(() => {
       this.checkDueOnceRoutines();
+      void this.flushNightDigestIfReady();
     }, this.onceTickMs);
     this.onceTicker.unref?.();
     this.checkDueOnceRoutines();
+    void this.flushNightDigestIfReady();
+  }
+
+  async flushNightDigestIfReady(
+    nowMs?: number
+  ): Promise<{ flushed: boolean; count: number; message: ChatMessage | null }> {
+    if (this.flushingDigest) {
+      return { flushed: false, count: 0, message: null };
+    }
+    const effectiveNow = nowMs ?? this.pushOptions?.nowMs ?? Date.now();
+    const pendingCount = this.db.countNotificationDigest();
+    if (pendingCount === 0) {
+      return { flushed: false, count: 0, message: null };
+    }
+    const prefs = this.db.getNotificationPrefs();
+    if (isInQuietHours(prefs, effectiveNow)) {
+      return { flushed: false, count: 0, message: null };
+    }
+
+    this.flushingDigest = true;
+    try {
+      const items = this.db.consumeNotificationDigest();
+      if (items.length === 0) {
+        return { flushed: false, count: 0, message: null };
+      }
+      const plural = items.length > 1 ? "s" : "";
+      const lines = items.map((it) => {
+        const cleanBody = it.body.replace(/\s+/g, " ").trim().slice(0, 180);
+        return `- **${it.title}** : ${cleanBody}`;
+      });
+      const text = `Résumé de la nuit (${items.length} alerte${plural})\n\n${lines.join("\n")}`;
+      const saved = this.db.addMessage({
+        threadId: "main",
+        role: "routine",
+        text,
+      });
+
+      this.db.addActivity({
+        category: "routine",
+        toolName: "night_digest_flush",
+        title: `Résumé de la nuit · ${items.length} alerte${plural}`,
+        detail: items.map((i) => i.title).join(", ").slice(0, 240),
+        status: "ok",
+        threadId: "main",
+      });
+      this.onActivity?.();
+      this.onNotificationPrefsChanged?.();
+      this.onDigestMessage?.(saved, items.length);
+
+      const pushBody =
+        items.length === 1
+          ? `${items[0].title} — ${items[0].body.slice(0, 140)}`
+          : `${items.length} alertes reçues pendant tes heures calmes : ${items
+              .slice(0, 3)
+              .map((i) => i.title)
+              .join(", ")}`;
+
+      await sendPushNotification(
+        this.db,
+        {
+          title: "Ruzu · Résumé de la nuit",
+          body: pushBody,
+          type: "digest",
+          channel: "routines",
+          deepLink: "ruzu://thread/main",
+          threadId: "main",
+          data: {
+            type: "digest",
+            channel: "routines",
+            deepLink: "ruzu://thread/main",
+            threadId: "main",
+            count: items.length,
+          },
+        },
+        { ...this.pushOptions, bypassQuietHours: true }
+      );
+
+      return { flushed: true, count: items.length, message: saved };
+    } finally {
+      this.flushingDigest = false;
+    }
   }
 
   checkDueOnceRoutines(): void {
@@ -181,6 +273,7 @@ export class RoutineScheduler {
     }
 
     this.runningIds.add(id);
+    const runStartedAt = Date.now();
     const threadId = routine.thread_id || "main";
     const isOnce = routine.kind === "once";
 
@@ -208,6 +301,7 @@ export class RoutineScheduler {
         threadId,
       });
 
+      const durationMs = Math.max(0, Date.now() - runStartedAt);
       const silent = routine.notify_only_if_relevant && isSilentWatcherResponse(res.text);
       if (silent) {
         const updated =
@@ -216,6 +310,13 @@ export class RoutineScheduler {
             last_status: "silent",
             ...(isOnce ? { enabled: false } : {}),
           }) || routine;
+        this.db.addRoutineRun({
+          routineId: id,
+          status: "silent",
+          suppressed: true,
+          summary: "Rien de nouveau",
+          durationMs,
+        });
         this.onRoutinesChanged?.();
         return { found: true, silent: true, message: null, routine: updated };
       }
@@ -236,12 +337,22 @@ export class RoutineScheduler {
         takeoverRequested: res.takeoverRequested,
       });
 
+      this.db.addRoutineRun({
+        routineId: id,
+        status: "ok",
+        suppressed: false,
+        summary: saved.text.slice(0, 240),
+        durationMs,
+      });
+
       this.db.addActivity({
         category: "routine",
         toolName: isOnce ? "reminder_run" : routine.kind === "watcher" ? "watcher_run" : "routine_run",
         title: `${isOnce ? "Rappel" : routine.kind === "watcher" ? "Veille" : "Routine"} · ${routine.name}`,
         detail: saved.text.slice(0, 180),
         status: "ok",
+        threadId,
+        durationMs,
       });
       this.onActivity?.();
       this.onRoutinesChanged?.();
@@ -263,22 +374,30 @@ export class RoutineScheduler {
           ? `ruzu://thread/${threadId}`
           : "ruzu://routines";
 
-      await sendPushNotification(this.db, {
-        title: `Ruzu · ${routine.name}`,
-        body: saved.text,
-        type: pushType,
-        channel: pushChannel,
-        deepLink,
-        threadId,
-        data: {
+      const pushRes = await sendPushNotification(
+        this.db,
+        {
+          title: `Ruzu · ${routine.name}`,
+          body: saved.text,
           type: pushType,
           channel: pushChannel,
           deepLink,
-          routineId: routine.id,
           threadId,
-          takeover: res.takeoverRequested,
+          routineId: routine.id,
+          data: {
+            type: pushType,
+            channel: pushChannel,
+            deepLink,
+            routineId: routine.id,
+            threadId,
+            takeover: res.takeoverRequested,
+          },
         },
-      });
+        this.pushOptions
+      );
+      if (pushRes.queuedForDigest) {
+        this.onNotificationPrefsChanged?.();
+      }
 
       if (this.onExternalAlert) {
         await Promise.resolve(this.onExternalAlert(saved, updated)).catch(() => {});
@@ -287,18 +406,28 @@ export class RoutineScheduler {
       return { found: true, silent: false, message: saved, routine: updated };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const durationMs = Math.max(0, Date.now() - runStartedAt);
       const updated =
         this.db.updateRoutine(id, {
           last_run_at: Date.now(),
           last_status: `error: ${msg}`,
           ...(isOnce ? { enabled: false } : {}),
         }) || routine;
+      this.db.addRoutineRun({
+        routineId: id,
+        status: "error",
+        suppressed: false,
+        summary: msg.slice(0, 240),
+        durationMs,
+      });
       this.db.addActivity({
         category: "routine",
         toolName: isOnce ? "reminder_run" : routine.kind === "watcher" ? "watcher_run" : "routine_run",
         title: `${isOnce ? "Rappel" : routine.kind === "watcher" ? "Veille" : "Routine"} · ${routine.name}`,
         detail: msg.slice(0, 180),
         status: "error",
+        threadId,
+        durationMs,
       });
       this.onActivity?.();
       this.onRoutinesChanged?.();

@@ -23,6 +23,7 @@ function resolveNotificationHash(payload) {
   const rawDeepLink = String(data.deepLink || nested.deepLink || "").trim();
   const approvalId = String(data.approvalId || nested.approvalId || "").trim();
   const threadId = String(data.threadId || nested.threadId || "").trim();
+  const routineId = String(data.routineId || nested.routineId || "").trim();
   const channel = String(data.channel || nested.channel || "").trim().toLowerCase();
   const type = String(data.type || nested.type || "").trim().toLowerCase();
 
@@ -47,6 +48,7 @@ function resolveNotificationHash(payload) {
 
   if (approvalId) return `#approval/${encodeURIComponent(approvalId)}`;
   if (threadId) return `#thread/${encodeURIComponent(threadId)}`;
+  if (routineId) return "#routines";
   if (type === "takeover") return "#browser";
   if (channel === "watchers" || channel === "routines") return "#routines";
   if (channel === "sentinel") return "#chat";
@@ -90,12 +92,15 @@ self.addEventListener("push", (event) => {
   const deepLink = String(payload.deepLink || nested.deepLink || "");
   const threadId = String(payload.threadId || nested.threadId || "");
   const approvalId = String(payload.approvalId || nested.approvalId || "");
-  const hash = resolveNotificationHash({ deepLink, channel, type, threadId, approvalId });
+  const routineId = String(payload.routineId || nested.routineId || "");
+  const hash = resolveNotificationHash({ deepLink, channel, type, threadId, approvalId, routineId });
 
   const tag = approvalId
     ? `ruzu-approval-${approvalId}`
     : threadId
     ? `ruzu-thread-${threadId}`
+    : routineId
+    ? `ruzu-routine-${routineId}`
     : `ruzu-${channel || "alert"}`;
 
   const options = {
@@ -111,6 +116,7 @@ self.addEventListener("push", (event) => {
       type,
       threadId,
       approvalId,
+      routineId,
       hash,
     },
   };
@@ -154,6 +160,7 @@ self.addEventListener("notificationclick", (event) => {
           channel: data.channel || "",
           threadId: data.threadId || "",
           approvalId: data.approvalId || "",
+          routineId: data.routineId || "",
         });
         return;
       }

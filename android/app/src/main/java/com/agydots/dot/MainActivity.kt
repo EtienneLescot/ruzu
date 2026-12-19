@@ -134,6 +134,11 @@ class MainActivity : FragmentActivity() {
                         putExtra(RecognizerIntent.EXTRA_PROMPT, "Parle à Ruzu…")
                     }
                     runCatching { voiceLauncher.launch(speechIntent) }
+                        .onFailure {
+                            viewModel.showTransientMessage(
+                                "Dictée vocale indisponible sur cet appareil — utilise le clavier ou installe la reconnaissance vocale."
+                            )
+                        }
                 }
 
                 val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -176,6 +181,18 @@ class MainActivity : FragmentActivity() {
                     if (!shared.isNullOrBlank()) {
                         draftText = if (draftText.isBlank()) shared else "$draftText\n$shared"
                         viewModel.consumePendingSharedText()
+                    }
+                }
+
+                LaunchedEffect(state.pendingVoiceTrigger) {
+                    if (state.pendingVoiceTrigger) {
+                        viewModel.consumePendingVoiceTrigger()
+                        refreshPermissionsSnapshot()
+                        if (PermissionsManager.isMicrophoneGranted(this@MainActivity)) {
+                            startVoiceRecognition()
+                        } else {
+                            showMicRationale = true
+                        }
                     }
                 }
 
@@ -277,6 +294,8 @@ class MainActivity : FragmentActivity() {
                             refreshPermissionsSnapshot()
                             viewModel.setSettingsOpen(true)
                         },
+                        onRevokeSentinelSession = viewModel::revokeSentinelSession,
+                        onFetchBrowserScreenshot = viewModel::fetchLiveBrowserScreenshotBytes,
                         onExitDemoToConnect = viewModel::exitToOnboarding,
                         onClearError = viewModel::clearError
                     )
@@ -383,6 +402,12 @@ class MainActivity : FragmentActivity() {
                     ThreadsSheet(
                         threads = state.threads,
                         activeThreadId = state.activeThreadId,
+                        searchQuery = state.crossThreadSearchQuery,
+                        searchResults = state.crossThreadSearchResults,
+                        isSearching = state.isSearchingThreads,
+                        initialOpenCreateGoal = state.threadsOpenCreateGoal,
+                        onSearchQueryChange = viewModel::searchMessagesCrossThread,
+                        onClearSearch = viewModel::clearCrossThreadSearch,
                         onDismiss = { viewModel.setThreadsOpen(false) },
                         onSelectThread = { threadId ->
                             voiceSpeaker.stop()
@@ -531,13 +556,27 @@ class MainActivity : FragmentActivity() {
                 if (state.isMemoryActivityOpen) {
                     MemoryActivitySheet(
                         memories = state.memories,
+                        userProfile = state.userProfile,
+                        isSavingProfile = state.isSavingProfile,
+                        profileStatusMessage = state.profileStatusMessage,
+                        isConsolidatingMemories = state.isConsolidatingMemories,
+                        memoryStatusMessage = state.memoryStatusMessage,
                         activityLog = state.activityLog,
                         artifacts = state.artifacts,
                         downloadingArtifactId = state.downloadingArtifactId,
                         initialTab = state.memoryInitialTab,
                         onDismiss = { viewModel.setMemoryActivityOpen(false) },
+                        onSaveProfile = viewModel::saveUserProfile,
                         onAddMemory = viewModel::addMemory,
+                        onUpdateMemory = viewModel::updateMemory,
+                        onConsolidateMemories = viewModel::consolidateMemories,
+                        onExportMemories = viewModel::exportMemories,
                         onDeleteMemory = viewModel::deleteMemory,
+                        onExportActivityCsv = viewModel::exportActivityCsv,
+                        onJumpToThread = { threadId ->
+                            voiceSpeaker.stop()
+                            viewModel.jumpToThreadFromActivity(threadId)
+                        },
                         onOpenArtifact = viewModel::downloadAndShareArtifact,
                         onDeleteArtifact = viewModel::deleteArtifact
                     )
@@ -547,9 +586,26 @@ class MainActivity : FragmentActivity() {
                     RoutinesSheet(
                         routines = state.routines,
                         presets = state.routinePresets,
+                        quietHours = state.quietHours,
+                        isSavingQuietHours = state.isSavingQuietHours,
+                        quietHoursStatusMessage = state.quietHoursStatusMessage,
+                        routineRunsById = state.routineRunsById,
+                        loadingRoutineRunsId = state.loadingRoutineRunsId,
                         onDismiss = { viewModel.setRoutinesOpen(false) },
+                        onSaveQuietHours = viewModel::saveQuietHours,
                         onActivatePreset = viewModel::activateRoutinePreset,
                         onCreate = viewModel::createRoutine,
+                        onUpdateRoutine = { id, name, cron, prompt, notifyOnly ->
+                            viewModel.updateRoutine(
+                                id = id,
+                                name = name,
+                                cron = cron,
+                                prompt = prompt,
+                                notifyOnlyIfRelevant = notifyOnly
+                            )
+                        },
+                        onSnoozeRoutine = viewModel::snoozeRoutine,
+                        onLoadRoutineRuns = viewModel::loadRoutineRuns,
                         onToggle = viewModel::toggleRoutine,
                         onRunNow = viewModel::runRoutineNow,
                         onDelete = viewModel::deleteRoutine
@@ -643,6 +699,34 @@ class MainActivity : FragmentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
 
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+            val combinedText = when {
+                !sharedSubject.isNullOrBlank() && !sharedText.isNullOrBlank() && !sharedText.contains(sharedSubject) ->
+                    "$sharedSubject\n$sharedText"
+                !sharedText.isNullOrBlank() -> sharedText
+                else -> sharedSubject
+            }
+            val uris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }?.filterNotNull().orEmpty().ifEmpty {
+                val clip = intent.clipData
+                if (clip != null) {
+                    (0 until clip.itemCount).mapNotNull { clip.getItemAt(it)?.uri }
+                } else {
+                    emptyList()
+                }
+            }
+            if (!combinedText.isNullOrBlank() || uris.isNotEmpty()) {
+                viewModel.receiveSharedMultiple(combinedText, uris, intent.type)
+                return
+            }
+        }
+
         if (intent.action == Intent.ACTION_SEND) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
@@ -652,14 +736,18 @@ class MainActivity : FragmentActivity() {
                 !sharedText.isNullOrBlank() -> sharedText
                 else -> sharedSubject
             }
-            val sharedImageUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val sharedStreamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
             }
-            if (!combinedText.isNullOrBlank() || sharedImageUri != null) {
-                viewModel.receiveSharedContent(combinedText, sharedImageUri)
+            if (sharedStreamUri != null) {
+                viewModel.receiveSharedMultiple(combinedText, listOf(sharedStreamUri), intent.type)
+                return
+            }
+            if (!combinedText.isNullOrBlank()) {
+                viewModel.receiveSharedContent(combinedText, null)
                 return
             }
         }

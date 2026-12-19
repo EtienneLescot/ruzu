@@ -179,6 +179,56 @@ public struct ToolEventRecord: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let status: String
     public let url: String?
+    public let startedAt: Int64?
+    public let finishedAt: Int64?
+    public let durationMs: Int64?
+    public let summary: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, status, url, startedAt, finishedAt, durationMs, summary
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case started_at
+        case finished_at
+        case duration_ms
+    }
+
+    public init(
+        id: String,
+        name: String,
+        status: String,
+        url: String? = nil,
+        startedAt: Int64? = nil,
+        finishedAt: Int64? = nil,
+        durationMs: Int64? = nil,
+        summary: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.status = status
+        self.url = url
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.durationMs = durationMs
+        self.summary = summary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fb = try decoder.container(keyedBy: FallbackKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "tool"
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "running"
+        self.url = try c.decodeIfPresent(String.self, forKey: .url)
+        self.startedAt = try c.decodeIfPresent(Int64.self, forKey: .startedAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .started_at)
+        self.finishedAt = try c.decodeIfPresent(Int64.self, forKey: .finishedAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .finished_at)
+        self.durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .duration_ms)
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary)
+    }
 }
 
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
@@ -563,6 +613,247 @@ public struct RoutinePresetsResponse: Codable, Equatable, Sendable {
 
 public struct RoutinesResponse: Codable, Sendable {
     public let routines: [RoutineRecord]
+}
+
+public struct UpdateRoutineRequest: Encodable, Sendable {
+    public var name: String?
+    public var cron: String?
+    public var prompt: String?
+    public var enabled: Bool?
+    public var kind: String?
+    public var runAt: Int64?
+    public var notifyOnlyIfRelevant: Bool?
+    public var threadId: String?
+
+    public init(
+        name: String? = nil,
+        cron: String? = nil,
+        prompt: String? = nil,
+        enabled: Bool? = nil,
+        kind: String? = nil,
+        runAt: Int64? = nil,
+        notifyOnlyIfRelevant: Bool? = nil,
+        threadId: String? = nil
+    ) {
+        self.name = name
+        self.cron = cron
+        self.prompt = prompt
+        self.enabled = enabled
+        self.kind = kind
+        self.runAt = runAt
+        self.notifyOnlyIfRelevant = notifyOnlyIfRelevant
+        self.threadId = threadId
+    }
+}
+
+public struct RoutineRunRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: Int64
+    public let routineId: String
+    public let status: String
+    public let suppressed: Bool
+    public let summary: String
+    public let durationMs: Int64?
+    public let createdAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case id, routineId, status, suppressed, summary, durationMs, createdAt
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case routine_id
+        case duration_ms
+        case created_at
+    }
+
+    public init(
+        id: Int64,
+        routineId: String,
+        status: String = "ok",
+        suppressed: Bool = false,
+        summary: String = "",
+        durationMs: Int64? = nil,
+        createdAt: Int64 = 0
+    ) {
+        self.id = id
+        self.routineId = routineId
+        self.status = status
+        self.suppressed = suppressed
+        self.summary = summary
+        self.durationMs = durationMs
+        self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fb = try decoder.container(keyedBy: FallbackKeys.self)
+        if let intId = try? c.decode(Int64.self, forKey: .id) {
+            self.id = intId
+        } else if let strId = try? c.decode(String.self, forKey: .id), let parsed = Int64(strId) {
+            self.id = parsed
+        } else {
+            self.id = 0
+        }
+        self.routineId = try c.decodeIfPresent(String.self, forKey: .routineId)
+            ?? fb.decodeIfPresent(String.self, forKey: .routine_id)
+            ?? ""
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "ok"
+        if let boolSup = try? c.decodeIfPresent(Bool.self, forKey: .suppressed) {
+            self.suppressed = boolSup
+        } else if let intSup = try? c.decodeIfPresent(Int.self, forKey: .suppressed) {
+            self.suppressed = intSup != 0
+        } else {
+            self.suppressed = false
+        }
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .duration_ms)
+        self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .created_at)
+            ?? 0
+    }
+}
+
+public struct RoutineRunStats: Codable, Equatable, Sendable {
+    public let total: Int
+    public let alerts: Int
+    public let silent: Int
+
+    public init(total: Int = 0, alerts: Int = 0, silent: Int = 0) {
+        self.total = total
+        self.alerts = alerts
+        self.silent = silent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case total, alerts, silent
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.total = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+        self.alerts = try c.decodeIfPresent(Int.self, forKey: .alerts) ?? 0
+        self.silent = try c.decodeIfPresent(Int.self, forKey: .silent) ?? 0
+    }
+}
+
+public struct RoutineRunsResponse: Codable, Equatable, Sendable {
+    public let runs: [RoutineRunRecord]
+    public let stats: RoutineRunStats
+
+    public init(runs: [RoutineRunRecord] = [], stats: RoutineRunStats = RoutineRunStats()) {
+        self.runs = runs
+        self.stats = stats
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case runs, stats
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedRuns = try c.decodeIfPresent([RoutineRunRecord].self, forKey: .runs) ?? []
+        self.runs = decodedRuns
+        if let decodedStats = try c.decodeIfPresent(RoutineRunStats.self, forKey: .stats) {
+            self.stats = decodedStats
+        } else {
+            let silentCount = decodedRuns.filter { $0.suppressed || $0.status == "silent" }.count
+            self.stats = RoutineRunStats(
+                total: decodedRuns.count,
+                alerts: max(0, decodedRuns.count - silentCount),
+                silent: silentCount
+            )
+        }
+    }
+}
+
+public struct SnoozeRoutineRequest: Encodable, Sendable {
+    public let minutes: Int?
+    public let untilTomorrowMorning: Bool?
+
+    public init(minutes: Int? = nil, untilTomorrowMorning: Bool? = nil) {
+        self.minutes = minutes
+        self.untilTomorrowMorning = untilTomorrowMorning
+    }
+}
+
+public struct SnoozeRoutineResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let routine: RoutineRecord?
+    public let routines: [RoutineRecord]?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, routine, routines
+    }
+
+    public init(ok: Bool = true, routine: RoutineRecord? = nil, routines: [RoutineRecord]? = nil) {
+        self.ok = ok
+        self.routine = routine
+        self.routines = routines
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        self.routine = try c.decodeIfPresent(RoutineRecord.self, forKey: .routine)
+        self.routines = try c.decodeIfPresent([RoutineRecord].self, forKey: .routines)
+    }
+}
+
+public struct QuietHoursConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var startHour: Int
+    public var startMinute: Int
+    public var endHour: Int
+    public var endMinute: Int
+    public var timezone: String
+    public var allowSentinelUrgent: Bool
+    public var digestPendingCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, startHour, startMinute, endHour, endMinute, timezone, allowSentinelUrgent, digestPendingCount
+    }
+
+    public init(
+        enabled: Bool = false,
+        startHour: Int = 22,
+        startMinute: Int = 30,
+        endHour: Int = 7,
+        endMinute: Int = 30,
+        timezone: String = "Europe/Paris",
+        allowSentinelUrgent: Bool = true,
+        digestPendingCount: Int = 0
+    ) {
+        self.enabled = enabled
+        self.startHour = startHour
+        self.startMinute = startMinute
+        self.endHour = endHour
+        self.endMinute = endMinute
+        self.timezone = timezone
+        self.allowSentinelUrgent = allowSentinelUrgent
+        self.digestPendingCount = digestPendingCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.startHour = try c.decodeIfPresent(Int.self, forKey: .startHour) ?? 22
+        self.startMinute = try c.decodeIfPresent(Int.self, forKey: .startMinute) ?? 30
+        self.endHour = try c.decodeIfPresent(Int.self, forKey: .endHour) ?? 7
+        self.endMinute = try c.decodeIfPresent(Int.self, forKey: .endMinute) ?? 30
+        self.timezone = try c.decodeIfPresent(String.self, forKey: .timezone) ?? "Europe/Paris"
+        self.allowSentinelUrgent = try c.decodeIfPresent(Bool.self, forKey: .allowSentinelUrgent) ?? true
+        self.digestPendingCount = try c.decodeIfPresent(Int.self, forKey: .digestPendingCount) ?? 0
+    }
+}
+
+public struct NotificationPreferencesResponse: Codable, Equatable, Sendable {
+    public let ok: Bool?
+    public let preferences: QuietHoursConfig
+
+    public init(ok: Bool? = true, preferences: QuietHoursConfig) {
+        self.ok = ok
+        self.preferences = preferences
+    }
 }
 
 public struct RoutineSingleResponse: Codable, Sendable {
@@ -1102,6 +1393,91 @@ public struct ChannelMutationResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct UserProfile: Codable, Equatable, Sendable {
+    public var displayName: String
+    public var tone: String
+    public var language: String
+    public var timezone: String
+    public var emailSignature: String
+    public var workContext: String
+    public var preferencesSummary: String
+    public var updatedAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case displayName, tone, language, timezone, emailSignature, workContext, preferencesSummary, updatedAt
+    }
+
+    public init(
+        displayName: String = "",
+        tone: String = "",
+        language: String = "fr",
+        timezone: String = "Europe/Paris",
+        emailSignature: String = "",
+        workContext: String = "",
+        preferencesSummary: String = "",
+        updatedAt: Int64 = 0
+    ) {
+        self.displayName = displayName
+        self.tone = tone
+        self.language = language
+        self.timezone = timezone
+        self.emailSignature = emailSignature
+        self.workContext = workContext
+        self.preferencesSummary = preferencesSummary
+        self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+        self.tone = try c.decodeIfPresent(String.self, forKey: .tone) ?? ""
+        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "fr"
+        self.timezone = try c.decodeIfPresent(String.self, forKey: .timezone) ?? "Europe/Paris"
+        self.emailSignature = try c.decodeIfPresent(String.self, forKey: .emailSignature) ?? ""
+        self.workContext = try c.decodeIfPresent(String.self, forKey: .workContext) ?? ""
+        self.preferencesSummary = try c.decodeIfPresent(String.self, forKey: .preferencesSummary) ?? ""
+        self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+    }
+}
+
+public struct ProfileResponse: Codable, Equatable, Sendable {
+    public let ok: Bool?
+    public let profile: UserProfile
+
+    public init(ok: Bool? = true, profile: UserProfile) {
+        self.ok = ok
+        self.profile = profile
+    }
+}
+
+public struct UpdateProfileRequest: Encodable, Sendable {
+    public var displayName: String?
+    public var tone: String?
+    public var language: String?
+    public var timezone: String?
+    public var emailSignature: String?
+    public var workContext: String?
+    public var preferencesSummary: String?
+
+    public init(
+        displayName: String? = nil,
+        tone: String? = nil,
+        language: String? = nil,
+        timezone: String? = nil,
+        emailSignature: String? = nil,
+        workContext: String? = nil,
+        preferencesSummary: String? = nil
+    ) {
+        self.displayName = displayName
+        self.tone = tone
+        self.language = language
+        self.timezone = timezone
+        self.emailSignature = emailSignature
+        self.workContext = workContext
+        self.preferencesSummary = preferencesSummary
+    }
+}
+
 public struct MemoryRecord: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let category: String
@@ -1109,24 +1485,198 @@ public struct MemoryRecord: Codable, Equatable, Identifiable, Sendable {
     public let source: String
     public let createdAt: Int64
     public let updatedAt: Int64
+    public let pinned: Bool
+    public let confidence: Double
+    public let lastAccessedAt: Int64?
 
-    public init(id: String, category: String = "fact", content: String, source: String = "agent", createdAt: Int64 = 0, updatedAt: Int64 = 0) {
+    enum CodingKeys: String, CodingKey {
+        case id, category, content, source, createdAt, updatedAt, pinned, confidence, lastAccessedAt
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case created_at
+        case updated_at
+        case last_accessed_at
+    }
+
+    public init(
+        id: String,
+        category: String = "fact",
+        content: String,
+        source: String = "agent",
+        createdAt: Int64 = 0,
+        updatedAt: Int64 = 0,
+        pinned: Bool = false,
+        confidence: Double = 1.0,
+        lastAccessedAt: Int64? = nil
+    ) {
         self.id = id
         self.category = category
         self.content = content
         self.source = source
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.pinned = pinned
+        self.confidence = confidence
+        self.lastAccessedAt = lastAccessedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fb = try decoder.container(keyedBy: FallbackKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.category = try c.decodeIfPresent(String.self, forKey: .category) ?? "fact"
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "agent"
+        self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .created_at)
+            ?? 0
+        self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .updated_at)
+            ?? 0
+        if let boolPin = try? c.decodeIfPresent(Bool.self, forKey: .pinned) {
+            self.pinned = boolPin
+        } else if let intPin = try? c.decodeIfPresent(Int.self, forKey: .pinned) {
+            self.pinned = intPin != 0
+        } else {
+            self.pinned = false
+        }
+        self.confidence = try c.decodeIfPresent(Double.self, forKey: .confidence) ?? 1.0
+        self.lastAccessedAt = try c.decodeIfPresent(Int64.self, forKey: .lastAccessedAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .last_accessed_at)
     }
 }
 
 public struct MemoriesResponse: Codable, Sendable {
     public let memories: [MemoryRecord]
+    public let total: Int?
+
+    public init(memories: [MemoryRecord], total: Int? = nil) {
+        self.memories = memories
+        self.total = total
+    }
 }
 
 public struct CreateMemoryRequest: Codable, Sendable {
     public let content: String
     public let category: String
+}
+
+public struct UpdateMemoryRequest: Encodable, Sendable {
+    public var content: String?
+    public var category: String?
+    public var pinned: Bool?
+
+    public init(content: String? = nil, category: String? = nil, pinned: Bool? = nil) {
+        self.content = content
+        self.category = category
+        self.pinned = pinned
+    }
+}
+
+public struct ConsolidateMemoriesResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let mergedCount: Int
+    public let removedIds: [String]
+    public let memories: [MemoryRecord]
+
+    enum CodingKeys: String, CodingKey {
+        case ok, mergedCount, removedIds, memories
+    }
+
+    public init(
+        ok: Bool = true,
+        mergedCount: Int = 0,
+        removedIds: [String] = [],
+        memories: [MemoryRecord] = []
+    ) {
+        self.ok = ok
+        self.mergedCount = mergedCount
+        self.removedIds = removedIds
+        self.memories = memories
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        self.mergedCount = try c.decodeIfPresent(Int.self, forKey: .mergedCount) ?? 0
+        self.removedIds = try c.decodeIfPresent([String].self, forKey: .removedIds) ?? []
+        self.memories = try c.decodeIfPresent([MemoryRecord].self, forKey: .memories) ?? []
+    }
+}
+
+public struct CrossThreadSearchHit: Codable, Equatable, Identifiable, Sendable {
+    public let messageId: Int64
+    public let threadId: String
+    public let threadTitle: String
+    public let role: String
+    public let snippet: String
+    public let createdAt: Int64
+
+    public var id: String { "\(threadId)-\(messageId)" }
+
+    enum CodingKeys: String, CodingKey {
+        case messageId, threadId, threadTitle, role, snippet, createdAt
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case message_id
+        case thread_id
+        case thread_title
+        case text
+        case created_at
+    }
+
+    public init(
+        messageId: Int64,
+        threadId: String,
+        threadTitle: String,
+        role: String = "assistant",
+        snippet: String,
+        createdAt: Int64 = 0
+    ) {
+        self.messageId = messageId
+        self.threadId = threadId
+        self.threadTitle = threadTitle
+        self.role = role
+        self.snippet = snippet
+        self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fb = try decoder.container(keyedBy: FallbackKeys.self)
+        if let mid = try? c.decode(Int64.self, forKey: .messageId) {
+            self.messageId = mid
+        } else if let mid = try? fb.decode(Int64.self, forKey: .message_id) {
+            self.messageId = mid
+        } else if let str = try? c.decode(String.self, forKey: .messageId), let parsed = Int64(str) {
+            self.messageId = parsed
+        } else {
+            self.messageId = 0
+        }
+        self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+            ?? fb.decodeIfPresent(String.self, forKey: .thread_id)
+            ?? "main"
+        self.threadTitle = try c.decodeIfPresent(String.self, forKey: .threadTitle)
+            ?? fb.decodeIfPresent(String.self, forKey: .thread_title)
+            ?? "Fil"
+        self.role = try c.decodeIfPresent(String.self, forKey: .role) ?? "assistant"
+        self.snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
+            ?? fb.decodeIfPresent(String.self, forKey: .text)
+            ?? ""
+        self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .created_at)
+            ?? 0
+    }
+}
+
+public struct CrossThreadSearchResponse: Codable, Equatable, Sendable {
+    public let results: [CrossThreadSearchHit]
+
+    public init(results: [CrossThreadSearchHit] = []) {
+        self.results = results
+    }
 }
 
 public struct MemoryMutationResponse: Codable, Sendable {
@@ -1143,8 +1693,34 @@ public struct ActivityLogRecord: Codable, Equatable, Identifiable, Sendable {
     public let detail: String
     public let status: String
     public let createdAt: Int64
+    public let threadId: String?
+    public let engineId: String?
+    public let durationMs: Int64?
 
-    public init(id: Int64, category: String = "connector", toolName: String = "", title: String, detail: String = "", status: String = "ok", createdAt: Int64 = 0) {
+    enum CodingKeys: String, CodingKey {
+        case id, category, toolName, title, detail, status, createdAt, threadId, engineId, durationMs
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case tool_name
+        case created_at
+        case thread_id
+        case engine_id
+        case duration_ms
+    }
+
+    public init(
+        id: Int64,
+        category: String = "connector",
+        toolName: String = "",
+        title: String,
+        detail: String = "",
+        status: String = "ok",
+        createdAt: Int64 = 0,
+        threadId: String? = nil,
+        engineId: String? = nil,
+        durationMs: Int64? = nil
+    ) {
         self.id = id
         self.category = category
         self.toolName = toolName
@@ -1152,11 +1728,91 @@ public struct ActivityLogRecord: Codable, Equatable, Identifiable, Sendable {
         self.detail = detail
         self.status = status
         self.createdAt = createdAt
+        self.threadId = threadId
+        self.engineId = engineId
+        self.durationMs = durationMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fb = try decoder.container(keyedBy: FallbackKeys.self)
+        self.id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
+        self.category = try c.decodeIfPresent(String.self, forKey: .category) ?? "connector"
+        self.toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
+            ?? fb.decodeIfPresent(String.self, forKey: .tool_name)
+            ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "ok"
+        self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .created_at)
+            ?? 0
+        self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+            ?? fb.decodeIfPresent(String.self, forKey: .thread_id)
+        self.engineId = try c.decodeIfPresent(String.self, forKey: .engineId)
+            ?? fb.decodeIfPresent(String.self, forKey: .engine_id)
+        self.durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .duration_ms)
     }
 }
 
 public struct ActivityLogResponse: Codable, Sendable {
     public let items: [ActivityLogRecord]
+    public let total: Int?
+
+    public init(items: [ActivityLogRecord], total: Int? = nil) {
+        self.items = items
+        self.total = total
+    }
+}
+
+public struct SentinelSessionView: Codable, Equatable, Identifiable, Sendable {
+    public let connectorId: String
+    public let displayName: String
+    public let expiresAt: Int64
+    public let remainingSeconds: Int
+
+    public var id: String { connectorId }
+
+    enum CodingKeys: String, CodingKey {
+        case connectorId, displayName, expiresAt, remainingSeconds
+    }
+
+    public init(
+        connectorId: String,
+        displayName: String,
+        expiresAt: Int64,
+        remainingSeconds: Int = 0
+    ) {
+        self.connectorId = connectorId
+        self.displayName = displayName
+        self.expiresAt = expiresAt
+        self.remainingSeconds = remainingSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.connectorId = try c.decode(String.self, forKey: .connectorId)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? self.connectorId
+        self.expiresAt = try c.decodeIfPresent(Int64.self, forKey: .expiresAt) ?? 0
+        self.remainingSeconds = try c.decodeIfPresent(Int.self, forKey: .remainingSeconds) ?? 0
+    }
+}
+
+public struct SentinelSessionsResponse: Codable, Equatable, Sendable {
+    public let ok: Bool?
+    public let sessions: [SentinelSessionView]
+
+    public init(ok: Bool? = true, sessions: [SentinelSessionView] = []) {
+        self.ok = ok
+        self.sessions = sessions
+    }
+}
+
+public enum BrowserScreenshotOutcome: Equatable, Sendable {
+    case image(Data)
+    case redacted
+    case unavailable
 }
 
 public enum WsEvent: Equatable, Sendable {
@@ -1180,6 +1836,9 @@ public enum WsEvent: Equatable, Sendable {
     case artifactsUpdated(artifacts: [ArtifactRecord])
     case enginesUpdated(active: String, engines: [AcpEngineInfo])
     case channelsUpdated(channels: [ExternalChannelView])
+    case profileUpdated(profile: UserProfile)
+    case sentinelSessionsUpdated(sessions: [SentinelSessionView])
+    case notificationPrefsUpdated(preferences: QuietHoursConfig)
     case threadReset(threadId: String)
     case unknown(String)
 
@@ -1296,6 +1955,15 @@ public enum WsEvent: Equatable, Sendable {
         case "channels:updated":
             guard let channels = decodeField("channels", as: [ExternalChannelView].self) else { return .unknown(type) }
             return .channelsUpdated(channels: channels)
+        case "profile:updated":
+            guard let profile = decodeField("profile", as: UserProfile.self) else { return .unknown(type) }
+            return .profileUpdated(profile: profile)
+        case "sentinel:sessions":
+            guard let sessions = decodeField("sessions", as: [SentinelSessionView].self) else { return .unknown(type) }
+            return .sentinelSessionsUpdated(sessions: sessions)
+        case "notifications:prefs_updated":
+            guard let prefs = decodeField("preferences", as: QuietHoursConfig.self) else { return .unknown(type) }
+            return .notificationPrefsUpdated(preferences: prefs)
         case "thread:reset":
             return .threadReset(threadId: eventThreadId)
         default:

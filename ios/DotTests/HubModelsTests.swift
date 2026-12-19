@@ -630,4 +630,317 @@ final class HubModelsTests: XCTestCase {
         XCTAssertTrue(pushTest.relayConfigured)
         XCTAssertEqual(pushTest.details, "apns(relay): 1/1 (e2ee=1) · telegram: 1")
     }
+
+    func testDecodesV15ProfileMemoryConsolidationAndCrossThreadSearch() throws {
+        let profileJson = """
+        {
+          "ok": true,
+          "profile": {
+            "displayName": "Étienne",
+            "tone": "Direct et concis",
+            "language": "fr",
+            "timezone": "Europe/Paris",
+            "emailSignature": "Bien cordialement,\\nÉtienne",
+            "workContext": "Produit & Tech",
+            "preferencesSummary": "Vols directs le matin",
+            "updatedAt": 1766200000000
+          }
+        }
+        """
+        let profileResp = try JSONDecoder().decode(ProfileResponse.self, from: Data(profileJson.utf8))
+        XCTAssertEqual(profileResp.ok, true)
+        XCTAssertEqual(profileResp.profile.displayName, "Étienne")
+        XCTAssertEqual(profileResp.profile.timezone, "Europe/Paris")
+        XCTAssertEqual(profileResp.profile.tone, "Direct et concis")
+
+        let wsProfileRaw = """
+        {
+          "type": "profile:updated",
+          "profile": {
+            "displayName": "Camille",
+            "tone": "Chaleureux",
+            "language": "fr",
+            "timezone": "Europe/Paris"
+          }
+        }
+        """
+        if case let .profileUpdated(wsProfile) = WsEvent.parse(from: wsProfileRaw) {
+            XCTAssertEqual(wsProfile.displayName, "Camille")
+            XCTAssertEqual(wsProfile.tone, "Chaleureux")
+        } else {
+            XCTFail("Expected profileUpdated WS event")
+        }
+
+        let consolidateJson = """
+        {
+          "ok": true,
+          "mergedCount": 2,
+          "removedIds": ["m_dup_1", "m_dup_2"],
+          "memories": [
+            {
+              "id": "m_1",
+              "category": "preference",
+              "content": "Vols directs Paris-Tokyo le matin",
+              "source": "user",
+              "createdAt": 1766000000000,
+              "updatedAt": 1766200000000,
+              "pinned": true,
+              "confidence": 0.96,
+              "lastAccessedAt": 1766210000000
+            },
+            {
+              "id": "m_legacy",
+              "category": "fact",
+              "content": "Habite à Paris",
+              "source": "agent",
+              "created_at": 1765000000000,
+              "updated_at": 1765000000000,
+              "pinned": 1,
+              "last_accessed_at": 1765100000000
+            }
+          ]
+        }
+        """
+        let consolidated = try JSONDecoder().decode(ConsolidateMemoriesResponse.self, from: Data(consolidateJson.utf8))
+        XCTAssertTrue(consolidated.ok)
+        XCTAssertEqual(consolidated.mergedCount, 2)
+        XCTAssertEqual(consolidated.removedIds, ["m_dup_1", "m_dup_2"])
+        XCTAssertEqual(consolidated.memories.count, 2)
+        XCTAssertTrue(consolidated.memories[0].pinned)
+        XCTAssertEqual(consolidated.memories[0].confidence, 0.96, accuracy: 0.001)
+        XCTAssertEqual(consolidated.memories[0].lastAccessedAt, 1_766_210_000_000)
+        XCTAssertTrue(consolidated.memories[1].pinned)
+        XCTAssertEqual(consolidated.memories[1].lastAccessedAt, 1_765_100_000_000)
+
+        let searchJson = """
+        {
+          "results": [
+            {
+              "messageId": 42,
+              "threadId": "goal_japan",
+              "threadTitle": "Veille voyage Japon",
+              "role": "assistant",
+              "snippet": "Vols directs Paris-Tokyo dès 780 EUR",
+              "createdAt": 1766200000000
+            }
+          ]
+        }
+        """
+        let searchResp = try JSONDecoder().decode(CrossThreadSearchResponse.self, from: Data(searchJson.utf8))
+        XCTAssertEqual(searchResp.results.count, 1)
+        XCTAssertEqual(searchResp.results[0].threadId, "goal_japan")
+        XCTAssertEqual(searchResp.results[0].messageId, 42)
+        XCTAssertEqual(searchResp.results[0].id, "goal_japan-42")
+    }
+
+    func testDecodesV15SentinelSessionsExtendedToolEventsAndActivityLog() throws {
+        let wsSentinelRaw = """
+        {
+          "type": "sentinel:sessions",
+          "sessions": [
+            {
+              "connectorId": "google_workspace",
+              "displayName": "Google Workspace (Gmail)",
+              "expiresAt": 1766300000000,
+              "remainingSeconds": 1620
+            }
+          ]
+        }
+        """
+        if case let .sentinelSessionsUpdated(sessions) = WsEvent.parse(from: wsSentinelRaw) {
+            XCTAssertEqual(sessions.count, 1)
+            XCTAssertEqual(sessions[0].connectorId, "google_workspace")
+            XCTAssertEqual(sessions[0].remainingSeconds, 1620)
+        } else {
+            XCTFail("Expected sentinelSessionsUpdated WS event")
+        }
+
+        let toolJson = """
+        {
+          "id": "t_1",
+          "name": "browser_navigate",
+          "status": "done",
+          "url": "https://ruzu.me",
+          "startedAt": 1766200000000,
+          "finishedAt": 1766200001450,
+          "durationMs": 1450,
+          "summary": "Ouverture de ruzu.me"
+        }
+        """
+        let tool = try JSONDecoder().decode(ToolEventRecord.self, from: Data(toolJson.utf8))
+        XCTAssertEqual(tool.durationMs, 1450)
+        XCTAssertEqual(tool.summary, "Ouverture de ruzu.me")
+        XCTAssertEqual(tool.status, "done")
+
+        let actJson = """
+        {
+          "items": [
+            {
+              "id": 99,
+              "category": "browser",
+              "toolName": "browser_navigate",
+              "title": "Navigation",
+              "detail": "https://ruzu.me",
+              "status": "ok",
+              "createdAt": 1766200001450,
+              "threadId": "goal_japan",
+              "engineId": "claude",
+              "durationMs": 1450
+            }
+          ],
+          "total": 1
+        }
+        """
+        let actResp = try JSONDecoder().decode(ActivityLogResponse.self, from: Data(actJson.utf8))
+        XCTAssertEqual(actResp.total, 1)
+        XCTAssertEqual(actResp.items.first?.threadId, "goal_japan")
+        XCTAssertEqual(actResp.items.first?.engineId, "claude")
+        XCTAssertEqual(actResp.items.first?.durationMs, 1450)
+    }
+
+    func testDecodesV15QuietHoursRoutineRunsAndDirectPushPayload() throws {
+        let prefsJson = """
+        {
+          "ok": true,
+          "preferences": {
+            "enabled": true,
+            "startHour": 22,
+            "startMinute": 30,
+            "endHour": 7,
+            "endMinute": 30,
+            "timezone": "Europe/Paris",
+            "allowSentinelUrgent": true,
+            "digestPendingCount": 3
+          }
+        }
+        """
+        let prefsResp = try JSONDecoder().decode(NotificationPreferencesResponse.self, from: Data(prefsJson.utf8))
+        XCTAssertTrue(prefsResp.preferences.enabled)
+        XCTAssertEqual(prefsResp.preferences.startHour, 22)
+        XCTAssertEqual(prefsResp.preferences.startMinute, 30)
+        XCTAssertEqual(prefsResp.preferences.endHour, 7)
+        XCTAssertTrue(prefsResp.preferences.allowSentinelUrgent)
+        XCTAssertEqual(prefsResp.preferences.digestPendingCount, 3)
+
+        let wsPrefsRaw = """
+        {
+          "type": "notifications:prefs_updated",
+          "preferences": {
+            "enabled": true,
+            "startHour": 23,
+            "startMinute": 0,
+            "endHour": 7,
+            "endMinute": 0,
+            "timezone": "Europe/Paris",
+            "allowSentinelUrgent": true,
+            "digestPendingCount": 1
+          }
+        }
+        """
+        if case let .notificationPrefsUpdated(wsPrefs) = WsEvent.parse(from: wsPrefsRaw) {
+            XCTAssertTrue(wsPrefs.enabled)
+            XCTAssertEqual(wsPrefs.startHour, 23)
+            XCTAssertEqual(wsPrefs.digestPendingCount, 1)
+        } else {
+            XCTFail("Expected notificationPrefsUpdated WS event")
+        }
+
+        let runsJson = """
+        {
+          "runs": [
+            {
+              "id": 501,
+              "routineId": "r_watch",
+              "status": "silent",
+              "suppressed": true,
+              "summary": "Rien de nouveau",
+              "durationMs": 740,
+              "createdAt": 1766200000000
+            },
+            {
+              "id": 500,
+              "routine_id": "r_watch",
+              "status": "ok",
+              "suppressed": 0,
+              "summary": "Email urgent détecté",
+              "duration_ms": 1220,
+              "created_at": 1766190000000
+            }
+          ],
+          "stats": {
+            "total": 10,
+            "alerts": 2,
+            "silent": 8
+          }
+        }
+        """
+        let runsResp = try JSONDecoder().decode(RoutineRunsResponse.self, from: Data(runsJson.utf8))
+        XCTAssertEqual(runsResp.runs.count, 2)
+        XCTAssertTrue(runsResp.runs[0].suppressed)
+        XCTAssertFalse(runsResp.runs[1].suppressed)
+        XCTAssertEqual(runsResp.runs[1].durationMs, 1220)
+        XCTAssertEqual(runsResp.stats.total, 10)
+        XCTAssertEqual(runsResp.stats.silent, 8)
+        XCTAssertEqual(runsResp.stats.alerts, 2)
+
+        // Verify E2EE push decryption preserves routineId for Direct-Action Snooze
+        let keyB64 = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
+        let watcherPayload = DecryptedPushPayload(
+            title: "Veille Emails",
+            body: "Nouvel email urgent",
+            type: "watcher",
+            deepLink: "ruzu://thread/main",
+            threadId: "main",
+            routineId: "r_watch"
+        )
+        let sealed = try PushCrypto.encrypt(pushE2eKeyB64: keyB64, payload: watcherPayload)
+        let resolved = AppDelegate.resolvePayload(
+            userInfo: ["ruzu_enc": ["iv": sealed.ivB64, "ct": sealed.ciphertextB64]],
+            pushE2eKey: keyB64
+        )
+        XCTAssertEqual(resolved.routineId, "r_watch")
+        XCTAssertEqual(resolved.threadId, "main")
+    }
+
+    func testVoiceDeepLinkAndSharedInboxStore() throws {
+        XCTAssertEqual(DeepLinkRouter.parse("ruzu://voice"), .voice)
+        XCTAssertEqual(DeepLinkRouter.parse("https://ruzu.me/open/voice"), .voice)
+        XCTAssertEqual(DeepLinkRouter.parse("ruzu://share"), .share(text: ""))
+
+        let suiteName = "me.ruzu.tests.\(UUID().uuidString)"
+        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SharedInboxStore(defaults: isolatedDefaults)
+        let item = SharedInboxItem(
+            text: "Résume cet article",
+            url: "https://ruzu.me/blog",
+            attachmentNames: ["capture.jpg"]
+        )
+        XCTAssertTrue(item.composedPrompt.contains("Résume cet article"))
+        XCTAssertTrue(item.composedPrompt.contains("https://ruzu.me/blog"))
+        XCTAssertTrue(item.composedPrompt.contains("capture.jpg"))
+
+        store.enqueueInboxItem(item)
+        XCTAssertEqual(store.peekInboxItems().count, 1)
+        let consumed = store.consumeAllInboxItems()
+        XCTAssertEqual(consumed.count, 1)
+        XCTAssertEqual(consumed[0].url, "https://ruzu.me/blog")
+        XCTAssertTrue(store.peekInboxItems().isEmpty)
+
+        let snap = RuzuWidgetSnapshot(
+            activeWatchersCount: 3,
+            lastSummary: "3 veilles actives",
+            connected: true,
+            activeSentinelCount: 1,
+            updatedAt: 1_766_200_000_000
+        )
+        store.saveWidgetSnapshot(snap)
+        XCTAssertEqual(store.loadWidgetSnapshot(), snap)
+
+        let intentAction = PendingIntentAction(deepLink: "ruzu://voice", autoSendPrompt: nil)
+        store.setPendingIntentAction(intentAction)
+        XCTAssertEqual(store.consumePendingIntentAction()?.deepLink, "ruzu://voice")
+        XCTAssertNil(store.consumePendingIntentAction())
+    }
 }

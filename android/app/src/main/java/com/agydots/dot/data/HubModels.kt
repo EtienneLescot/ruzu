@@ -4,11 +4,13 @@ import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.VaultApprovalRequest
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -103,7 +105,11 @@ data class ToolEventRecord(
     val id: String,
     val name: String,
     val status: String,
-    val url: String? = null
+    val url: String? = null,
+    val startedAt: Long? = null,
+    val finishedAt: Long? = null,
+    val durationMs: Long? = null,
+    val summary: String? = null
 )
 
 @Serializable
@@ -418,19 +424,82 @@ data class MemoryRecord(
     val category: String = "fact",
     val content: String,
     val source: String = "agent",
+    val pinned: Boolean = false,
+    val confidence: Double = 1.0,
+    val lastAccessedAt: Long? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )
 
 @Serializable
 data class MemoriesResponse(
-    val memories: List<MemoryRecord> = emptyList()
+    val memories: List<MemoryRecord> = emptyList(),
+    val total: Int = 0
 )
 
 @Serializable
 data class CreateMemoryRequest(
     val content: String,
     val category: String = "fact"
+)
+
+@Serializable
+data class UpdateMemoryRequest(
+    val content: String? = null,
+    val category: String? = null,
+    val pinned: Boolean? = null
+)
+
+@Serializable
+data class ConsolidateMemoriesResponse(
+    val ok: Boolean = true,
+    val mergedCount: Int = 0,
+    val removedIds: List<String> = emptyList(),
+    val memories: List<MemoryRecord> = emptyList()
+)
+
+@Serializable
+data class UserProfile(
+    val displayName: String = "",
+    val tone: String = "",
+    val language: String = "fr",
+    val timezone: String = "Europe/Paris",
+    val emailSignature: String = "",
+    val workContext: String = "",
+    val preferencesSummary: String = "",
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class ProfileResponse(
+    val ok: Boolean = true,
+    val profile: UserProfile = UserProfile()
+)
+
+@Serializable
+data class UpdateProfileRequest(
+    val displayName: String? = null,
+    val tone: String? = null,
+    val language: String? = null,
+    val timezone: String? = null,
+    val emailSignature: String? = null,
+    val workContext: String? = null,
+    val preferencesSummary: String? = null
+)
+
+@Serializable
+data class CrossThreadSearchHit(
+    val messageId: Long = 0L,
+    val threadId: String = "main",
+    val threadTitle: String = "",
+    val role: String = "assistant",
+    val snippet: String = "",
+    val createdAt: Long = 0L
+)
+
+@Serializable
+data class CrossThreadSearchResponse(
+    val results: List<CrossThreadSearchHit> = emptyList()
 )
 
 @Serializable
@@ -448,12 +517,102 @@ data class ActivityLogRecord(
     val title: String,
     val detail: String = "",
     val status: String = "ok",
-    val createdAt: Long = 0L
+    val createdAt: Long = 0L,
+    val threadId: String? = null,
+    val engineId: String? = null,
+    val durationMs: Long? = null
 )
 
 @Serializable
 data class ActivityLogResponse(
-    val items: List<ActivityLogRecord> = emptyList()
+    val items: List<ActivityLogRecord> = emptyList(),
+    val total: Int = 0
+)
+
+@Serializable
+data class SentinelSessionView(
+    val connectorId: String,
+    val displayName: String = "",
+    val expiresAt: Long = 0L,
+    val remainingSeconds: Int = 0
+)
+
+@Serializable
+data class SentinelSessionsResponse(
+    val sessions: List<SentinelSessionView> = emptyList()
+)
+
+@Serializable
+data class SentinelRevokeResponse(
+    val ok: Boolean = true,
+    val sessions: List<SentinelSessionView> = emptyList()
+)
+
+@Serializable
+data class QuietHoursConfig(
+    val enabled: Boolean = false,
+    val startHour: Int = 22,
+    val startMinute: Int = 30,
+    val endHour: Int = 7,
+    val endMinute: Int = 30,
+    val timezone: String = "Europe/Paris",
+    val allowSentinelUrgent: Boolean = true,
+    val digestPendingCount: Int = 0
+)
+
+@Serializable
+data class NotificationPrefsResponse(
+    val ok: Boolean = true,
+    val preferences: QuietHoursConfig = QuietHoursConfig()
+)
+
+@Serializable
+data class UpdateNotificationPrefsRequest(
+    val enabled: Boolean? = null,
+    val startHour: Int? = null,
+    val startMinute: Int? = null,
+    val endHour: Int? = null,
+    val endMinute: Int? = null,
+    val timezone: String? = null,
+    val allowSentinelUrgent: Boolean? = null
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class RoutineRunRecord(
+    val id: Long = 0L,
+    @JsonNames("routine_id") val routineId: String = "",
+    val status: String = "ok",
+    val suppressed: Boolean = false,
+    val summary: String = "",
+    @JsonNames("duration_ms") val durationMs: Long? = null,
+    @JsonNames("created_at") val createdAt: Long = 0L
+)
+
+@Serializable
+data class RoutineRunStats(
+    val total: Int = 0,
+    val alerts: Int = 0,
+    val silent: Int = 0
+)
+
+@Serializable
+data class RoutineRunsResponse(
+    val runs: List<RoutineRunRecord> = emptyList(),
+    val stats: RoutineRunStats = RoutineRunStats()
+)
+
+@Serializable
+data class SnoozeRoutineRequest(
+    val minutes: Int? = null,
+    val untilTomorrowMorning: Boolean? = null
+)
+
+@Serializable
+data class SnoozeRoutineResponse(
+    val ok: Boolean = true,
+    val routine: RoutineRecord? = null,
+    val routines: List<RoutineRecord> = emptyList()
 )
 
 sealed interface WsEvent {
@@ -472,6 +631,9 @@ sealed interface WsEvent {
     data class ConnectorsUpdated(val connectors: List<ConnectorView>) : WsEvent
     data class ChannelsUpdated(val channels: List<ExternalChannelView>) : WsEvent
     data class MemoriesUpdated(val memories: List<MemoryRecord>) : WsEvent
+    data class ProfileUpdated(val profile: UserProfile) : WsEvent
+    data class SentinelSessionsUpdated(val sessions: List<SentinelSessionView>) : WsEvent
+    data class NotificationPrefsUpdated(val preferences: QuietHoursConfig) : WsEvent
     data class RoutinesUpdated(val routines: List<RoutineRecord>) : WsEvent
     data class ActivityUpdated(val items: List<ActivityLogRecord>) : WsEvent
     data class ThreadsUpdated(val threads: List<ThreadRecord>) : WsEvent
@@ -551,6 +713,15 @@ fun parseWsEvent(raw: String): WsEvent {
         )
         "memories:updated" -> WsEvent.MemoriesUpdated(
             memories = hubJson.decodeFromJsonElement<List<MemoryRecord>>(obj.getValue("memories"))
+        )
+        "profile:updated" -> WsEvent.ProfileUpdated(
+            profile = hubJson.decodeFromJsonElement<UserProfile>(obj.getValue("profile"))
+        )
+        "sentinel:sessions" -> WsEvent.SentinelSessionsUpdated(
+            sessions = hubJson.decodeFromJsonElement<List<SentinelSessionView>>(obj.getValue("sessions"))
+        )
+        "notifications:prefs_updated" -> WsEvent.NotificationPrefsUpdated(
+            preferences = hubJson.decodeFromJsonElement<QuietHoursConfig>(obj.getValue("preferences"))
         )
         "routines:updated" -> WsEvent.RoutinesUpdated(
             routines = hubJson.decodeFromJsonElement<List<RoutineRecord>>(obj.getValue("routines"))

@@ -13,6 +13,7 @@ sealed interface RuzuDestination {
         val error: String = ""
     ) : RuzuDestination
     data class Thread(val threadId: String) : RuzuDestination
+    data class Threads(val openCreateGoal: Boolean = false) : RuzuDestination
     data class Approval(val approvalId: String) : RuzuDestination
     data object LiveBrowser : RuzuDestination
     data object Routines : RuzuDestination
@@ -20,6 +21,7 @@ sealed interface RuzuDestination {
     data class Memory(val tabIndex: Int) : RuzuDestination
     data class Settings(val focusEngines: Boolean = false) : RuzuDestination
     data object Permissions : RuzuDestination
+    data object Voice : RuzuDestination
     data class Share(val text: String) : RuzuDestination
 }
 
@@ -79,9 +81,21 @@ object DeepLinkRouter {
                 error = query["error"].orEmpty().trim()
             )
 
-            "thread", "threads" -> {
+            "thread" -> {
                 val threadId = secondSegment.ifBlank { query["id"].orEmpty().trim() }
                 if (threadId.isEmpty()) null else RuzuDestination.Thread(threadId)
+            }
+
+            "threads", "goals" -> {
+                val threadId = secondSegment.ifBlank { query["id"].orEmpty().trim() }
+                if (threadId.isNotEmpty()) {
+                    RuzuDestination.Thread(threadId)
+                } else {
+                    val wantGoal = route == "goals" ||
+                        query["new"]?.lowercase()?.trim() == "goal" ||
+                        query["kind"]?.lowercase()?.trim() == "goal"
+                    RuzuDestination.Threads(openCreateGoal = wantGoal)
+                }
             }
 
             "approval", "approvals", "sentinel" -> {
@@ -117,6 +131,8 @@ object DeepLinkRouter {
             "engines" -> RuzuDestination.Settings(focusEngines = true)
 
             "permissions" -> RuzuDestination.Permissions
+
+            "voice", "dictate", "dicter" -> RuzuDestination.Voice
 
             "share" -> {
                 val text = query["text"].orEmpty().trim()

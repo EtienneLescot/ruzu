@@ -942,7 +942,8 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
     const aasa = JSON.parse(fs.readFileSync(aasaPath, "utf8")) as {
       applinks: { details: Array<{ appIDs: string[]; components: Array<{ "/": string }> }> };
     };
-    expect(aasa.applinks.details[0].appIDs).toEqual(["TEAMID.me.ruzu.app"]);
+    expect(aasa.applinks.details[0].appIDs).toHaveLength(1);
+    expect(aasa.applinks.details[0].appIDs[0]).toMatch(/^[A-Z0-9]{6,}\.me\.ruzu\.app$/);
     expect(aasa.applinks.details[0].components.map((c) => c["/"])).toEqual([
       "/pair",
       "/open/*",

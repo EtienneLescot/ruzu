@@ -425,7 +425,7 @@ export class ExternalChannelsManager {
     });
 
     this.db.addActivity({
-      category: "connector",
+      category: "channel",
       toolName: "channel_telegram_setup",
       title: `Canal Telegram configuré${nextCfg.botUsername ? ` (${nextCfg.botUsername})` : ""}`,
       detail: "Code d'appairage Zero-Trust généré (valide 10 min).",
@@ -588,7 +588,7 @@ export class ExternalChannelsManager {
             lastError: null,
           });
           this.db.addActivity({
-            category: "connector",
+            category: "channel",
             toolName: "channel_telegram_paired",
             title: "Chat Telegram appairé (Zero-Trust)",
             detail: `Chat #${chatId.slice(-4)} autorisé via code RUZU.`,
@@ -762,7 +762,7 @@ export class ExternalChannelsManager {
     });
 
     this.db.addActivity({
-      category: "connector",
+      category: "channel",
       toolName: "channel_webhook_create",
       title: `Pont Webhook ajouté · ${displayName}`,
       detail: `URL cible : ${parsedUrl.origin}`,

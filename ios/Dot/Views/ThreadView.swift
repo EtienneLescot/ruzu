@@ -12,6 +12,7 @@ struct ThreadView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showVoicePermissionAlert = false
     @State private var voicePermissionMessage = ""
+    @State private var isTimelineExpanded = true
 
     private let bg = RuzuTheme.bg
     private let surface = RuzuTheme.card
@@ -42,6 +43,12 @@ struct ThreadView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
+                }
+
+                if !viewModel.sentinelSessions.isEmpty {
+                    sentinelSessionsBanner
+                        .padding(.horizontal, 14)
+                        .padding(.top, 8)
                 }
 
                 if viewModel.messages.isEmpty && !viewModel.isSending {
@@ -219,9 +226,20 @@ struct ThreadView: View {
             }
             .onAppear {
                 consumePendingSharedText()
+                triggerVoiceDictationIfRequested()
             }
             .onChange(of: viewModel.pendingSharedText) { _, _ in
                 consumePendingSharedText()
+            }
+            .onChange(of: viewModel.shouldStartVoiceDictation) { _, _ in
+                triggerVoiceDictationIfRequested()
+            }
+            .task(id: viewModel.isBrowserToolActive) {
+                guard viewModel.isBrowserToolActive else { return }
+                while !Task.isCancelled && viewModel.isBrowserToolActive {
+                    await viewModel.refreshLiveBrowserPreview()
+                    try? await Task.sleep(for: .milliseconds(2500))
+                }
             }
             .onChange(of: speech.errorMessage) { _, err in
                 guard let err, !err.isEmpty else { return }
@@ -369,6 +387,10 @@ struct ThreadView: View {
                 .accessibilityLabel(isThisSpeaking ? "Arrêter la lecture vocale" : "Écouter cette réponse")
             }
 
+            if !msg.toolEvents.isEmpty {
+                CompletedToolTimelineView(tools: msg.toolEvents)
+            }
+
             if let attributed = try? AttributedString(markdown: msg.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
                 Text(attributed)
                     .font(.body)
@@ -442,15 +464,123 @@ struct ThreadView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 
+    private var sentinelSessionsBanner: some View {
+        TimelineView(.periodic(from: .now, by: 1.0)) { context in
+            let nowEpoch = context.date.timeIntervalSince1970
+            let activeSessions = viewModel.sentinelSessions.filter { session in
+                if session.expiresAt > 0 {
+                    return (Double(session.expiresAt) / 1000.0) > nowEpoch
+                }
+                return session.remainingSeconds > 0
+            }
+            if !activeSessions.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(activeSessions) { session in
+                        let remaining: Int = {
+                            if session.expiresAt > 0 {
+                                return max(0, Int((Double(session.expiresAt) / 1000.0) - nowEpoch))
+                            }
+                            return max(0, session.remainingSeconds)
+                        }()
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.shield.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Sentinel actif · \(session.displayName)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(RuzuTheme.textHi)
+                                    .lineLimit(1)
+                                Text("Autorisation temporaire · \(Self.formatCountdown(remaining)) restantes")
+                                    .font(.caption2)
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                            }
+                            Spacer()
+                            Button("Révoquer") {
+                                Task { await viewModel.revokeSentinelSession(connectorId: session.connectorId) }
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RuzuTheme.seal.opacity(0.22))
+                            .foregroundStyle(RuzuTheme.accent)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(RuzuTheme.accent.opacity(0.45), lineWidth: 1))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(RuzuTheme.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(RuzuTheme.accent.opacity(0.35), lineWidth: 1))
+                    }
+                }
+            }
+        }
+    }
+
     private var streamingCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 RuzuOrb(size: 24, thinking: true, showSealBackground: false)
                 Text(liveStatusLabel)
                     .font(.subheadline)
                     .foregroundStyle(RuzuTheme.textMuted)
                     .lineLimit(1)
+                Spacer()
+                if !viewModel.streamingTools.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isTimelineExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(viewModel.streamingTools.count) étape\(viewModel.streamingTools.count > 1 ? "s" : "")")
+                                .font(.caption2.weight(.medium))
+                            Image(systemName: isTimelineExpanded ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(RuzuTheme.jade)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RuzuTheme.positiveTint)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+
+            if isTimelineExpanded && !viewModel.streamingTools.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(viewModel.streamingTools) { tool in
+                        HStack(spacing: 8) {
+                            toolStatusIcon(tool.status)
+                                .frame(width: 16, height: 16)
+                            Text(Self.humanSummary(for: tool))
+                                .font(.caption)
+                                .foregroundStyle(RuzuTheme.textHi)
+                                .lineLimit(2)
+                            Spacer()
+                            if let ms = tool.durationMs, ms >= 0 {
+                                Text(Self.formatDuration(ms))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(surfaceVariant)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .background(surfaceVariant.opacity(0.7))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+
+            if viewModel.isBrowserToolActive || viewModel.liveBrowserPreviewImage != nil || viewModel.isLiveBrowserPreviewRedacted {
+                liveBrowserMiniPreview
+            }
+
             if !viewModel.streamingText.isEmpty {
                 Text(viewModel.streamingText)
                     .font(.body)
@@ -463,20 +593,127 @@ struct ThreadView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18))
     }
 
+    @ViewBuilder
+    private var liveBrowserMiniPreview: some View {
+        Button {
+            viewModel.isLiveBrowserOpen = true
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: viewModel.isLiveBrowserPreviewRedacted ? "lock.shield.fill" : "globe")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(viewModel.isLiveBrowserPreviewRedacted ? RuzuTheme.accent : RuzuTheme.jade)
+                    Text(viewModel.isLiveBrowserPreviewRedacted ? "Aperçu protégé (Zero-Exposure)" : "Navigateur en direct")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textHi)
+                    Spacer()
+                    Text("Ouvrir →")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.jade)
+                }
+
+                if viewModel.isLiveBrowserPreviewRedacted {
+                    HStack(spacing: 8) {
+                        Image(systemName: "eye.slash.fill")
+                            .foregroundStyle(RuzuTheme.accent)
+                        Text("Capture masquée automatiquement pendant une validation coffre / mot de passe.")
+                            .font(.caption2)
+                            .foregroundStyle(RuzuTheme.textMuted)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(RuzuTheme.shell)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                } else if let previewImg = viewModel.liveBrowserPreviewImage {
+                    Image(uiImage: previewImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 132)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Capture de la page active en cours…")
+                            .font(.caption2)
+                            .foregroundStyle(RuzuTheme.textMuted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(RuzuTheme.shell)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .padding(10)
+            .background(surfaceVariant)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func toolStatusIcon(_ status: String) -> some View {
+        switch status.lowercased() {
+        case "running", "in_progress", "pending":
+            ProgressView()
+                .controlSize(.mini)
+        case "waiting_sentinel", "waiting":
+            Image(systemName: "lock.shield.fill")
+                .font(.caption)
+                .foregroundStyle(RuzuTheme.accent)
+        case "error", "failed":
+            Image(systemName: "xmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+        default:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(RuzuTheme.jade)
+        }
+    }
+
     private var liveStatusLabel: String {
         guard let tool = viewModel.streamingTools.last else { return "Ruzu réfléchit…" }
+        if let summary = tool.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            return summary
+        }
+        return Self.humanSummary(for: tool)
+    }
+
+    static func humanSummary(for tool: ToolEventRecord) -> String {
+        if let summary = tool.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            return summary
+        }
         let n = tool.name.lowercased()
-        if n.contains("web_fetch") { return "Lecture de la page web…" }
-        if n.contains("gmail_send") || n.contains("email_send") { return "Préparation de l'envoi d'email…" }
-        if n.contains("gmail_") || n.contains("email_") { return "Consultation de tes emails…" }
-        if n.contains("gcal_") { return "Consultation de ton agenda…" }
-        if n.contains("gdrive_") || n.contains("gdocs_") || n.contains("gsheets_") { return "Accès à Google Drive…" }
-        if n.contains("memory_") { return "Mise à jour de ta mémoire…" }
-        if n.contains("routine_") || n.contains("watcher_") || n.contains("reminder_") { return "Planification de veille…" }
-        if n.contains("artifact_") { return "Préparation du fichier…" }
-        if n.hasPrefix("mcp_") { return "Appel d'un serveur MCP…" }
-        if n.contains("browser") || n.contains("playwright") || n.contains("navigate") { return "Navigation sur le web…" }
-        return "Ruzu travaille…"
+        if n.contains("web_fetch") { return "Lecture de la page web" }
+        if n.contains("gmail_send") || n.contains("email_send") { return "Préparation de l'envoi d'email" }
+        if n.contains("gmail_") || n.contains("email_") { return "Consultation de tes emails" }
+        if n.contains("gcal_") { return "Consultation de ton agenda" }
+        if n.contains("gdrive_") || n.contains("gdocs_") || n.contains("gsheets_") { return "Accès à Google Drive" }
+        if n.contains("memory_") || n.contains("profile_") { return "Mise à jour de ta mémoire" }
+        if n.contains("history_search") { return "Recherche dans tes fils passés" }
+        if n.contains("routine_") || n.contains("watcher_") || n.contains("reminder_") { return "Planification de veille" }
+        if n.contains("artifact_") { return "Préparation du fichier" }
+        if n.hasPrefix("mcp_") { return "Appel d'un serveur MCP" }
+        if n.contains("browser") || n.contains("playwright") || n.contains("navigate") { return "Navigation sur le web" }
+        return "Action en cours"
+    }
+
+    static func formatDuration(_ ms: Int64) -> String {
+        if ms < 1000 { return "\(ms) ms" }
+        let secs = Double(ms) / 1000.0
+        return String(format: "%.1f s", secs)
+    }
+
+    static func formatCountdown(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let mins = clamped / 60
+        let secs = clamped % 60
+        return String(format: "%02d:%02d", mins, secs)
     }
 
     private var composerBar: some View {
@@ -639,6 +876,14 @@ struct ThreadView: View {
         viewModel.pendingSharedText = nil
     }
 
+    private func triggerVoiceDictationIfRequested() {
+        guard viewModel.shouldStartVoiceDictation else { return }
+        viewModel.shouldStartVoiceDictation = false
+        if !speech.isRecording {
+            handleVoiceDictationTap()
+        }
+    }
+
     private func handleVoiceDictationTap() {
         if speech.isRecording {
             speech.stop()
@@ -667,6 +912,65 @@ struct ThreadView: View {
             withAnimation { proxy.scrollTo("streaming", anchor: .bottom) }
         } else if let last = viewModel.messages.last {
             withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+        }
+    }
+}
+
+private struct CompletedToolTimelineView: View {
+    let tools: [ToolEventRecord]
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .font(.caption2)
+                        .foregroundStyle(RuzuTheme.jade)
+                    Text("\(tools.count) étape\(tools.count > 1 ? "s" : "") exécutée\(tools.count > 1 ? "s" : "")")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(RuzuTheme.textMuted)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(RuzuTheme.textMuted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RuzuTheme.elevated.opacity(0.65))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(tools) { tool in
+                        HStack(spacing: 6) {
+                            Image(systemName: tool.status == "error" ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(tool.status == "error" ? .red : RuzuTheme.jade)
+                            Text(ThreadView.humanSummary(for: tool))
+                                .font(.caption2)
+                                .foregroundStyle(RuzuTheme.textHi)
+                                .lineLimit(2)
+                            Spacer()
+                            if let ms = tool.durationMs, ms >= 0 {
+                                Text(ThreadView.formatDuration(ms))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RuzuTheme.shell.opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
         }
     }
 }

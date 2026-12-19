@@ -1,8 +1,10 @@
+import Foundation
 import SwiftUI
 
 @main
 struct DotApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel = DotViewModel()
 
     var body: some Scene {
@@ -23,6 +25,14 @@ struct DotApp: App {
                 guard let url = activity.webpageURL else { return }
                 routeIncomingUrl(url)
             }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    Task { await viewModel.handleAppDidBecomeActive() }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .ruzuIntentTriggered)) { _ in
+                Task { await viewModel.handleAppDidBecomeActive() }
+            }
             .onAppear {
                 appDelegate.onApnsToken = { token in
                     Task { await viewModel.registerApnsToken(token) }
@@ -30,6 +40,7 @@ struct DotApp: App {
                 appDelegate.onDeepLink = { url in
                     routeIncomingUrl(url)
                 }
+                Task { await viewModel.handleAppDidBecomeActive() }
             }
         }
     }

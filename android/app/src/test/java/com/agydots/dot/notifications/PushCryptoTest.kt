@@ -24,7 +24,8 @@ class PushCryptoTest {
             channel = "sentinel",
             deepLink = "ruzu://approval/appr-99",
             threadId = "goal-1",
-            approvalId = "appr-99"
+            approvalId = "appr-99",
+            routineId = "rt-watch-1"
         )
 
         val (ivB64, ctB64) = PushCrypto.encrypt(keyB64, original)
@@ -38,6 +39,7 @@ class PushCryptoTest {
         assertEquals("ruzu://approval/appr-99", decrypted?.resolvedDeepLink())
         assertEquals("goal-1", decrypted?.resolvedThreadId())
         assertEquals("appr-99", decrypted?.resolvedApprovalId())
+        assertEquals("rt-watch-1", decrypted?.resolvedRoutineId())
     }
 
     @Test

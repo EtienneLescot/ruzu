@@ -17,6 +17,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
     public let deepLink: String?
     public let threadId: String?
     public let approvalId: String?
+    public let routineId: String?
 
     enum CodingKeys: String, CodingKey {
         case title
@@ -26,6 +27,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
         case deepLink
         case threadId
         case approvalId
+        case routineId
         case data
     }
 
@@ -35,6 +37,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
         let deepLink: String?
         let threadId: String?
         let approvalId: String?
+        let routineId: String?
 
         enum CodingKeys: String, CodingKey {
             case type
@@ -42,6 +45,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
             case deepLink
             case threadId
             case approvalId
+            case routineId
         }
     }
 
@@ -52,7 +56,8 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
         channel: String? = nil,
         deepLink: String? = nil,
         threadId: String? = nil,
-        approvalId: String? = nil
+        approvalId: String? = nil,
+        routineId: String? = nil
     ) {
         self.title = title
         self.body = body
@@ -61,6 +66,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
         self.deepLink = deepLink
         self.threadId = threadId
         self.approvalId = approvalId
+        self.routineId = routineId
     }
 
     public init(from decoder: Decoder) throws {
@@ -73,6 +79,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
         self.deepLink = try c.decodeIfPresent(String.self, forKey: .deepLink) ?? nested?.deepLink
         self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId) ?? nested?.threadId
         self.approvalId = try c.decodeIfPresent(String.self, forKey: .approvalId) ?? nested?.approvalId
+        self.routineId = try c.decodeIfPresent(String.self, forKey: .routineId) ?? nested?.routineId
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -84,6 +91,7 @@ public struct DecryptedPushPayload: Codable, Equatable, Sendable {
         try c.encodeIfPresent(deepLink, forKey: .deepLink)
         try c.encodeIfPresent(threadId, forKey: .threadId)
         try c.encodeIfPresent(approvalId, forKey: .approvalId)
+        try c.encodeIfPresent(routineId, forKey: .routineId)
     }
 }
 

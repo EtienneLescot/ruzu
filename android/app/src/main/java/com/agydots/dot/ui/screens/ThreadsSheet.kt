@@ -27,8 +27,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.agydots.dot.data.CrossThreadSearchHit
 import com.agydots.dot.data.ThreadRecord
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBorder
@@ -72,6 +76,12 @@ import com.agydots.dot.ui.theme.RuzuTextHi
 fun ThreadsSheet(
     threads: List<ThreadRecord>,
     activeThreadId: String,
+    searchQuery: String = "",
+    searchResults: List<CrossThreadSearchHit> = emptyList(),
+    isSearching: Boolean = false,
+    initialOpenCreateGoal: Boolean = false,
+    onSearchQueryChange: (String) -> Unit = {},
+    onClearSearch: () -> Unit = {},
     onDismiss: () -> Unit,
     onSelectThread: (String) -> Unit,
     onCreateThread: (title: String, kind: String, goalSummary: String) -> Unit,
@@ -79,12 +89,19 @@ fun ThreadsSheet(
     onDeleteThread: (id: String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showCreateForm by rememberSaveable { mutableStateOf(false) }
-    var newKind by rememberSaveable { mutableStateOf("chat") }
+    var showCreateForm by rememberSaveable { mutableStateOf(initialOpenCreateGoal) }
+    var newKind by rememberSaveable { mutableStateOf(if (initialOpenCreateGoal) "goal" else "chat") }
     var newTitle by rememberSaveable { mutableStateOf("") }
     var newGoalSummary by rememberSaveable { mutableStateOf("") }
     var renamingThreadId by remember { mutableStateOf<String?>(null) }
     var renameDraft by remember { mutableStateOf("") }
+
+    LaunchedEffect(initialOpenCreateGoal) {
+        if (initialOpenCreateGoal) {
+            showCreateForm = true
+            newKind = "goal"
+        }
+    }
 
     val effectiveThreads = remember(threads) {
         if (threads.isEmpty()) {
@@ -155,6 +172,119 @@ fun ThreadsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = DotTextMuted
             )
+
+            // Quick cross-thread search (FTS5 episodic search)
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                singleLine = true,
+                placeholder = { Text("Rechercher dans tous les fils…", color = DotTextMuted) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    when {
+                        isSearching -> CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = DotEmerald
+                        )
+                        searchQuery.isNotEmpty() -> IconButton(
+                            onClick = onClearSearch,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Effacer",
+                                tint = DotTextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = DotEmerald,
+                    unfocusedBorderColor = RuzuLineStrong,
+                    focusedTextColor = DotText,
+                    unfocusedTextColor = DotText,
+                    focusedContainerColor = DotSurfaceVariant,
+                    unfocusedContainerColor = DotSurfaceVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (searchQuery.trim().length >= 2) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (searchResults.isEmpty() && !isSearching) {
+                            "Aucun message trouvé pour « ${searchQuery.trim()} »"
+                        } else {
+                            "Résultats (${searchResults.size})"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DotEmerald
+                    )
+                    searchResults.forEach { hit ->
+                        Surface(
+                            color = DotSurfaceVariant,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onClearSearch()
+                                    onSelectThread(hit.threadId)
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = hit.threadTitle.ifBlank { hit.threadId },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = RuzuTextHi,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        color = RuzuPositiveTint,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hit.role == "user") "Toi" else "Ruzu",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DotEmerald,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = hit.snippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DotTextMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 effectiveThreads.forEach { thread ->

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http2 from "node:http2";
 import { assertPublicHttpUrl } from "./connectors/web-fetch.js";
-import type { HubDatabase, PushTokenRecord, WebPushSubscriptionRecord } from "./db.js";
+import type { HubDatabase, PushTokenRecord, QuietHoursConfig, WebPushSubscriptionRecord } from "./db.js";
 
 export type PushChannel = "sentinel" | "watchers" | "routines";
 
@@ -23,6 +23,7 @@ export interface PushPayload {
   deepLink?: string;
   threadId?: string;
   approvalId?: string;
+  routineId?: string;
   data?: Record<string, unknown>;
 }
 
@@ -30,6 +31,7 @@ export interface PushDeliverySummary {
   fcm: number;
   apns: number;
   web: number;
+  queuedForDigest?: boolean;
   details: string[];
 }
 
@@ -37,6 +39,87 @@ export interface SendPushOptions {
   fetchImpl?: typeof fetch;
   assertEndpointUrl?: (rawUrl: string) => Promise<URL>;
   relayUrlOverride?: string | null;
+  nowMs?: number;
+  bypassQuietHours?: boolean;
+}
+
+function getLocalHourMinute(timezone: string, nowMs: number): { hour: number; minute: number } {
+  let safeTz = "Europe/Paris";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format(new Date(nowMs));
+    safeTz = timezone;
+  } catch {
+    // Fallback to Europe/Paris
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: safeTz,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(nowMs));
+  const rawHour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
+  const rawMinute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+  const hour = Number.isFinite(rawHour) ? rawHour % 24 : 0;
+  const minute = Number.isFinite(rawMinute) ? rawMinute % 60 : 0;
+  return { hour, minute };
+}
+
+export function isInQuietHours(cfg: QuietHoursConfig, nowMs = Date.now()): boolean {
+  if (!cfg.enabled) return false;
+  const startMin = cfg.startHour * 60 + cfg.startMinute;
+  const endMin = cfg.endHour * 60 + cfg.endMinute;
+  if (startMin === endMin) return false;
+  const { hour, minute } = getLocalHourMinute(cfg.timezone || "Europe/Paris", nowMs);
+  const nowMin = hour * 60 + minute;
+  if (startMin < endMin) {
+    return nowMin >= startMin && nowMin < endMin;
+  }
+  // Overnight quiet window (e.g., 22:30 -> 07:30)
+  return nowMin >= startMin || nowMin < endMin;
+}
+
+export function computeTomorrowMorningTimestamp(
+  timezone = "Europe/Paris",
+  targetHour = 9,
+  targetMinute = 0,
+  nowMs = Date.now()
+): number {
+  let safeTz = "Europe/Paris";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format(new Date(nowMs));
+    safeTz = timezone;
+  } catch {
+    // fallback
+  }
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: safeTz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  // Step forward to tomorrow in the user's timezone by probing ~24h ahead and converging to exact local targetHour:targetMinute
+  const partsToday = fmt.formatToParts(new Date(nowMs));
+  const todayDateStr = `${partsToday.find((p) => p.type === "year")?.value}-${partsToday.find((p) => p.type === "month")?.value}-${partsToday.find((p) => p.type === "day")?.value}`;
+  // Construct UTC baseline for tomorrow + 09:00, then adjust offset iteratively (converges in 2 steps even across DST)
+  const [y, m, d] = todayDateStr.split("-").map(Number);
+  const tomorrowUtc = Date.UTC(y, (m || 1) - 1, (d || 1) + 1, targetHour, targetMinute, 0, 0);
+  let guess = tomorrowUtc;
+  for (let i = 0; i < 3; i++) {
+    const p = fmt.formatToParts(new Date(guess));
+    const gy = Number(p.find((x) => x.type === "year")?.value ?? y);
+    const gm = Number(p.find((x) => x.type === "month")?.value ?? m);
+    const gd = Number(p.find((x) => x.type === "day")?.value ?? d);
+    const gh = Number(p.find((x) => x.type === "hour")?.value ?? 0) % 24;
+    const gmin = Number(p.find((x) => x.type === "minute")?.value ?? 0) % 60;
+    const observedAsUtc = Date.UTC(gy, gm - 1, gd, gh, gmin, 0, 0);
+    const diffMs = tomorrowUtc - observedAsUtc;
+    if (diffMs === 0) break;
+    guess += diffMs;
+  }
+  return guess > nowMs ? guess : nowMs + 12 * 3600_000;
 }
 
 interface ApnsConfig {
@@ -443,10 +526,19 @@ function resolveAndroidChannelId(channel: PushChannel): string {
   return "ruzu_routines";
 }
 
+function resolveEffectiveRoutineId(payload: PushPayload): string | undefined {
+  if (payload.routineId && payload.routineId.trim()) return payload.routineId.trim();
+  if (typeof payload.data?.routineId === "string" && payload.data.routineId.trim()) {
+    return payload.data.routineId.trim();
+  }
+  return undefined;
+}
+
 function resolveApnsCategory(channel: PushChannel, effectiveType: string): string | undefined {
   if (effectiveType === "takeover") return "RUZU_TAKEOVER";
   if (channel === "sentinel" || effectiveType === "vault_approval") return "RUZU_SENTINEL";
   if (channel === "watchers" || effectiveType === "watcher") return "RUZU_WATCHER";
+  if (channel === "routines" || effectiveType === "routine") return "RUZU_ROUTINE";
   return undefined;
 }
 
@@ -460,6 +552,7 @@ async function sendApnsToDevice(
   const authority = cfg.useSandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
   const jwt = getCachedApnsJwt(cfg);
   const category = resolveApnsCategory(channel, effectiveType);
+  const routineId = resolveEffectiveRoutineId(payload);
   const apnsBody = JSON.stringify({
     aps: {
       alert: {
@@ -475,6 +568,7 @@ async function sendApnsToDevice(
     ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
     ...(payload.threadId ? { threadId: payload.threadId } : {}),
     ...(payload.approvalId ? { approvalId: payload.approvalId } : {}),
+    ...(routineId ? { routineId } : {}),
   });
 
   return await new Promise((resolve) => {
@@ -540,6 +634,8 @@ function stringifyFcmData(
   if (payload.deepLink) out.deepLink = payload.deepLink;
   if (payload.threadId) out.threadId = payload.threadId;
   if (payload.approvalId) out.approvalId = payload.approvalId;
+  const routineId = resolveEffectiveRoutineId(payload);
+  if (routineId) out.routineId = routineId;
   return out;
 }
 
@@ -595,6 +691,7 @@ function buildRelayRequestBody(
   effectiveType: string,
   channel: PushChannel
 ): { body: Record<string, unknown>; encrypted: boolean } {
+  const routineId = resolveEffectiveRoutineId(payload);
   const cleanPayload: PushPayload = {
     title: payload.title,
     body: payload.body.slice(0, 240),
@@ -603,6 +700,7 @@ function buildRelayRequestBody(
     ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
     ...(payload.threadId ? { threadId: payload.threadId } : {}),
     ...(payload.approvalId ? { approvalId: payload.approvalId } : {}),
+    ...(routineId ? { routineId } : {}),
   };
 
   if (record.push_e2e_key) {
@@ -617,6 +715,7 @@ function buildRelayRequestBody(
           ciphertextB64,
           channel,
           type: effectiveType,
+          ...(routineId ? { routineId } : {}),
         },
       };
     } catch {
@@ -636,6 +735,7 @@ function buildRelayRequestBody(
       ...(cleanPayload.deepLink ? { deepLink: cleanPayload.deepLink } : {}),
       ...(cleanPayload.threadId ? { threadId: cleanPayload.threadId } : {}),
       ...(cleanPayload.approvalId ? { approvalId: cleanPayload.approvalId } : {}),
+      ...(routineId ? { routineId } : {}),
     },
   };
 }
@@ -681,6 +781,30 @@ export async function sendPushNotification(
   opts?: SendPushOptions
 ): Promise<PushDeliverySummary> {
   const summary: PushDeliverySummary = { fcm: 0, apns: 0, web: 0, details: [] };
+  const effectiveType = resolveEffectiveType(payload);
+  const channel = resolveEffectiveChannel(payload, effectiveType);
+  const routineId = resolveEffectiveRoutineId(payload);
+
+  // Quiet Hours enforcement: queue non-urgent pushes into notification_digest_queue
+  const quietPrefs = db.getNotificationPrefs();
+  const bypassQuiet =
+    opts?.bypassQuietHours === true ||
+    effectiveType === "test" ||
+    effectiveType === "digest" ||
+    (channel === "sentinel" && quietPrefs.allowSentinelUrgent);
+
+  if (!bypassQuiet && isInQuietHours(quietPrefs, opts?.nowMs)) {
+    db.enqueueNotificationDigest({
+      title: payload.title,
+      body: payload.body,
+      threadId: payload.threadId ?? null,
+      routineId: routineId ?? null,
+    });
+    summary.queuedForDigest = true;
+    summary.details.push("queued: quiet_hours");
+    return summary;
+  }
+
   const records = db.listPushTokenRecords();
   const webSubs = db.listWebPushSubscriptions();
   if (records.length === 0 && webSubs.length === 0) {
@@ -688,8 +812,6 @@ export async function sendPushNotification(
   }
 
   const fetchFn = opts?.fetchImpl ?? fetch;
-  const effectiveType = resolveEffectiveType(payload);
-  const channel = resolveEffectiveChannel(payload, effectiveType);
   const iosRecords = records.filter((r) => r.platform === "ios");
   const androidRecords = records.filter((r) => r.platform === "android");
   const relayUrl = opts?.relayUrlOverride !== undefined ? opts.relayUrlOverride : getPushRelayUrl();
@@ -790,6 +912,7 @@ export async function sendPushNotification(
       ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
       ...(payload.threadId ? { threadId: payload.threadId } : {}),
       ...(payload.approvalId ? { approvalId: payload.approvalId } : {}),
+      ...(routineId ? { routineId } : {}),
     });
     await Promise.all(
       webSubs.map(async (sub) => {

@@ -324,8 +324,51 @@ const MEMORY_TOOLS: McpToolSpec[] = [
           enum: ["preference", "fact", "contact", "goal", "instruction"],
           description: "Catégorie : preference, fact, contact, goal ou instruction (défaut: fact).",
         },
+        pinned: {
+          type: "boolean",
+          description: "Épingler ce souvenir en priorité permanente (optionnel).",
+        },
       },
       required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_search",
+    description:
+      "Recherche plein texte pertinente (BM25, insensible aux accents) dans la mémoire persistante de l'utilisateur.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Mots-clés à rechercher dans les souvenirs." },
+        category: {
+          type: "string",
+          enum: ["preference", "fact", "contact", "goal", "instruction"],
+          description: "Filtre catégorie optionnel.",
+        },
+        limit: { type: "number", description: "Nombre maximum de résultats (défaut: 15)." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_update",
+    description:
+      "Modifie le contenu, la catégorie ou l'épinglage d'un souvenir existant par son identifiant (préférer à un doublon).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Identifiant mémoire (ex: mem_...)." },
+        content: { type: "string", description: "Nouveau contenu du souvenir." },
+        category: {
+          type: "string",
+          enum: ["preference", "fact", "contact", "goal", "instruction"],
+          description: "Nouvelle catégorie optionnelle.",
+        },
+        pinned: { type: "boolean", description: "Épingler ou désépingler ce souvenir." },
+      },
+      required: ["id"],
       additionalProperties: false,
     },
   },
@@ -347,6 +390,49 @@ const MEMORY_TOOLS: McpToolSpec[] = [
         id: { type: "string", description: "Identifiant mémoire (ex: mem_...)." },
       },
       required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "history_search",
+    description:
+      "Recherche plein texte dans l'historique de toutes les conversations et fils de l'utilisateur pour retrouver une discussion passée.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Mots-clés à rechercher dans les échanges passés." },
+        threadId: { type: "string", description: "Limiter optionnellement à un fil précis." },
+        limit: { type: "number", description: "Nombre max d'extraits retournés (défaut: 10)." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "profile_get",
+    description:
+      "Consulte le profil structuré de l'utilisateur (nom, ton, langue, fuseau horaire, signature email, contexte pro, préférences).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "profile_update",
+    description:
+      "Met à jour un ou plusieurs champs du profil structuré de l'utilisateur (nom, ton, langue, fuseau horaire, signature email, contexte pro, préférences).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        displayName: { type: "string" },
+        tone: { type: "string" },
+        language: { type: "string" },
+        timezone: { type: "string" },
+        emailSignature: { type: "string" },
+        workContext: { type: "string" },
+        preferencesSummary: { type: "string" },
+      },
       additionalProperties: false,
     },
   },
@@ -484,10 +570,19 @@ const ARTIFACT_TOOLS: McpToolSpec[] = [
   },
 ];
 
+export interface ActiveSentinelSession {
+  connectorId: string;
+  displayName: string;
+  expiresAt: number;
+  remainingSeconds: number;
+}
+
 export interface ConnectorManagerHooks {
   onMemoriesChanged?: () => void;
+  onProfileChanged?: () => void;
   onRoutinesChanged?: () => void;
   onActivity?: () => void;
+  onSentinelSessionsChanged?: () => void;
   artifacts?: ArtifactManager;
   remoteMcpOptions?: RemoteMcpClientOptions;
   sessionApprovalTtlMs?: number;
@@ -670,6 +765,7 @@ export class ConnectorManager {
         : existing.autonomy;
     const enabled = typeof patch.enabled === "boolean" ? patch.enabled : existing.enabled;
     // Clear any cached 30-min session approval if autonomy changed or connector disabled
+    const hadSession = this.sessionApprovals.has(id);
     if (patch.autonomy !== undefined || enabled === false) {
       this.sessionApprovals.delete(id);
     }
@@ -683,12 +779,18 @@ export class ConnectorManager {
       configJson: existing.configJson,
       secretsEnc: existing.secretsEnc,
     });
+    if (hadSession && !this.sessionApprovals.has(id)) {
+      this.hooks?.onSentinelSessionsChanged?.();
+    }
     this.onChanged?.();
     return this.listPublicConnectors().find((c) => c.id === id) ?? null;
   }
 
   disconnectConnector(id: string): boolean {
-    this.sessionApprovals.delete(id);
+    const hadSession = this.sessionApprovals.delete(id);
+    if (hadSession) {
+      this.hooks?.onSentinelSessionsChanged?.();
+    }
     if (id === "web_fetch") {
       this.updateConnector("web_fetch", { enabled: false });
       return true;
@@ -696,6 +798,45 @@ export class ConnectorManager {
     const ok = this.db.deleteConnector(id);
     if (ok) this.onChanged?.();
     return ok;
+  }
+
+  listActiveSentinelSessions(): ActiveSentinelSession[] {
+    const now = Date.now();
+    const active: ActiveSentinelSession[] = [];
+    for (const [connectorId, expiresAt] of this.sessionApprovals.entries()) {
+      if (expiresAt <= now) {
+        this.sessionApprovals.delete(connectorId);
+        continue;
+      }
+      const rec = this.db.getConnector(connectorId);
+      const displayName = rec?.displayName || connectorId;
+      active.push({
+        connectorId,
+        displayName,
+        expiresAt,
+        remainingSeconds: Math.max(0, Math.ceil((expiresAt - now) / 1000)),
+      });
+    }
+    active.sort((a, b) => a.expiresAt - b.expiresAt);
+    return active;
+  }
+
+  revokeSentinelSession(connectorId: string): boolean {
+    const cleanId = (connectorId || "").trim();
+    if (!cleanId) return false;
+    const existed = this.sessionApprovals.delete(cleanId);
+    if (!existed) return false;
+    const rec = this.db.getConnector(cleanId);
+    const displayName = rec?.displayName || cleanId;
+    this.recordActivity(
+      "sentinel",
+      "sentinel_session_revoke",
+      `Session Sentinel révoquée · ${displayName}`,
+      "Autorisation temporaire 30 min annulée par l'utilisateur.",
+      "ok"
+    );
+    this.hooks?.onSentinelSessionsChanged?.();
+    return true;
   }
 
   // ---- Remote MCP Connectors (Streamable HTTP JSON-RPC 2.0 + SSRF Protection) ----
@@ -1021,6 +1162,7 @@ export class ConnectorManager {
     }
     if (decision.selectedId === "approve_session") {
       this.sessionApprovals.set(input.connector.id, Date.now() + this.sessionApprovalTtlMs);
+      this.hooks?.onSentinelSessionsChanged?.();
       return "proceed";
     }
     return decision.selectedId === "draft" ? "draft" : "proceed";
@@ -1063,18 +1205,40 @@ export class ConnectorManager {
   }
 
   async executeTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    // ---- Persistent Memory Tools (Always Available) ----
+    // ---- Persistent Memory, Profile & Episodic History Tools (Always Available) ----
     if (name === "memory_list") {
       return { ok: true, memories: this.db.listMemories(100) };
+    }
+    if (name === "memory_search") {
+      const query = String(args.query || "").trim();
+      if (!query) throw new Error("Requête de recherche mémoire requise.");
+      const category = typeof args.category === "string" ? args.category : undefined;
+      const limit = typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : 15;
+      const memories = this.db.searchMemories({ query, category, limit });
+      return { ok: true, memories };
     }
     if (name === "memory_save") {
       const content = String(args.content || "").trim();
       if (!content) throw new Error("Le contenu à mémoriser est requis.");
       const category = typeof args.category === "string" ? (args.category as MemoryCategory) : "fact";
-      const memory = this.db.addMemory({ content, category, source: "agent" });
+      const pinned = typeof args.pinned === "boolean" ? args.pinned : undefined;
+      const memory = this.db.addMemory({ content, category, source: "agent", pinned });
       this.hooks?.onMemoriesChanged?.();
       this.recordActivity("memory", "memory_save", "Mémoire enregistrée", content, "ok");
       return { ok: true, memory };
+    }
+    if (name === "memory_update") {
+      const id = String(args.id || "").trim();
+      if (!id) throw new Error("Identifiant mémoire requis.");
+      const updated = this.db.updateMemory(id, {
+        content: typeof args.content === "string" ? args.content : undefined,
+        category: typeof args.category === "string" ? (args.category as MemoryCategory) : undefined,
+        pinned: typeof args.pinned === "boolean" ? args.pinned : undefined,
+      });
+      if (!updated) throw new Error(`Souvenir introuvable : ${id}`);
+      this.hooks?.onMemoriesChanged?.();
+      this.recordActivity("memory", "memory_update", "Mémoire mise à jour", updated.content, "ok");
+      return { ok: true, memory: updated };
     }
     if (name === "memory_delete") {
       const id = String(args.id || "").trim();
@@ -1085,6 +1249,31 @@ export class ConnectorManager {
         this.recordActivity("memory", "memory_delete", "Mémoire effacée", id, "ok");
       }
       return { ok: deleted, id };
+    }
+    if (name === "history_search") {
+      const query = String(args.query || "").trim();
+      if (!query) throw new Error("Requête de recherche historique requise.");
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : undefined;
+      const limit = typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : 10;
+      const results = this.db.searchMessagesCrossThread({ query, threadId, limit });
+      return { ok: true, results };
+    }
+    if (name === "profile_get") {
+      return { ok: true, profile: this.db.getUserProfile() };
+    }
+    if (name === "profile_update") {
+      const profile = this.db.updateUserProfile({
+        displayName: typeof args.displayName === "string" ? args.displayName : undefined,
+        tone: typeof args.tone === "string" ? args.tone : undefined,
+        language: typeof args.language === "string" ? args.language : undefined,
+        timezone: typeof args.timezone === "string" ? args.timezone : undefined,
+        emailSignature: typeof args.emailSignature === "string" ? args.emailSignature : undefined,
+        workContext: typeof args.workContext === "string" ? args.workContext : undefined,
+        preferencesSummary: typeof args.preferencesSummary === "string" ? args.preferencesSummary : undefined,
+      });
+      this.hooks?.onProfileChanged?.();
+      this.recordActivity("memory", "profile_update", "Profil utilisateur mis à jour", profile.displayName || profile.tone || "Profil", "ok");
+      return { ok: true, profile };
     }
 
     // ---- Routine Scheduler Tools (Always Available) ----

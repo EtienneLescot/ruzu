@@ -91,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.ImageAttachment
+import com.agydots.dot.data.SentinelSessionView
 import com.agydots.dot.data.ToolEventRecord
 import com.agydots.dot.data.WsConnectionState
 import com.agydots.dot.ui.DotUiState
@@ -122,14 +124,20 @@ import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeTint
 import com.agydots.dot.ui.theme.RuzuLine
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
+import com.agydots.dot.ui.theme.RuzuSeal
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -153,6 +161,8 @@ fun ThreadScreen(
     onOpenMemoryActivity: () -> Unit,
     onOpenRoutines: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRevokeSentinelSession: (String) -> Unit = {},
+    onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
     onExitDemoToConnect: () -> Unit = {},
     onClearError: () -> Unit
 ) {
@@ -410,6 +420,13 @@ fun ThreadScreen(
                 }
             }
 
+            if (state.sentinelSessions.isNotEmpty()) {
+                ActiveSentinelSessionsBanner(
+                    sessions = state.sentinelSessions,
+                    onRevoke = onRevokeSentinelSession
+                )
+            }
+
             if (state.messages.isEmpty() && !state.isSending) {
                 EmptyStateWelcome(
                     modifier = Modifier.fillMaxSize(),
@@ -440,7 +457,10 @@ fun ThreadScreen(
                         item(key = "streaming") {
                             StreamingCard(
                                 text = state.streamingText,
-                                activeTools = state.streamingTools
+                                activeTools = state.streamingTools,
+                                vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
+                                onFetchBrowserScreenshot = onFetchBrowserScreenshot,
+                                onOpenLiveBrowser = onOpenLiveBrowser
                             )
                         }
                     }
@@ -621,8 +641,12 @@ private fun AssistantMessageCard(
             }
 
             if (msg.toolEvents.isNotEmpty()) {
-                val distinctTools = remember(msg.toolEvents) {
-                    msg.toolEvents.map { humanToolAction(it, finished = true) }.distinct()
+                val stepItems = remember(msg.toolEvents) {
+                    msg.toolEvents.map { ev ->
+                        val label = ev.summary?.takeIf { it.isNotBlank() } ?: humanToolAction(ev, finished = true)
+                        val dur = formatToolDuration(ev.durationMs)
+                        if (dur != null) "$label ($dur)" else label
+                    }.distinct()
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -640,11 +664,11 @@ private fun AssistantMessageCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (distinctTools.size == 1) distinctTools.first() else "${distinctTools.size} actions effectuées",
+                            text = if (stepItems.size == 1) stepItems.first() else "${stepItems.size} étapes effectuées",
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted
                         )
-                        if (distinctTools.size > 1) {
+                        if (stepItems.size > 1) {
                             Spacer(Modifier.width(4.dp))
                             Icon(
                                 if (showTools) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -654,14 +678,14 @@ private fun AssistantMessageCard(
                             )
                         }
                     }
-                    AnimatedVisibility(visible = showTools && distinctTools.size > 1) {
+                    AnimatedVisibility(visible = showTools && stepItems.size > 1) {
                         Column(
                             modifier = Modifier.padding(start = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            distinctTools.forEach { label ->
+                            stepItems.forEach { label ->
                                 Text(
-                                    text = "• $label",
+                                    text = "✓ $label",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DotTextMuted
                                 )
@@ -806,17 +830,136 @@ private fun AssistantMessageCard(
 }
 
 @Composable
+private fun ActiveSentinelSessionsBanner(
+    sessions: List<SentinelSessionView>,
+    onRevoke: (String) -> Unit
+) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(sessions) {
+        while (isActive) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp)
+    ) {
+        sessions.forEach { session ->
+            val minsLeft = if (session.expiresAt > 0L) {
+                (((session.expiresAt - nowMs) + 59_999L) / 60_000L).coerceAtLeast(1L).toInt()
+            } else {
+                ((session.remainingSeconds + 59) / 60).coerceAtLeast(1)
+            }
+            val label = session.displayName.ifBlank { session.connectorId }
+
+            Surface(
+                color = RuzuAccentSoft,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, DotAmber.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = DotAmber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "$label autorisé · $minsLeft min",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = RuzuTextHi,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = { onRevoke(session.connectorId) },
+                        color = RuzuSeal,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "Révoquer",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StreamingCard(
     text: String,
-    activeTools: List<ToolEventRecord>
+    activeTools: List<ToolEventRecord>,
+    vaultApprovalActive: Boolean = false,
+    onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
+    onOpenLiveBrowser: () -> Unit = {}
 ) {
+    var timelineExpanded by remember { mutableStateOf(true) }
+    var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    val hasActiveBrowserTool = remember(activeTools) {
+        activeTools.any { tool ->
+            val n = tool.name.lowercase()
+            val isBrowser = n.startsWith("browser_") ||
+                n.contains("browser") ||
+                n.contains("playwright") ||
+                n.contains("navigate") ||
+                n.contains("cua")
+            val isRunning = tool.status.equals("running", ignoreCase = true) ||
+                tool.status.equals("pending", ignoreCase = true) ||
+                tool.status.equals("in_progress", ignoreCase = true)
+            isBrowser && isRunning
+        }
+    }
+
+    LaunchedEffect(hasActiveBrowserTool, vaultApprovalActive) {
+        if (!hasActiveBrowserTool || vaultApprovalActive) {
+            previewBitmap = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            val bytes = runCatching { onFetchBrowserScreenshot() }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                val decoded = withContext(Dispatchers.Default) {
+                    runCatching {
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+                previewBitmap = decoded
+            } else {
+                previewBitmap = null
+            }
+            delay(2_500L)
+        }
+    }
+
     val liveStatusLabel = remember(activeTools) {
         val current = activeTools.lastOrNull {
             it.status.equals("running", ignoreCase = true) ||
                 it.status.equals("pending", ignoreCase = true) ||
-                it.status.equals("in_progress", ignoreCase = true)
+                it.status.equals("in_progress", ignoreCase = true) ||
+                it.status.equals("waiting_sentinel", ignoreCase = true)
         } ?: activeTools.lastOrNull()
-        if (current != null) humanToolAction(current, finished = false) else "Ruzu réfléchit…"
+        when {
+            current == null -> "Ruzu réfléchit…"
+            !current.summary.isNullOrBlank() -> current.summary
+            else -> humanToolAction(current, finished = false)
+        }
     }
 
     Surface(
@@ -827,7 +970,10 @@ private fun StreamingCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = activeTools.isNotEmpty()) { timelineExpanded = !timelineExpanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -835,17 +981,159 @@ private fun StreamingCard(
                 Text(
                     text = liveStatusLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = DotTextMuted,
+                    color = RuzuTextHi,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (activeTools.isNotEmpty()) {
+                    val doneCount = activeTools.count {
+                        it.status.equals("done", ignoreCase = true) ||
+                            it.status.equals("completed", ignoreCase = true)
+                    }
+                    Surface(
+                        color = DotSurfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, DotBorder)
+                    ) {
+                        Text(
+                            text = "$doneCount/${activeTools.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotEmerald,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    Icon(
+                        if (timelineExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (timelineExpanded) "Réduire" else "Détails",
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
+
+            AnimatedVisibility(visible = timelineExpanded && activeTools.isNotEmpty()) {
+                Surface(
+                    color = DotSurfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, RuzuLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        activeTools.forEach { step ->
+                            val st = step.status.lowercase()
+                            val isDone = st == "done" || st == "completed"
+                            val isSentinelWait = st == "waiting_sentinel"
+                            val isErr = st == "error" || st == "failed"
+                            val statusGlyph = when {
+                                isSentinelWait -> "🛡️"
+                                isErr -> "✕"
+                                isDone -> "✓"
+                                else -> "⏳"
+                            }
+                            val statusColor = when {
+                                isSentinelWait -> DotAmber
+                                isErr -> DotError
+                                isDone -> DotEmerald
+                                else -> RuzuTextHi
+                            }
+                            val stepLabel = step.summary?.takeIf { it.isNotBlank() }
+                                ?: humanToolAction(step, finished = isDone)
+                            val durationLabel = formatToolDuration(step.durationMs)
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = statusGlyph,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stepLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isDone) DotTextMuted else RuzuTextHi,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (durationLabel != null) {
+                                    Text(
+                                        text = durationLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DotTextMuted.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            previewBitmap?.let { bmp ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(144.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, DotEmerald.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenLiveBrowser)
+                ) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = "Aperçu navigateur en direct",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = DotEmerald,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Direct · Ouvrir",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+
             if (text.isNotBlank()) {
                 MarkdownText(text = text)
             }
         }
+    }
+}
+
+private fun formatToolDuration(durationMs: Long?): String? {
+    if (durationMs == null || durationMs <= 0L) return null
+    return if (durationMs < 1_000L) {
+        "${durationMs} ms"
+    } else {
+        String.format(Locale.FRANCE, "%.1f s", durationMs / 1000.0)
     }
 }
 

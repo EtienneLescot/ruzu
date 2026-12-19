@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_voice"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutShortLabel="@string/shortcut_voice_short"
+        android:shortcutLongLabel="@string/shortcut_voice_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="ruzu://voice"
+            android:targetPackage="me.ruzu.app"
+            android:targetClass="com.agydots.dot.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_new_goal"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_goal"
+        android:shortcutShortLabel="@string/shortcut_goal_short"
+        android:shortcutLongLabel="@string/shortcut_goal_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="ruzu://goals"
+            android:targetPackage="me.ruzu.app"
+            android:targetClass="com.agydots.dot.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_watchers"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_watchers"
+        android:shortcutShortLabel="@string/shortcut_watchers_short"
+        android:shortcutLongLabel="@string/shortcut_watchers_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="ruzu://routines"
+            android:targetPackage="me.ruzu.app"
+            android:targetClass="com.agydots.dot.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_browser"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_browser"
+        android:shortcutShortLabel="@string/shortcut_browser_short"
+        android:shortcutLongLabel="@string/shortcut_browser_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="ruzu://browser"
+            android:targetPackage="me.ruzu.app"
+            android:targetClass="com.agydots.dot.MainActivity" />
+    </shortcut>
+</shortcuts>

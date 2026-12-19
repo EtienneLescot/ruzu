@@ -1897,3 +1897,38 @@ export async function clearDomainSessionViaCdp(
 
   return removed;
 }
+
+export type CdpScreenshotFn = (cdpTarget: string) => Promise<Buffer | null>;
+
+/**
+ * Captures a lightweight JPEG screenshot (quality 55) of the active web page tab via CDP
+ * with a strict 4-second total timeout. Returns null when no active web page is open or CDP is unreachable.
+ */
+export async function captureActivePageScreenshot(
+  cdpTarget: string,
+  timeoutMs = 4000
+): Promise<Buffer | null> {
+  const deadline = Date.now() + timeoutMs;
+  const tab = await findActiveBrowserTab(cdpTarget);
+  if (!tab?.wsUrl) return null;
+
+  const remainingForConnect = Math.max(500, Math.min(2000, deadline - Date.now()));
+  let cdp: SimpleCdpSession | null = null;
+  try {
+    cdp = await SimpleCdpSession.connect(tab.wsUrl, remainingForConnect);
+    const remainingForCapture = Math.max(500, deadline - Date.now());
+    const result = await cdp.send(
+      "Page.captureScreenshot",
+      { format: "jpeg", quality: 55 },
+      remainingForCapture
+    );
+    const b64 = typeof result.data === "string" ? result.data : "";
+    if (!b64) return null;
+    const buf = Buffer.from(b64, "base64");
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  } finally {
+    cdp?.close();
+  }
+}

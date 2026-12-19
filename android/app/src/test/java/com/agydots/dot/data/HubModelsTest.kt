@@ -271,6 +271,180 @@ class HubModelsTest {
     }
 
     @Test
+    fun decodesV150MemoryProfileSentinelQuietHoursAndAuditModels() {
+        val profileRaw = """
+            {
+              "ok": true,
+              "profile": {
+                "displayName": "Étienne",
+                "tone": "Direct et concis",
+                "language": "fr",
+                "timezone": "Europe/Paris",
+                "emailSignature": "Bien cordialement,\nÉtienne",
+                "workContext": "Fondateur produit",
+                "preferencesSummary": "Vols directs le matin",
+                "updatedAt": 1760000100000
+              }
+            }
+        """.trimIndent()
+        val profileResp = hubJson.decodeFromString<ProfileResponse>(profileRaw)
+        assertTrue(profileResp.ok)
+        assertEquals("Étienne", profileResp.profile.displayName)
+        assertEquals("Direct et concis", profileResp.profile.tone)
+        assertEquals("Europe/Paris", profileResp.profile.timezone)
+
+        val wsProfile = parseWsEvent("""{"type":"profile:updated","profile":{"displayName":"Alice","tone":"Chaleureux"}}""")
+        assertTrue(wsProfile is WsEvent.ProfileUpdated)
+        assertEquals("Alice", (wsProfile as WsEvent.ProfileUpdated).profile.displayName)
+
+        val memRaw = """
+            {
+              "memories": [
+                {
+                  "id": "m1",
+                  "category": "instruction",
+                  "content": "Toujours demander Sentinel",
+                  "source": "user",
+                  "pinned": true,
+                  "confidence": 0.95,
+                  "lastAccessedAt": 1760000200000,
+                  "createdAt": 1760000000000,
+                  "updatedAt": 1760000100000
+                }
+              ],
+              "total": 1
+            }
+        """.trimIndent()
+        val memResp = hubJson.decodeFromString<MemoriesResponse>(memRaw)
+        assertEquals(1, memResp.total)
+        assertTrue(memResp.memories.first().pinned)
+        assertEquals(0.95, memResp.memories.first().confidence, 0.001)
+        assertEquals(1760000200000L, memResp.memories.first().lastAccessedAt)
+
+        val consolidateRaw = """{"ok":true,"mergedCount":2,"removedIds":["m2","m3"],"memories":[]}"""
+        val consolidated = hubJson.decodeFromString<ConsolidateMemoriesResponse>(consolidateRaw)
+        assertEquals(2, consolidated.mergedCount)
+        assertEquals(listOf("m2", "m3"), consolidated.removedIds)
+
+        val searchRaw = """
+            {
+              "results": [
+                {
+                  "messageId": 91,
+                  "threadId": "demo_goal_japan",
+                  "threadTitle": "Veille voyage Japon",
+                  "role": "assistant",
+                  "snippet": "Meilleur tarif : 812 € (ANA NH216)",
+                  "createdAt": 1760000300000
+                }
+              ]
+            }
+        """.trimIndent()
+        val searchHits = hubJson.decodeFromString<CrossThreadSearchResponse>(searchRaw).results
+        assertEquals(1, searchHits.size)
+        assertEquals("demo_goal_japan", searchHits.first().threadId)
+        assertEquals(91L, searchHits.first().messageId)
+
+        val sentinelSessionsRaw = """
+            {
+              "sessions": [
+                {
+                  "connectorId": "google_workspace",
+                  "displayName": "Gmail",
+                  "expiresAt": 1760001800000,
+                  "remainingSeconds": 1440
+                }
+              ]
+            }
+        """.trimIndent()
+        val sessions = hubJson.decodeFromString<SentinelSessionsResponse>(sentinelSessionsRaw).sessions
+        assertEquals(1, sessions.size)
+        assertEquals("Gmail", sessions.first().displayName)
+        assertEquals(1440, sessions.first().remainingSeconds)
+
+        val wsSentinel = parseWsEvent("""{"type":"sentinel:sessions","sessions":[{"connectorId":"email_imap","displayName":"Email","expiresAt":1760002000000,"remainingSeconds":900}]}""")
+        assertTrue(wsSentinel is WsEvent.SentinelSessionsUpdated)
+        assertEquals("email_imap", (wsSentinel as WsEvent.SentinelSessionsUpdated).sessions.first().connectorId)
+
+        val quietRaw = """
+            {
+              "preferences": {
+                "enabled": true,
+                "startHour": 22,
+                "startMinute": 30,
+                "endHour": 7,
+                "endMinute": 30,
+                "timezone": "Europe/Paris",
+                "allowSentinelUrgent": true,
+                "digestPendingCount": 3
+              }
+            }
+        """.trimIndent()
+        val quietPrefs = hubJson.decodeFromString<NotificationPrefsResponse>(quietRaw).preferences
+        assertTrue(quietPrefs.enabled)
+        assertEquals(22, quietPrefs.startHour)
+        assertEquals(30, quietPrefs.startMinute)
+        assertEquals(7, quietPrefs.endHour)
+        assertEquals(3, quietPrefs.digestPendingCount)
+
+        val wsNotifPrefs = parseWsEvent("""{"type":"notifications:prefs_updated","preferences":{"enabled":true,"startHour":23,"startMinute":0,"endHour":8,"endMinute":0,"allowSentinelUrgent":true,"digestPendingCount":1}}""")
+        assertTrue(wsNotifPrefs is WsEvent.NotificationPrefsUpdated)
+        assertEquals(23, (wsNotifPrefs as WsEvent.NotificationPrefsUpdated).preferences.startHour)
+        assertEquals(1, wsNotifPrefs.preferences.digestPendingCount)
+
+        val runsRaw = """
+            {
+              "runs": [
+                {
+                  "id": 7,
+                  "routine_id": "rt-1",
+                  "status": "silent",
+                  "suppressed": true,
+                  "summary": "Rien à signaler",
+                  "duration_ms": 540,
+                  "created_at": 1760000400000
+                },
+                {
+                  "id": 8,
+                  "routineId": "rt-1",
+                  "status": "ok",
+                  "suppressed": false,
+                  "summary": "Tarif en baisse",
+                  "durationMs": 1220,
+                  "createdAt": 1760000500000
+                }
+              ],
+              "stats": { "total": 12, "alerts": 2, "silent": 10 }
+            }
+        """.trimIndent()
+        val runsResp = hubJson.decodeFromString<RoutineRunsResponse>(runsRaw)
+        assertEquals(2, runsResp.runs.size)
+        assertEquals("rt-1", runsResp.runs[0].routineId)
+        assertEquals(540L, runsResp.runs[0].durationMs)
+        assertTrue(runsResp.runs[0].suppressed)
+        assertEquals("rt-1", runsResp.runs[1].routineId)
+        assertEquals(1220L, runsResp.runs[1].durationMs)
+        assertEquals(12, runsResp.stats.total)
+        assertEquals(10, runsResp.stats.silent)
+        assertEquals(2, runsResp.stats.alerts)
+
+        val extTool = hubJson.decodeFromString<ToolEventRecord>(
+            """{"id":"t9","name":"browser_navigate","status":"done","url":"https://ana.co.jp","startedAt":1000,"finishedAt":2450,"durationMs":1450,"summary":"Page ANA chargée"}"""
+        )
+        assertEquals(1450L, extTool.durationMs)
+        assertEquals("Page ANA chargée", extTool.summary)
+        assertEquals(1000L, extTool.startedAt)
+        assertEquals(2450L, extTool.finishedAt)
+
+        val extAct = hubJson.decodeFromString<ActivityLogRecord>(
+            """{"id":501,"category":"browser","toolName":"browser_navigate","title":"Navigation ANA","detail":"OK","status":"ok","createdAt":1760000600000,"threadId":"demo_goal_japan","engineId":"claude","durationMs":1820}"""
+        )
+        assertEquals("demo_goal_japan", extAct.threadId)
+        assertEquals("claude", extAct.engineId)
+        assertEquals(1820L, extAct.durationMs)
+    }
+
+    @Test
     fun derivesUrlsCorrectly() {
         assertEquals(
             "wss://my-vm.tail12345.ts.net:8444/ws",

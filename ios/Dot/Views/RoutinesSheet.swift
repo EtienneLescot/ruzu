@@ -11,6 +11,12 @@ struct RoutinesSheet: View {
     @State private var reminderDate = Date().addingTimeInterval(3600)
     @State private var prompt = ""
 
+    // v1.5 Quiet Hours, Edit & Run History
+    @State private var isQuietHoursExpanded = false
+    @State private var draftQuietHours = QuietHoursConfig()
+    @State private var editingRoutine: RoutineRecord?
+    @State private var expandedHistoryRoutineIds: Set<String> = []
+
     private let cronPresets: [(label: String, cron: String)] = [
         ("Toutes les 15 min", "*/15 * * * *"),
         ("Toutes les heures", "0 * * * *"),
@@ -26,6 +32,89 @@ struct RoutinesSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                // MARK: - Quiet Hours & Morning Digest
+                Section {
+                    DisclosureGroup(isExpanded: $isQuietHoursExpanded) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Toggle("Activer les heures calmes", isOn: $draftQuietHours.enabled)
+
+                            DatePicker(
+                                "Début",
+                                selection: timeBinding(
+                                    hour: Binding(get: { draftQuietHours.startHour }, set: { draftQuietHours.startHour = $0 }),
+                                    minute: Binding(get: { draftQuietHours.startMinute }, set: { draftQuietHours.startMinute = $0 })
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+
+                            DatePicker(
+                                "Fin (digest matinal)",
+                                selection: timeBinding(
+                                    hour: Binding(get: { draftQuietHours.endHour }, set: { draftQuietHours.endHour = $0 }),
+                                    minute: Binding(get: { draftQuietHours.endMinute }, set: { draftQuietHours.endMinute = $0 })
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+
+                            Toggle("Laisser passer les validations Sentinel", isOn: $draftQuietHours.allowSentinelUrgent)
+
+                            if viewModel.notificationPrefs.digestPendingCount > 0 {
+                                Label(
+                                    "\(viewModel.notificationPrefs.digestPendingCount) alerte\(viewModel.notificationPrefs.digestPendingCount > 1 ? "s" : "") en attente pour le digest matinal",
+                                    systemImage: "tray.full.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(RuzuTheme.jade)
+                            }
+
+                            Button {
+                                Task { await viewModel.saveNotificationPrefs(draftQuietHours) }
+                            } label: {
+                                HStack {
+                                    if viewModel.isSavingNotificationPrefs {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Label("Enregistrer les heures calmes", systemImage: "moon.stars.fill")
+                                    }
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(RuzuTheme.jade)
+                            .foregroundStyle(RuzuTheme.onInk)
+                            .disabled(viewModel.isSavingNotificationPrefs)
+
+                            if let msg = viewModel.notificationPrefsStatus, !msg.isEmpty {
+                                Text(msg)
+                                    .font(.caption)
+                                    .foregroundStyle(RuzuTheme.jade)
+                            }
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: draftQuietHours.enabled ? "moon.stars.fill" : "moon.zzz")
+                                .foregroundStyle(draftQuietHours.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Heures calmes & Digest matinal")
+                                    .font(.subheadline.weight(.semibold))
+                                Text(quietHoursSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                if let statusMsg = viewModel.routineStatusMessage, !statusMsg.isEmpty {
+                    Section {
+                        Text(statusMsg)
+                            .font(.caption)
+                            .foregroundStyle(RuzuTheme.jade)
+                    }
+                }
+
                 // MARK: - 1-Tap Proactive Watchers
                 Section {
                     if viewModel.routinePresets.isEmpty {
@@ -94,7 +183,10 @@ struct RoutinesSheet: View {
                 if !viewModel.routines.isEmpty {
                     Section("Routines & Veilles actives") {
                         ForEach(viewModel.routines) { item in
-                            VStack(alignment: .leading, spacing: 6) {
+                            let historyExpanded = expandedHistoryRoutineIds.contains(item.id)
+                            let runsData = viewModel.routineRunsById[item.id]
+
+                            VStack(alignment: .leading, spacing: 8) {
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 6) {
@@ -117,22 +209,139 @@ struct RoutinesSheet: View {
                                     ))
                                     .labelsHidden()
                                 }
+
                                 Text(item.prompt)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(3)
-                                HStack {
-                                    Button("Lancer maintenant") {
+
+                                HStack(spacing: 8) {
+                                    Button("Lancer") {
                                         Task { await viewModel.runRoutineNow(id: item.id) }
                                     }
                                     .buttonStyle(.bordered)
+
+                                    Button("Modifier") {
+                                        editingRoutine = item
+                                    }
+                                    .buttonStyle(.bordered)
+
+                                    Menu("Reporter") {
+                                        Button("+15 min") {
+                                            Task { await viewModel.snoozeRoutine(id: item.id, minutes: 15) }
+                                        }
+                                        Button("+1 h") {
+                                            Task { await viewModel.snoozeRoutine(id: item.id, minutes: 60) }
+                                        }
+                                        Button("Demain 9h") {
+                                            Task { await viewModel.snoozeRoutine(id: item.id, untilTomorrowMorning: true) }
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+
                                     Spacer()
-                                    Button("Supprimer", role: .destructive) {
+
+                                    Button(role: .destructive) {
                                         Task { await viewModel.deleteRoutine(id: item.id) }
+                                    } label: {
+                                        Image(systemName: "trash")
                                     }
                                     .buttonStyle(.borderless)
                                 }
                                 .font(.caption)
+
+                                // Expandable Run History
+                                Button {
+                                    if historyExpanded {
+                                        expandedHistoryRoutineIds.remove(item.id)
+                                    } else {
+                                        expandedHistoryRoutineIds.insert(item.id)
+                                        Task { await viewModel.loadRoutineRuns(id: item.id) }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.caption2)
+                                            .foregroundStyle(RuzuTheme.jade)
+                                        Text("Historique des vérifications")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(RuzuTheme.textHi)
+                                        if let stats = runsData?.stats {
+                                            Text("(\(stats.total) total · \(stats.silent) silencieuses · \(stats.alerts) alertes)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Image(systemName: historyExpanded ? "chevron.up" : "chevron.down")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(RuzuTheme.elevated.opacity(0.65))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+
+                                if historyExpanded {
+                                    if viewModel.loadingRoutineRunsId == item.id && runsData == nil {
+                                        HStack(spacing: 8) {
+                                            ProgressView().controlSize(.mini)
+                                            Text("Chargement de l'historique…")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.leading, 4)
+                                    } else if let data = runsData {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text("\(data.stats.total) total · \(data.stats.silent) silencieuses · \(data.stats.alerts) alertes")
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(RuzuTheme.jade)
+                                            if data.runs.isEmpty {
+                                                Text("Aucune vérification enregistrée pour le moment.")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                            } else {
+                                                ForEach(data.runs.prefix(8)) { run in
+                                                    HStack(alignment: .top, spacing: 8) {
+                                                        Circle()
+                                                            .fill(run.status == "error" ? Color.red : (run.suppressed ? RuzuTheme.textMuted : RuzuTheme.jade))
+                                                            .frame(width: 7, height: 7)
+                                                            .padding(.top, 5)
+                                                        VStack(alignment: .leading, spacing: 2) {
+                                                            HStack(spacing: 6) {
+                                                                Text(run.suppressed ? "Silencieux" : (run.status == "error" ? "Erreur" : "Alerte"))
+                                                                    .font(.caption2.weight(.semibold))
+                                                                    .foregroundStyle(run.status == "error" ? .red : (run.suppressed ? .secondary : RuzuTheme.jade))
+                                                                if let ms = run.durationMs, ms >= 0 {
+                                                                    Text(ms < 1000 ? "\(ms) ms" : String(format: "%.1f s", Double(ms) / 1000.0))
+                                                                        .font(.caption2.monospacedDigit())
+                                                                        .foregroundStyle(.tertiary)
+                                                                }
+                                                                Spacer()
+                                                                if run.createdAt > 0 {
+                                                                    Text(Date(timeIntervalSince1970: Double(run.createdAt) / 1000.0), style: .relative)
+                                                                        .font(.caption2)
+                                                                        .foregroundStyle(.tertiary)
+                                                                }
+                                                            }
+                                                            if !run.summary.isEmpty {
+                                                                Text(run.summary)
+                                                                    .font(.caption2)
+                                                                    .foregroundStyle(.secondary)
+                                                                    .lineLimit(2)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .padding(8)
+                                        .background(RuzuTheme.shell.opacity(0.6))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
                             }
                             .padding(.vertical, 4)
                         }
@@ -251,16 +460,54 @@ struct RoutinesSheet: View {
                 }
             }
             .navigationTitle("Veille & Routines")
+            .onAppear {
+                draftQuietHours = viewModel.notificationPrefs
+            }
+            .onChange(of: viewModel.notificationPrefs) { _, updated in
+                draftQuietHours = updated
+            }
             .task {
                 await viewModel.refreshRoutines()
                 await viewModel.refreshRoutinePresets()
+                await viewModel.refreshNotificationPrefs()
+                draftQuietHours = viewModel.notificationPrefs
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Fermer") { dismiss() }
                 }
             }
+            .sheet(item: $editingRoutine) { routine in
+                EditRoutineSheet(routine: routine, cronPresets: cronPresets) { request in
+                    Task { await viewModel.updateRoutine(id: routine.id, request: request) }
+                }
+            }
         }
+    }
+
+    private var quietHoursSummary: String {
+        guard draftQuietHours.enabled else {
+            return "Désactivées · alertes 24h/24"
+        }
+        let start = String(format: "%02dh%02d", draftQuietHours.startHour, draftQuietHours.startMinute)
+        let end = String(format: "%02dh%02d", draftQuietHours.endHour, draftQuietHours.endMinute)
+        return "Actives de \(start) à \(end) · digest au réveil"
+    }
+
+    private func timeBinding(hour: Binding<Int>, minute: Binding<Int>) -> Binding<Date> {
+        Binding<Date>(
+            get: {
+                var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+                comps.hour = hour.wrappedValue
+                comps.minute = minute.wrappedValue
+                return Calendar.current.date(from: comps) ?? Date()
+            },
+            set: { newDate in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                hour.wrappedValue = comps.hour ?? 22
+                minute.wrappedValue = comps.minute ?? 0
+            }
+        )
     }
 
     private var createButtonTitle: String {
@@ -343,6 +590,107 @@ struct RoutinesSheet: View {
         case "*/15 * * * *": return "Toutes les 15 min"
         case "0 */4 * * *": return "Toutes les 4h"
         default: return clean.isEmpty ? "Planifié" : "Planification · \(clean)"
+        }
+    }
+}
+
+private struct EditRoutineSheet: View {
+    let routine: RoutineRecord
+    let cronPresets: [(label: String, cron: String)]
+    let onSave: (UpdateRoutineRequest) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var kind: String
+    @State private var cron: String
+    @State private var prompt: String
+    @State private var notifyOnlyIfRelevant: Bool
+    @State private var runDate: Date
+
+    init(
+        routine: RoutineRecord,
+        cronPresets: [(label: String, cron: String)],
+        onSave: @escaping (UpdateRoutineRequest) -> Void
+    ) {
+        self.routine = routine
+        self.cronPresets = cronPresets
+        self.onSave = onSave
+        _name = State(initialValue: routine.name)
+        _kind = State(initialValue: routine.kind)
+        _cron = State(initialValue: routine.cron.isEmpty ? "*/15 * * * *" : routine.cron)
+        _prompt = State(initialValue: routine.prompt)
+        _notifyOnlyIfRelevant = State(initialValue: routine.notifyOnlyIfRelevant)
+        if let runAt = routine.runAt, runAt > 0 {
+            _runDate = State(initialValue: Date(timeIntervalSince1970: Double(runAt) / 1000.0))
+        } else {
+            _runDate = State(initialValue: Date().addingTimeInterval(3600))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Général") {
+                    TextField("Nom", text: $name)
+                    Picker("Mode", selection: $kind) {
+                        Text("Récurrent").tag("recurring")
+                        Text("Veille silencieuse").tag("watcher")
+                        Text("Rappel ponctuel").tag("once")
+                    }
+                    .pickerStyle(.segmented)
+                    if kind != "once" {
+                        Toggle("Notifier uniquement si pertinent", isOn: $notifyOnlyIfRelevant)
+                    }
+                }
+
+                Section("Planification") {
+                    if kind == "once" {
+                        DatePicker(
+                            "Date & heure",
+                            selection: $runDate,
+                            displayedComponents: [.date, .hourAndMinute]
+                        )
+                    } else {
+                        TextField("Cron (ex: */15 * * * *)", text: $cron)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                }
+
+                Section("Instruction") {
+                    TextField("Instruction pour Ruzu", text: $prompt, axis: .vertical)
+                        .lineLimit(3 ... 6)
+                }
+            }
+            .navigationTitle("Modifier la veille")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let cleanCron = cron.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanName.isEmpty, !cleanPrompt.isEmpty else { return }
+                        let req = UpdateRoutineRequest(
+                            name: cleanName,
+                            cron: kind == "once" ? "" : cleanCron,
+                            prompt: cleanPrompt,
+                            kind: kind,
+                            runAt: kind == "once" ? Int64(runDate.timeIntervalSince1970 * 1000) : nil,
+                            notifyOnlyIfRelevant: kind == "watcher" ? true : notifyOnlyIfRelevant
+                        )
+                        onSave(req)
+                        dismiss()
+                    }
+                    .disabled(
+                        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                }
+            }
         }
     }
 }

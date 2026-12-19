@@ -22,3 +22,4 @@ iac/terraform/**/.terraform/
 iac/terraform/**/.terraform.lock.hcl
 iac/terraform/**/terraform.tfvars
 iac/terraform/**/terraform.tfstate*
+.wrangler/

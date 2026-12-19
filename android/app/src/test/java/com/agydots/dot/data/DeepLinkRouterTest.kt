@@ -74,6 +74,19 @@ class DeepLinkRouterTest {
     }
 
     @Test
+    fun parsesVoiceAndThreadsGoalRoutes() {
+        assertEquals(RuzuDestination.Voice, DeepLinkRouter.parse("ruzu://voice"))
+        assertEquals(RuzuDestination.Voice, DeepLinkRouter.parse("ruzu://dictate"))
+        assertEquals(RuzuDestination.Voice, DeepLinkRouter.parse("https://ruzu.me/open/voice"))
+        assertEquals(RuzuDestination.Voice, DeepLinkRouter.parse("RUZU://VOICE/"))
+
+        assertEquals(RuzuDestination.Threads(openCreateGoal = false), DeepLinkRouter.parse("ruzu://threads"))
+        assertEquals(RuzuDestination.Threads(openCreateGoal = true), DeepLinkRouter.parse("ruzu://goals"))
+        assertEquals(RuzuDestination.Threads(openCreateGoal = true), DeepLinkRouter.parse("ruzu://threads?new=goal"))
+        assertEquals(RuzuDestination.Thread("goal-7"), DeepLinkRouter.parse("ruzu://threads/goal-7"))
+    }
+
+    @Test
     fun parsesMemoryActivityArtifactsAndSettingsEnginesTabs() {
         assertEquals(RuzuDestination.Memory(0), DeepLinkRouter.parse("ruzu://memory"))
         assertEquals(RuzuDestination.Memory(1), DeepLinkRouter.parse("ruzu://activity"))

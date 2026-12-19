@@ -20,6 +20,7 @@ data class DecryptedPushPayload(
     val deepLink: String? = null,
     val threadId: String? = null,
     val approvalId: String? = null,
+    val routineId: String? = null,
     val data: Map<String, JsonElement>? = null
 ) {
     fun resolvedType(): String? = type?.takeIf { it.isNotBlank() } ?: dataString("type")
@@ -27,6 +28,7 @@ data class DecryptedPushPayload(
     fun resolvedDeepLink(): String? = deepLink?.takeIf { it.isNotBlank() } ?: dataString("deepLink")
     fun resolvedThreadId(): String? = threadId?.takeIf { it.isNotBlank() } ?: dataString("threadId")
     fun resolvedApprovalId(): String? = approvalId?.takeIf { it.isNotBlank() } ?: dataString("approvalId")
+    fun resolvedRoutineId(): String? = routineId?.takeIf { it.isNotBlank() } ?: dataString("routineId")
 
     private fun dataString(key: String): String? {
         val primitive = data?.get(key) as? JsonPrimitive ?: return null

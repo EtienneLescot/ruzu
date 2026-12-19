@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import readline from "node:readline";
-import type { HubDatabase, ImageAttachment, ToolEventRecord } from "./db.js";
+import type { HubDatabase, ImageAttachment, MemoryRecord, ToolEventRecord, UserProfile } from "./db.js";
 
 export interface PromptResult {
   text: string;
@@ -27,8 +27,120 @@ interface PendingRequest {
 
 const URL_RE = /https?:\/\/[^\s"'<>)\]]+/gi;
 const BROWSER_TOOL_RE = /(browser|playwright|cua-driver|get_desktop_state|navigate|click)/i;
+const WORKSPACE_TOOL_RE =
+  /(?:^|[\s:/_-])(bash|shell|exec|terminal|run_command|execute|read_file|write_file|edit_file|create_file|delete_file|list_dir|search_files|glob|grep|workspace)(?:$|[\s:/_-])/i;
 const TAKEOVER_CUE_RE =
   /(navigateur en direct|prends la main|reprendre la main|c['’]est bon,\s*continue|résoudre le captcha|3d\s*secure|valide(?:r)? le paiement)/i;
+
+function normalizeToolStatus(raw: string, toolName: string): "running" | "done" | "error" | "waiting_sentinel" {
+  const s = (raw || "").trim().toLowerCase();
+  if (/sentinel|waiting|approval|pending_approval/.test(s)) return "waiting_sentinel";
+  if (/error|fail|denied|reject|cancel/.test(s)) return "error";
+  if (/done|complet|finish|success|ok/.test(s)) return "done";
+  if (/vault_request|ask_user_choice/i.test(toolName) && (!s || s === "running" || s === "in_progress" || s === "pending")) {
+    return "waiting_sentinel";
+  }
+  return "running";
+}
+
+function safeHostname(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return "";
+  }
+}
+
+export function buildHumanToolSummary(name: string, url?: string, status?: string): string {
+  const n = (name || "").trim().toLowerCase();
+  const host = safeHostname(url);
+  if (n.includes("navigate") || n.includes("open_url") || n.includes("goto")) {
+    return host ? `Ouverture de ${host}` : "Ouverture d'une page web";
+  }
+  if (n.includes("click") || n.includes("type") || n.includes("fill") || n.includes("press")) {
+    return host ? `Action sur ${host}` : "Interaction sur la page";
+  }
+  if (n.includes("snapshot") || n.includes("screenshot") || n.includes("browser") || n.includes("playwright")) {
+    return host ? `Consultation de ${host}` : "Consultation du navigateur";
+  }
+  if (n.includes("cua-driver") || n.includes("desktop")) {
+    return "Interaction visuelle sur l'écran";
+  }
+  if (n === "web_fetch" || n.includes("web_fetch")) {
+    return host ? `Lecture de ${host}` : "Lecture d'une page web";
+  }
+  if (n.includes("gmail_send") || n.includes("email_send")) {
+    return status === "waiting_sentinel" ? "En attente de validation d'envoi" : "Envoi d'un email";
+  }
+  if (n.includes("gmail_create_draft") || n.includes("email_create_draft")) {
+    return "Préparation d'un brouillon";
+  }
+  if (n.includes("gmail_search") || n.includes("email_search")) {
+    return "Recherche dans tes emails";
+  }
+  if (n.includes("gmail_read") || n.includes("email_read")) {
+    return "Lecture d'un email";
+  }
+  if (n.includes("gcal_create")) return "Création d'un événement d'agenda";
+  if (n.includes("gcal_")) return "Consultation de ton agenda";
+  if (n.includes("gdrive_")) return "Recherche dans Google Drive";
+  if (n.includes("gdocs_create")) return "Création d'un document";
+  if (n.includes("gdocs_")) return "Lecture d'un document";
+  if (n.includes("gsheets_append")) return "Mise à jour d'un tableur";
+  if (n.includes("gsheets_")) return "Lecture d'un tableur";
+  if (n.includes("memory_search")) return "Recherche dans ta mémoire";
+  if (n.includes("memory_save") || n.includes("memory_update")) return "Mise à jour de ta mémoire";
+  if (n.includes("memory_delete")) return "Suppression d'un souvenir";
+  if (n.includes("memory_")) return "Consultation de ta mémoire";
+  if (n.includes("history_search")) return "Recherche dans tes conversations";
+  if (n.includes("profile_")) return "Consultation de ton profil";
+  if (n.includes("routine_") || n.includes("watcher_") || n.includes("reminder_")) {
+    return "Gestion des routines et veilles";
+  }
+  if (n.includes("artifact_publish")) return "Préparation d'un fichier téléchargeable";
+  if (n.includes("vault_") || n.includes("gpm_")) return "Accès sécurisé au coffre-fort";
+  if (n.includes("ask_user_choice")) return "En attente de ton choix";
+  if (n.startsWith("mcp_")) {
+    const parts = n.split("__");
+    const service = (parts[0] || "").replace(/^mcp_/, "").replace(/[-_]+/g, " ").trim();
+    return service ? `Action sur ${service}` : "Action sur un service connecté";
+  }
+  if (WORKSPACE_TOOL_RE.test(n)) {
+    return "Action dans l'espace de travail";
+  }
+  const cleanFallback = name
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  return cleanFallback ? `Étape · ${cleanFallback}` : "Action en cours";
+}
+
+function formatCompactUserProfile(profile: UserProfile): string {
+  const lines: string[] = [];
+  if (profile.displayName) lines.push(`- Nom : ${profile.displayName}`);
+  if (profile.tone) lines.push(`- Ton souhaité : ${profile.tone}`);
+  if (profile.language && (profile.language !== "fr" || profile.updatedAt > 0)) {
+    lines.push(`- Langue : ${profile.language}`);
+  }
+  if (profile.timezone && (profile.timezone !== "Europe/Paris" || profile.updatedAt > 0)) {
+    lines.push(`- Fuseau horaire : ${profile.timezone}`);
+  }
+  if (profile.workContext) lines.push(`- Contexte pro : ${profile.workContext}`);
+  if (profile.emailSignature) lines.push(`- Signature email : ${profile.emailSignature}`);
+  if (profile.preferencesSummary) lines.push(`- Préférences clés : ${profile.preferencesSummary}`);
+  const hasMeaningfulContent = Boolean(
+    profile.displayName ||
+      profile.tone ||
+      profile.workContext ||
+      profile.emailSignature ||
+      profile.preferencesSummary ||
+      profile.language !== "fr" ||
+      profile.timezone !== "Europe/Paris"
+  );
+  return hasMeaningfulContent ? lines.join("\n") : "";
+}
 
 function extractText(content: unknown): string {
   if (!content) return "";
@@ -73,6 +185,8 @@ export class AcpClient {
   private turnQueue: Promise<void> = Promise.resolve();
   private activeCallbacks: PromptCallbacks | null = null;
   private activeTools = new Map<string, ToolEventRecord>();
+  private loggedAuditToolIds = new Set<string>();
+  private activeThreadId = "main";
   private activeBrowserUrl: string | null = null;
   private activeText = "";
   private stderrTail = "";
@@ -87,6 +201,8 @@ export class AcpClient {
       args?: string[];
       extraEnv?: Record<string, string | undefined>;
       requestTimeoutMs?: number;
+      getActiveEngineId?: () => string;
+      onActivity?: () => void;
     }
   ) {}
 
@@ -241,10 +357,12 @@ export class AcpClient {
       }
 
       if (kind === "tool_call" || kind === "tool_call_update") {
+        const now = Date.now();
         const id = String(update.toolCallId || `tool_${this.activeTools.size + 1}`);
         const prev = this.activeTools.get(id);
         const name = String(update.title || update.name || prev?.name || "tool");
-        const status = String(update.status || prev?.status || "running");
+        const rawStatus = String(update.status || prev?.status || "running");
+        const status = normalizeToolStatus(rawStatus, name);
         const url =
           extractUrl(update.rawInput) ||
           extractUrl(update.rawOutput) ||
@@ -257,9 +375,47 @@ export class AcpClient {
           this.activeBrowserUrl = "live";
         }
 
-        const record: ToolEventRecord = { id, name, status, ...(url ? { url } : {}) };
+        const startedAt = prev?.startedAt ?? now;
+        const isTerminal = status === "done" || status === "error";
+        const finishedAt = isTerminal ? (prev?.finishedAt ?? now) : undefined;
+        const durationMs = finishedAt !== undefined ? Math.max(0, finishedAt - startedAt) : undefined;
+        const summary = buildHumanToolSummary(name, url, status);
+
+        const record: ToolEventRecord = {
+          id,
+          name,
+          status,
+          ...(url ? { url } : {}),
+          startedAt,
+          ...(finishedAt !== undefined ? { finishedAt } : {}),
+          ...(durationMs !== undefined ? { durationMs } : {}),
+          summary,
+        };
         this.activeTools.set(id, record);
         this.activeCallbacks?.onTool?.(record);
+
+        if (isTerminal && !this.loggedAuditToolIds.has(id)) {
+          const isBrowser = BROWSER_TOOL_RE.test(name);
+          const isWorkspace = !isBrowser && WORKSPACE_TOOL_RE.test(name);
+          if (isBrowser || isWorkspace) {
+            this.loggedAuditToolIds.add(id);
+            try {
+              this.db.addActivity({
+                category: isBrowser ? "browser" : "workspace",
+                toolName: name,
+                title: summary,
+                detail: isBrowser && url ? url.slice(0, 240) : "",
+                status: status === "error" ? "error" : "ok",
+                threadId: this.activeThreadId,
+                engineId: this.opts.getActiveEngineId?.() || null,
+                durationMs: durationMs ?? 0,
+              });
+              this.opts.onActivity?.();
+            } catch {
+              // Non-fatal
+            }
+          }
+        }
         return;
       }
 
@@ -456,11 +612,37 @@ export class AcpClient {
       const memMetaKey = threadId === "main" ? "memory_snapshot_hash" : `memory_snapshot_hash:${threadId}`;
       const lastHash = sys ? this.db.getMeta(sysMetaKey) : null;
 
-      const memories = this.db.listMemories(40);
-      const memoryBlock = memories.length
-        ? memories.map((m) => `- [${m.category}] ${m.content}`).join("\n")
-        : "";
-      const memHash = this.computeSystemPromptHash(memoryBlock);
+      const profile = this.db.getUserProfile();
+      const profileBlock = formatCompactUserProfile(profile);
+      const pinnedMemories = this.db.listPinnedMemories(30);
+      const recentMemories = this.db.listMemories(20);
+      const relevantMemories = input.text.trim()
+        ? this.db.searchMemories({ query: input.text, limit: 10, matchAny: true })
+        : [];
+
+      const dedupeMemories = (lists: MemoryRecord[][]): MemoryRecord[] => {
+        const seen = new Set<string>();
+        const out: MemoryRecord[] = [];
+        for (const list of lists) {
+          for (const m of list) {
+            if (seen.has(m.id)) continue;
+            seen.add(m.id);
+            out.push(m);
+          }
+        }
+        return out;
+      };
+
+      const baseMemories = dedupeMemories([pinnedMemories, recentMemories]);
+      const baseIds = new Set(baseMemories.map((m) => m.id));
+      const allTurnMemories = dedupeMemories([baseMemories, relevantMemories]);
+      const extraRelevantMemories = relevantMemories.filter((m) => !baseIds.has(m.id));
+
+      const formatMemoryLine = (m: MemoryRecord) =>
+        `- [${m.category}${m.pinned ? " ★" : ""}] ${m.content}`;
+      const baseMemoryBlock = baseMemories.length ? baseMemories.map(formatMemoryLine).join("\n") : "";
+      const fullMemoryBlock = allTurnMemories.length ? allTurnMemories.map(formatMemoryLine).join("\n") : "";
+      const memHash = this.computeSystemPromptHash(`${profileBlock}\n---\n${baseMemoryBlock}`);
       const lastMemHash = this.db.getMeta(memMetaKey);
 
       const needsSys = this.sessionsNeedingSystemPrompt.has(threadId);
@@ -473,17 +655,27 @@ export class AcpClient {
         if (threadRecord && threadRecord.kind === "goal" && threadRecord.goalSummary) {
           prefixParts.push(`[Objectif autonome du fil : ${threadRecord.title}]\n${threadRecord.goalSummary}`);
         }
-        if (memoryBlock) {
-          prefixParts.push(`[Mémoire utilisateur persistante]\n${memoryBlock}`);
+        if (profileBlock) {
+          prefixParts.push(`[Profil utilisateur]\n${profileBlock}`);
+        }
+        if (fullMemoryBlock) {
+          prefixParts.push(`[Mémoire utilisateur persistante]\n${fullMemoryBlock}`);
         }
         this.db.setMeta(memMetaKey, memHash);
       } else if (lastMemHash !== memHash) {
+        if (profileBlock) {
+          prefixParts.push(`[Profil utilisateur]\n${profileBlock}`);
+        }
         prefixParts.push(
-          memoryBlock
-            ? `[Mise à jour de la mémoire utilisateur]\n${memoryBlock}`
+          fullMemoryBlock
+            ? `[Mise à jour de la mémoire utilisateur]\n${fullMemoryBlock}`
             : `[Mise à jour de la mémoire utilisateur]\n(Aucune mémoire enregistrée.)`
         );
         this.db.setMeta(memMetaKey, memHash);
+      } else if (extraRelevantMemories.length > 0) {
+        prefixParts.push(
+          `[Souvenirs pertinents pour ce message]\n${extraRelevantMemories.map(formatMemoryLine).join("\n")}`
+        );
       }
 
       if (prefixParts.length > 0) {
@@ -499,6 +691,8 @@ export class AcpClient {
 
       this.activeCallbacks = callbacks ?? null;
       this.activeTools = new Map();
+      this.loggedAuditToolIds = new Set();
+      this.activeThreadId = threadId;
       this.activeBrowserUrl = null;
       this.activeText = "";
 

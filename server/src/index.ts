@@ -10,17 +10,19 @@ import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { AcpClient } from "./acp-client.js";
 import { ArtifactManager } from "./artifacts.js";
-import type {
-  CdpAtomicCredentialsFn,
-  CdpCheckPostLoginFn,
-  CdpGpmAutofillFn,
-  CdpInjectorFn,
-  CdpOtpInjectorFn,
-  CdpPasswordOnlyFn,
-  CdpSessionInjectorFn,
-  CdpSignupFn,
-  FindTabFn,
-  OpenUrlFn,
+import {
+  captureActivePageScreenshot,
+  type CdpAtomicCredentialsFn,
+  type CdpCheckPostLoginFn,
+  type CdpGpmAutofillFn,
+  type CdpInjectorFn,
+  type CdpOtpInjectorFn,
+  type CdpPasswordOnlyFn,
+  type CdpScreenshotFn,
+  type CdpSessionInjectorFn,
+  type CdpSignupFn,
+  type FindTabFn,
+  type OpenUrlFn,
 } from "./cdp-injector.js";
 import { ExternalChannelsManager, type ExternalChannelsManagerOptions } from "./connectors/channels.js";
 import { ConnectorSecretCipher } from "./connectors/crypto-store.js";
@@ -28,13 +30,17 @@ import { ConnectorManager } from "./connectors/manager.js";
 import type { RemoteMcpClientOptions } from "./connectors/remote-mcp.js";
 import {
   HubDatabase,
+  type ActivityLogRecord,
   type ConnectorAutonomy,
   type ImageAttachment,
   type MemoryCategory,
+  type MemoryRecord,
+  type QuietHoursConfig,
   type RoutineKind,
   type ThreadKind,
   type ThreadStatus,
   type ToolEventRecord,
+  type UserProfile,
 } from "./db.js";
 import {
   deleteEngineCredential,
@@ -52,6 +58,7 @@ import {
 import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
 import {
   assertSafeWebPushEndpoint,
+  computeTomorrowMorningTimestamp,
   getOrCreateVapidKeys,
   getPushRelayUrl,
   getPushStatus,
@@ -98,6 +105,7 @@ export interface HubServerOptions {
   channelsOptions?: Pick<ExternalChannelsManagerOptions, "fetchImpl" | "assertWebhookUrl" | "enablePolling">;
   pushOptions?: SendPushOptions;
   sessionApprovalTtlMs?: number;
+  captureBrowserScreenshot?: CdpScreenshotFn;
 }
 
 export interface HubServerHandle {
@@ -116,6 +124,88 @@ export interface HubServerHandle {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+/**
+ * RFC 4180 CSV cell escaping with spreadsheet formula-injection neutralization (=, +, -, @, TAB, CR).
+ */
+export function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  let s = String(value);
+  if (/^[\t\r ]*[=+\-@]|^[\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function formatActivityCsv(items: ActivityLogRecord[]): string {
+  const header = "id,createdAt,category,status,toolName,title,detail,threadId,engineId,durationMs";
+  const rows = items.map((item) =>
+    [
+      item.id,
+      new Date(item.createdAt).toISOString(),
+      item.category,
+      item.status,
+      item.toolName,
+      item.title,
+      item.detail,
+      item.threadId ?? "",
+      item.engineId ?? "",
+      item.durationMs ?? "",
+    ]
+      .map(escapeCsvCell)
+      .join(",")
+  );
+  return [header, ...rows].join("\r\n") + "\r\n";
+}
+
+function formatMemoriesMarkdown(profile: UserProfile, memories: MemoryRecord[]): string {
+  const lines: string[] = [
+    "# Ruzu · Sauvegarde Mémoire Souveraine",
+    "",
+    `_Exporté le ${new Date().toISOString()}_`,
+    "",
+    "## Profil utilisateur",
+    "",
+  ];
+  const profileRows: Array<[string, string]> = [
+    ["Nom", profile.displayName],
+    ["Ton souhaité", profile.tone],
+    ["Langue", profile.language],
+    ["Fuseau horaire", profile.timezone],
+    ["Contexte professionnel", profile.workContext],
+    ["Signature email", profile.emailSignature],
+    ["Préférences clés", profile.preferencesSummary],
+  ];
+  for (const [label, val] of profileRows) {
+    if (val) lines.push(`- **${label}** : ${val}`);
+  }
+  lines.push("", "## Souvenirs persistants", "");
+  if (memories.length === 0) {
+    lines.push("_Aucun souvenir enregistré._");
+  } else {
+    const categories: Array<{ id: MemoryCategory; label: string }> = [
+      { id: "preference", label: "Préférences" },
+      { id: "fact", label: "Faits" },
+      { id: "contact", label: "Contacts" },
+      { id: "goal", label: "Objectifs" },
+      { id: "instruction", label: "Instructions" },
+    ];
+    for (const cat of categories) {
+      const group = memories.filter((m) => m.category === cat.id);
+      if (group.length === 0) continue;
+      lines.push(`### ${cat.label}`, "");
+      for (const m of group) {
+        const pinBadge = m.pinned ? "[Épinglé] " : "";
+        lines.push(`- ${pinBadge}${m.content}`);
+      }
+      lines.push("");
+    }
+  }
+  return lines.join("\n");
+}
 
 export async function createHubServer(opts: HubServerOptions = {}): Promise<HubServerHandle> {
   const port = opts.port ?? Number(process.env.AGY_HUB_PORT || 8787);
@@ -169,14 +259,6 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     enginesDir,
   });
 
-  const acp = new AcpClient(db, {
-    workspaceDir,
-    systemPromptPath,
-    command: initialLaunch.command,
-    args: initialLaunch.args,
-    extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
-  });
-
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
 
@@ -189,6 +271,18 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   }
 
+  const acp = new AcpClient(db, {
+    workspaceDir,
+    systemPromptPath,
+    command: initialLaunch.command,
+    args: initialLaunch.args,
+    extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
+    getActiveEngineId: () => activeEngineId,
+    onActivity: () => {
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    },
+  });
+
   wss.on("connection", (ws) => {
     clients.add(ws);
     ws.on("close", () => clients.delete(ws));
@@ -200,6 +294,13 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   let channels!: ExternalChannelsManager;
+
+  function getNotificationPreferencesPayload() {
+    return {
+      ...db.getNotificationPrefs(),
+      digestPendingCount: db.countNotificationDigest(),
+    };
+  }
 
   const scheduler = new RoutineScheduler(
     db,
@@ -216,8 +317,16 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     },
     {
       onceTickMs: opts.routineOnceTickMs,
+      pushOptions: opts.pushOptions,
       onExternalAlert: async (msg, routine) => {
         await channels.forwardWatcherAlert({ routine, message: msg });
+      },
+      onDigestMessage: (msg, count) => {
+        broadcast({ type: "routine:done", threadId: msg.thread_id, message: msg, digestCount: count });
+        broadcast({ type: "threads:updated", threads: db.listThreads() });
+      },
+      onNotificationPrefsChanged: () => {
+        broadcast({ type: "notifications:prefs_updated", preferences: getNotificationPreferencesPayload() });
       },
     }
   );
@@ -272,7 +381,10 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     },
     {
       onMemoriesChanged: () => {
-        broadcast({ type: "memories:updated", memories: db.listMemories(100) });
+        broadcast({ type: "memories:updated", memories: db.listMemories(200) });
+      },
+      onProfileChanged: () => {
+        broadcast({ type: "profile:updated", profile: db.getUserProfile() });
       },
       onRoutinesChanged: () => {
         scheduler.reload();
@@ -280,6 +392,9 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       },
       onActivity: () => {
         broadcast({ type: "activity:updated", items: db.listActivity(80) });
+      },
+      onSentinelSessionsChanged: () => {
+        broadcast({ type: "sentinel:sessions", sessions: connectors.listActiveSentinelSessions() });
       },
       artifacts,
       remoteMcpOptions: opts.remoteMcpOptions,
@@ -651,6 +766,32 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   });
 
+  // Live Browser lightweight preview screenshot with strict Zero-Exposure Vault guard
+  app.get("/api/browser/screenshot", requireAuth, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    // Zero-Exposure Guarantee: NEVER capture or expose the browser screen while any Vault approval is active
+    const pendingVault = vault.listPendingApprovals();
+    if (pendingVault.length > 0) {
+      res.status(423).json({ ok: false, redacted: true, reason: "vault_active" });
+      return;
+    }
+
+    try {
+      const captureFn = opts.captureBrowserScreenshot ?? captureActivePageScreenshot;
+      const jpeg = await captureFn(cdpTarget);
+      if (!jpeg || jpeg.length === 0) {
+        res.status(204).end();
+        return;
+      }
+      res.setHeader("Content-Type", "image/jpeg");
+      res.status(200).send(jpeg);
+    } catch {
+      res.status(204).end();
+    }
+  });
+
   // ---- Multi-Thread & Autonomous Goals ----
 
   app.get("/api/threads", requireAuth, (_req, res) => {
@@ -722,6 +863,18 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     const threads = db.listThreads();
     broadcast({ type: "threads:updated", threads });
     res.json({ ok: true, threads });
+  });
+
+  app.get("/api/messages/search", requireAuth, (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    const threadId =
+      typeof req.query.threadId === "string" && req.query.threadId.trim()
+        ? req.query.threadId.trim()
+        : undefined;
+    const rawLimit = Number(req.query.limit || 20);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 100)) : 20;
+    const results = q ? db.searchMessagesCrossThread({ query: q, threadId, limit }) : [];
+    res.json({ results });
   });
 
   app.get("/api/messages", requireAuth, (req, res) => {
@@ -987,12 +1140,22 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       threadId: string;
     }>;
 
+    if (body.name !== undefined && !String(body.name).trim()) {
+      res.status(400).json({ error: "Invalid name" });
+      return;
+    }
+    if (body.prompt !== undefined && !String(body.prompt).trim()) {
+      res.status(400).json({ error: "Invalid prompt" });
+      return;
+    }
+
     const effectiveKind: RoutineKind =
       body.kind === "once" || body.kind === "watcher" || body.kind === "recurring"
         ? body.kind
         : existing.kind;
 
-    if (body.cron !== undefined && effectiveKind !== "once" && !cron.validate(body.cron)) {
+    const effectiveCron = body.cron !== undefined ? String(body.cron).trim() : existing.cron;
+    if (effectiveKind !== "once" && (!effectiveCron || !cron.validate(effectiveCron))) {
       res.status(400).json({ error: "Invalid cron expression" });
       return;
     }
@@ -1006,6 +1169,11 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         return;
       }
       parsedRunAt = v;
+    }
+    const effectiveRunAt = parsedRunAt !== undefined ? parsedRunAt : existing.run_at;
+    if (effectiveKind === "once" && (effectiveRunAt === null || !Number.isFinite(effectiveRunAt))) {
+      res.status(400).json({ error: "Invalid one-shot reminder (valid runAt required)" });
+      return;
     }
 
     const notifyOnly =
@@ -1022,9 +1190,9 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
           : undefined;
 
     const updated = db.updateRoutine(id, {
-      name: body.name,
-      cron: body.cron,
-      prompt: body.prompt,
+      name: body.name !== undefined ? String(body.name).trim() : undefined,
+      cron: body.cron !== undefined ? String(body.cron).trim() : undefined,
+      prompt: body.prompt !== undefined ? String(body.prompt).trim() : undefined,
       enabled: body.enabled,
       kind: body.kind,
       run_at: parsedRunAt,
@@ -1036,8 +1204,85 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     scheduler.reload();
-    broadcast({ type: "routines:updated", routines: db.listRoutines() });
-    res.json({ routine: updated });
+    const routines = db.listRoutines();
+    broadcast({ type: "routines:updated", routines });
+    res.json({ ok: true, routine: updated, routines });
+  });
+
+  app.get("/api/routines/:id/runs", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    if (!db.getRoutine(id)) {
+      res.status(404).json({ error: "Routine not found" });
+      return;
+    }
+    const rawLimit = Number(req.query.limit || 20);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 50)) : 20;
+    const data = db.listRoutineRuns(id, limit);
+    res.json(data);
+  });
+
+  app.post("/api/routines/:id/snooze", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const existing = db.getRoutine(id);
+    if (!existing) {
+      res.status(404).json({ error: "Routine not found" });
+      return;
+    }
+    const body = (req.body || {}) as { minutes?: number; untilTomorrowMorning?: boolean };
+    let runAt: number;
+    let labelDetail: string;
+    if (body.untilTomorrowMorning === true) {
+      const tz = db.getNotificationPrefs().timezone || db.getUserProfile().timezone || "Europe/Paris";
+      runAt = computeTomorrowMorningTimestamp(tz, 9, 0, Date.now());
+      labelDetail = `Demain 9h00 (${tz})`;
+    } else {
+      const mins =
+        typeof body.minutes === "number" && Number.isFinite(body.minutes)
+          ? Math.max(1, Math.min(Math.round(body.minutes), 7 * 24 * 60))
+          : 15;
+      runAt = Date.now() + mins * 60_000;
+      labelDetail = `Dans ${mins} min`;
+    }
+
+    const baseName = existing.name.replace(/\s*\(reporté\)\s*$/i, "").trim();
+    const snoozed = db.createRoutine({
+      id: crypto.randomUUID(),
+      name: `${baseName} (reporté)`.slice(0, 120),
+      cron: "",
+      prompt: existing.prompt,
+      enabled: true,
+      kind: "once",
+      run_at: runAt,
+      notify_only_if_relevant: false,
+      thread_id: existing.thread_id || "main",
+    });
+    scheduler.reload();
+    db.addActivity({
+      category: "routine",
+      toolName: "routine_snooze",
+      title: `Reporté · ${baseName}`,
+      detail: labelDetail,
+      status: "ok",
+      threadId: existing.thread_id || "main",
+    });
+    const routines = db.listRoutines();
+    broadcast({ type: "routines:updated", routines });
+    broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    res.json({ ok: true, routine: snoozed, routines });
+  });
+
+  // ---- Quiet Hours & Notification Digest Preferences ----
+
+  app.get("/api/notifications/preferences", requireAuth, (_req, res) => {
+    res.json({ preferences: getNotificationPreferencesPayload() });
+  });
+
+  app.patch("/api/notifications/preferences", requireAuth, (req, res) => {
+    const body = (req.body || {}) as Partial<QuietHoursConfig>;
+    db.updateNotificationPrefs(body);
+    const preferences = getNotificationPreferencesPayload();
+    broadcast({ type: "notifications:prefs_updated", preferences });
+    res.json({ ok: true, preferences });
   });
 
   app.delete("/api/routines/:id", requireAuth, (req, res) => {
@@ -1602,19 +1847,36 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({ ok: true });
   });
 
-  app.post("/api/vault/approvals/:id/choose", requireAuth, (req, res) => {
-    const body = (req.body || {}) as { choiceId?: string };
-    if (!body.choiceId || typeof body.choiceId !== "string") {
+  const handleApprovalChoice = (req: Request, res: Response) => {
+    const body = (req.body || {}) as { choiceId?: string; choice?: string };
+    const choiceId =
+      typeof body.choiceId === "string" && body.choiceId.trim()
+        ? body.choiceId.trim()
+        : typeof body.choice === "string" && body.choice.trim()
+          ? body.choice.trim()
+          : "";
+    if (!choiceId) {
       res.status(400).json({ error: "choiceId required" });
       return;
     }
-    const outcome = vault.submitChoice(paramStr(req.params.id), body.choiceId);
+    const approvalId = paramStr(req.params.id);
+    const outcome = vault.submitChoice(approvalId, choiceId);
     if (!outcome.ok) {
+      if (choiceId === "reject" || choiceId === "deny" || choiceId === "cancel") {
+        const rejected = vault.rejectApproval(approvalId, "Refusé depuis la notification");
+        if (rejected) {
+          res.json({ ok: true, rejected: true });
+          return;
+        }
+      }
       res.status(404).json({ error: "Choice approval not found or invalid option" });
       return;
     }
     res.json({ ok: true, selectedLabel: outcome.selectedLabel });
-  });
+  };
+
+  app.post("/api/vault/approvals/:id/choose", requireAuth, handleApprovalChoice);
+  app.post("/api/vault/approvals/:id/choice", requireAuth, handleApprovalChoice);
 
   app.post("/api/vault/approvals/:id/reject", requireAuth, (req, res) => {
     const body = (req.body || {}) as { reason?: string };
@@ -1924,19 +2186,169 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   });
 
-  app.get("/api/memories", requireAuth, (_req, res) => {
-    res.json({ memories: db.listMemories(100) });
+  // ---- Active Sentinel 30-min Sessions ----
+
+  app.get("/api/sentinel/sessions", requireAuth, (_req, res) => {
+    res.json({ sessions: connectors.listActiveSentinelSessions() });
+  });
+
+  app.delete("/api/sentinel/sessions/:connectorId", requireAuth, (req, res) => {
+    const connectorId = decodeURIComponent(paramStr(req.params.connectorId)).trim();
+    connectors.revokeSentinelSession(connectorId);
+    res.json({ ok: true, sessions: connectors.listActiveSentinelSessions() });
+  });
+
+  // ---- Sovereign Memory v2 & User Profile ----
+
+  app.get("/api/profile", requireAuth, (_req, res) => {
+    res.json({ profile: db.getUserProfile() });
+  });
+
+  app.patch("/api/profile", requireAuth, (req, res) => {
+    const body = (req.body || {}) as Partial<Omit<UserProfile, "updatedAt">>;
+    const profile = db.updateUserProfile(body);
+    db.addActivity({
+      category: "memory",
+      toolName: "profile_update",
+      title: "Profil utilisateur mis à jour",
+      detail: profile.displayName || profile.tone || "Profil mis à jour",
+      status: "ok",
+    });
+    broadcast({ type: "profile:updated", profile });
+    broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    res.json({ ok: true, profile });
+  });
+
+  app.get("/api/memories/export", requireAuth, (req, res) => {
+    const format = typeof req.query.format === "string" && req.query.format.toLowerCase() === "md" ? "md" : "json";
+    const profile = db.getUserProfile();
+    const memories = db.listMemories(500);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    if (format === "md") {
+      res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="ruzu-memories-${dateStamp}.md"`);
+      res.status(200).send(formatMemoriesMarkdown(profile, memories));
+      return;
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="ruzu-memories-${dateStamp}.json"`);
+    res.status(200).send(
+      JSON.stringify(
+        {
+          version: "1.5.0",
+          exportedAt: new Date().toISOString(),
+          profile,
+          memories,
+        },
+        null,
+        2
+      )
+    );
+  });
+
+  app.post("/api/memories/consolidate", requireAuth, (_req, res) => {
+    const result = db.consolidateMemories();
+    db.addActivity({
+      category: "memory",
+      toolName: "memory_consolidate",
+      title:
+        result.mergedCount > 0
+          ? `Mémoire consolidée (${result.mergedCount} doublon${result.mergedCount > 1 ? "s" : ""} fusionné${result.mergedCount > 1 ? "s" : ""})`
+          : "Consolidation mémoire (aucun doublon)",
+      detail: `${result.memories.length} souvenir(s) actif(s)`,
+      status: "ok",
+    });
+    broadcast({ type: "memories:updated", memories: result.memories });
+    broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    res.json({
+      ok: true,
+      mergedCount: result.mergedCount,
+      removedIds: result.removedIds,
+      memories: result.memories,
+    });
+  });
+
+  app.post("/api/memories/import", requireAuth, (req, res) => {
+    const body = (req.body || {}) as {
+      memories?: Array<{
+        content?: string;
+        category?: MemoryCategory;
+        pinned?: boolean;
+        confidence?: number;
+        source?: "agent" | "user";
+      }>;
+      profile?: Partial<Omit<UserProfile, "updatedAt">>;
+    };
+    let importedCount = 0;
+    if (Array.isArray(body.memories)) {
+      for (const item of body.memories.slice(0, 500)) {
+        if (!item || typeof item.content !== "string" || !item.content.trim()) continue;
+        try {
+          db.addMemory({
+            content: item.content,
+            category: item.category,
+            pinned: Boolean(item.pinned),
+            confidence: typeof item.confidence === "number" ? item.confidence : undefined,
+            source: item.source === "agent" ? "agent" : "user",
+          });
+          importedCount += 1;
+        } catch {
+          // Skip invalid item
+        }
+      }
+    }
+    let profile = db.getUserProfile();
+    if (body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)) {
+      profile = db.updateUserProfile(body.profile);
+      broadcast({ type: "profile:updated", profile });
+    }
+    const memories = db.listMemories(200);
+    db.addActivity({
+      category: "memory",
+      toolName: "memory_import",
+      title: `Mémoire importée (${importedCount} élément${importedCount > 1 ? "s" : ""})`,
+      detail: body.profile ? "Souvenirs et profil restaurés" : "Souvenirs restaurés",
+      status: "ok",
+    });
+    broadcast({ type: "memories:updated", memories });
+    broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    res.json({ ok: true, importedCount, memories, profile });
+  });
+
+  app.get("/api/memories", requireAuth, (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    const category =
+      typeof req.query.category === "string" && req.query.category.trim()
+        ? req.query.category.trim()
+        : undefined;
+    const rawLimit = Number(req.query.limit || 200);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 500)) : 200;
+    const memories = db.searchMemories({
+      query: q || undefined,
+      category,
+      limit,
+      touchAccess: Boolean(q),
+    });
+    const total = q ? memories.length : db.countMemories(category);
+    res.json({ memories, total });
   });
 
   app.post("/api/memories", requireAuth, (req, res) => {
-    const body = (req.body || {}) as { content?: string; category?: MemoryCategory };
+    const body = (req.body || {}) as { content?: string; category?: MemoryCategory; pinned?: boolean };
     const content = (body.content || "").trim();
     if (!content) {
       res.status(400).json({ ok: false, error: "content required" });
       return;
     }
     try {
-      const memory = db.addMemory({ content, category: body.category, source: "user" });
+      const memory = db.addMemory({
+        content,
+        category: body.category,
+        source: "user",
+        pinned: Boolean(body.pinned),
+      });
       db.addActivity({
         category: "memory",
         toolName: "memory_add_manual",
@@ -1944,7 +2356,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         detail: content,
         status: "ok",
       });
-      const memories = db.listMemories(100);
+      const memories = db.listMemories(200);
       broadcast({ type: "memories:updated", memories });
       broadcast({ type: "activity:updated", items: db.listActivity(80) });
       res.status(201).json({ ok: true, memory, memories });
@@ -1953,19 +2365,87 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   });
 
+  app.patch("/api/memories/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const body = (req.body || {}) as {
+      content?: string;
+      category?: MemoryCategory;
+      pinned?: boolean;
+      confidence?: number;
+    };
+    try {
+      const memory = db.updateMemory(id, {
+        content: body.content,
+        category: body.category,
+        pinned: body.pinned,
+        confidence: body.confidence,
+      });
+      if (!memory) {
+        res.status(404).json({ ok: false, error: "Memory not found" });
+        return;
+      }
+      const memories = db.listMemories(200);
+      db.addActivity({
+        category: "memory",
+        toolName: "memory_update",
+        title: "Mémoire modifiée",
+        detail: memory.content,
+        status: "ok",
+      });
+      broadcast({ type: "memories:updated", memories });
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+      res.json({ ok: true, memory, memories });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.delete("/api/memories/:id", requireAuth, (req, res) => {
     const ok = db.deleteMemory(String(req.params.id));
-    const memories = db.listMemories(100);
+    const memories = db.listMemories(200);
     if (ok) {
       broadcast({ type: "memories:updated", memories });
     }
     res.json({ ok, memories });
   });
 
+  // ---- Transparent Audit Trail v2 (Filters, Search & CSV/JSON Export) ----
+
+  app.get("/api/activity/export", requireAuth, (req, res) => {
+    const format = typeof req.query.format === "string" && req.query.format.toLowerCase() === "json" ? "json" : "csv";
+    const category = typeof req.query.category === "string" && req.query.category.trim() ? req.query.category.trim() : undefined;
+    const status = typeof req.query.status === "string" && req.query.status.trim() ? req.query.status.trim() : undefined;
+    const q = typeof req.query.q === "string" && req.query.q.trim() ? req.query.q.trim() : undefined;
+    const threadId = typeof req.query.threadId === "string" && req.query.threadId.trim() ? req.query.threadId.trim() : undefined;
+    const rawLimit = Number(req.query.limit || 5000);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 5000)) : 5000;
+    const { items, total } = db.queryActivity({ limit, category, status, q, threadId });
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    if (format === "json") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="ruzu-audit-${dateStamp}.json"`);
+      res.status(200).send(
+        JSON.stringify({ version: "1.5.0", exportedAt: new Date().toISOString(), total, items }, null, 2)
+      );
+      return;
+    }
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="ruzu-audit-${dateStamp}.csv"`);
+    res.status(200).send(formatActivityCsv(items));
+  });
+
   app.get("/api/activity", requireAuth, (req, res) => {
-    const rawLimit = Number(req.query.limit || 80);
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 300)) : 80;
-    res.json({ items: db.listActivity(limit) });
+    const rawLimit = Number(req.query.limit || 100);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 5000)) : 100;
+    const category = typeof req.query.category === "string" && req.query.category.trim() ? req.query.category.trim() : undefined;
+    const status = typeof req.query.status === "string" && req.query.status.trim() ? req.query.status.trim() : undefined;
+    const q = typeof req.query.q === "string" && req.query.q.trim() ? req.query.q.trim() : undefined;
+    const threadId = typeof req.query.threadId === "string" && req.query.threadId.trim() ? req.query.threadId.trim() : undefined;
+    const result = db.queryActivity({ limit, category, status, q, threadId });
+    res.json(result);
   });
 
   // ---- Files & Artifacts API ----

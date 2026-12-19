@@ -36,10 +36,13 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
             if (decrypted != null) {
                 val type = decrypted.resolvedType() ?: data["type"]
                 val channel = decrypted.resolvedChannel() ?: data["channel"]
+                val approvalId = decrypted.resolvedApprovalId() ?: data["approvalId"]
+                val routineId = decrypted.resolvedRoutineId() ?: data["routineId"]
+                val threadId = decrypted.resolvedThreadId() ?: data["threadId"]
                 val deepLink = deriveDeepLink(
                     explicit = decrypted.resolvedDeepLink() ?: data["deepLink"],
-                    approvalId = decrypted.resolvedApprovalId() ?: data["approvalId"],
-                    threadId = decrypted.resolvedThreadId() ?: data["threadId"],
+                    approvalId = approvalId,
+                    threadId = threadId,
                     type = type,
                     channel = channel
                 )
@@ -50,7 +53,10 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
                     openBrowser = type == "takeover",
                     channel = channel,
                     deepLink = deepLink,
-                    type = type
+                    type = type,
+                    approvalId = approvalId,
+                    routineId = routineId,
+                    threadId = threadId
                 )
                 return
             }
@@ -71,7 +77,10 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
                     type = fallbackType,
                     channel = fallbackChannel
                 ),
-                type = fallbackType
+                type = fallbackType,
+                approvalId = data["approvalId"],
+                routineId = data["routineId"],
+                threadId = data["threadId"]
             )
             return
         }
@@ -80,10 +89,13 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
         val body = message.notification?.body ?: data["body"] ?: "Nouvelle mise à jour de Ruzu."
         val type = data["type"]
         val channel = data["channel"]
+        val approvalId = data["approvalId"]
+        val routineId = data["routineId"]
+        val threadId = data["threadId"]
         val deepLink = deriveDeepLink(
             explicit = data["deepLink"],
-            approvalId = data["approvalId"],
-            threadId = data["threadId"],
+            approvalId = approvalId,
+            threadId = threadId,
             type = type,
             channel = channel
         )
@@ -95,7 +107,10 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
             openBrowser = type == "takeover",
             channel = channel,
             deepLink = deepLink,
-            type = type
+            type = type,
+            approvalId = approvalId,
+            routineId = routineId,
+            threadId = threadId
         )
     }
 

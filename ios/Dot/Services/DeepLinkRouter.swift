@@ -12,6 +12,7 @@ public enum RuzuDestination: Equatable, Sendable {
     case settings(focusEngines: Bool)
     case permissions
     case share(text: String)
+    case voice
 }
 
 public enum DeepLinkRouter {
@@ -142,8 +143,11 @@ public enum DeepLinkRouter {
             return .permissions
 
         case "share":
-            guard let text = buildShareText(queryItems: queryItems) else { return nil }
+            let text = buildShareText(queryItems: queryItems) ?? ""
             return .share(text: text)
+
+        case "voice", "dictate", "mic":
+            return .voice
 
         default:
             return nil

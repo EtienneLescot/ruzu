@@ -16,6 +16,10 @@ export interface ToolEventRecord {
   name: string;
   status: string;
   url?: string;
+  startedAt?: number;
+  finishedAt?: number;
+  durationMs?: number;
+  summary?: string;
 }
 
 export interface ChatMessage {
@@ -179,11 +183,71 @@ export interface MemoryRecord {
   category: MemoryCategory;
   content: string;
   source: "agent" | "user";
+  pinned: boolean;
+  confidence: number;
+  lastAccessedAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
 
-export type ActivityCategory = "connector" | "sentinel" | "memory" | "routine" | "vault";
+export interface UserProfile {
+  displayName: string;
+  tone: string;
+  language: string;
+  timezone: string;
+  emailSignature: string;
+  workContext: string;
+  preferencesSummary: string;
+  updatedAt: number;
+}
+
+export interface CrossThreadSearchHit {
+  messageId: number;
+  threadId: string;
+  threadTitle: string;
+  role: "user" | "assistant" | "routine";
+  snippet: string;
+  createdAt: number;
+}
+
+export interface QuietHoursConfig {
+  enabled: boolean;
+  startHour: number;
+  startMinute: number;
+  endHour: number;
+  endMinute: number;
+  timezone: string;
+  allowSentinelUrgent: boolean;
+}
+
+export interface NotificationDigestItem {
+  id: number;
+  title: string;
+  body: string;
+  threadId: string | null;
+  routineId: string | null;
+  createdAt: number;
+}
+
+export interface RoutineRunRecord {
+  id: number;
+  routineId: string;
+  status: "ok" | "silent" | "error";
+  suppressed: boolean;
+  summary: string;
+  durationMs: number;
+  createdAt: number;
+}
+
+export type ActivityCategory =
+  | "connector"
+  | "sentinel"
+  | "memory"
+  | "routine"
+  | "vault"
+  | "browser"
+  | "workspace"
+  | "channel";
 export type ActivityStatus = "ok" | "approved" | "draft" | "denied" | "blocked" | "error";
 
 export interface ActivityLogRecord {
@@ -193,11 +257,169 @@ export interface ActivityLogRecord {
   title: string;
   detail: string;
   status: ActivityStatus;
+  threadId?: string | null;
+  engineId?: string | null;
+  durationMs?: number | null;
+  metadata?: Record<string, unknown> | null;
   createdAt: number;
+}
+
+const VALID_MEMORY_CATEGORIES: ReadonlySet<string> = new Set([
+  "preference",
+  "fact",
+  "contact",
+  "goal",
+  "instruction",
+]);
+
+const VALID_ACTIVITY_CATEGORIES: ReadonlySet<string> = new Set([
+  "connector",
+  "sentinel",
+  "memory",
+  "routine",
+  "vault",
+  "browser",
+  "workspace",
+  "channel",
+]);
+
+const VALID_ACTIVITY_STATUSES: ReadonlySet<string> = new Set([
+  "ok",
+  "approved",
+  "draft",
+  "denied",
+  "blocked",
+  "error",
+]);
+
+const STOPWORDS = new Set([
+  "le", "la", "les", "un", "une", "des", "du", "de", "d", "l", "et", "ou", "a", "au", "aux",
+  "en", "dans", "sur", "pour", "par", "avec", "sans", "ce", "cet", "cette", "ces", "mon", "ma",
+  "mes", "ton", "ta", "tes", "son", "sa", "ses", "nos", "vos", "leurs", "je", "tu", "il", "elle",
+  "on", "nous", "vous", "ils", "elles", "me", "te", "se", "lui", "que", "qui", "quoi", "dont",
+  "est", "sont", "etre", "avoir", "ai", "as", "ont", "pas", "plus", "très", "tres", "tout",
+  "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
+  "you", "your", "can", "will", "please", "peux", "veux", "fais", "faire", "moi", "stp",
+]);
+
+export function normalizeTextForMatch(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+export function sanitizeFtsTokens(raw: string, opts?: { stripStopwords?: boolean; maxTokens?: number }): string[] {
+  const maxTokens = opts?.maxTokens ?? 10;
+  const cleaned = (raw || "")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  if (!cleaned) return [];
+  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const t of rawTokens) {
+    const fold = normalizeTextForMatch(t);
+    if (!fold) continue;
+    if (opts?.stripStopwords && (fold.length < 3 || STOPWORDS.has(fold))) {
+      continue;
+    }
+    if (seen.has(fold)) continue;
+    seen.add(fold);
+    tokens.push(t);
+    if (tokens.length >= maxTokens) break;
+  }
+  return tokens;
+}
+
+export function buildSafeFtsQuery(raw: string, mode: "and" | "or" = "and", stripStopwords = false): string {
+  const tokens = sanitizeFtsTokens(raw, { stripStopwords, maxTokens: 10 });
+  if (tokens.length === 0) return "";
+  const joiner = mode === "or" ? " OR " : " AND ";
+  // Quoting every token guarantees FTS5 operators (AND/OR/NOT/NEAR) and symbols never cause syntax errors.
+  return tokens.map((tok) => `"${tok.replace(/"/g, "")}"*`).join(joiner);
+}
+
+function jaccardSimilarity(a: string, b: string): number {
+  const tokA = new Set(normalizeTextForMatch(a).split(/\s+/).filter(Boolean));
+  const tokB = new Set(normalizeTextForMatch(b).split(/\s+/).filter(Boolean));
+  if (tokA.size === 0 || tokB.size === 0) return 0;
+  let inter = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) inter += 1;
+  }
+  const union = tokA.size + tokB.size - inter;
+  return union === 0 ? 0 : inter / union;
+}
+
+const SINGLE_VALUE_FACT_PATTERNS: Array<{ key: string; re: RegExp }> = [
+  {
+    key: "residence",
+    re: /^(?:(?:l\s+)?utilisateur\s+|je\s+|il\s+|elle\s+)?(?:habite\s+a|vit\s+a|reside\s+a|domicile\s*(?:a)?|ville\s+de\s+residence|lives\s+in)\b/,
+  },
+  {
+    key: "timezone",
+    re: /^(?:(?:l\s+)?utilisateur\s+|mon\s+|my\s+)?(?:fuseau(?:\s+horaire)?|timezone|time\s+zone)\b/,
+  },
+  {
+    key: "signature",
+    re: /^(?:(?:l\s+)?utilisateur\s+|ma\s+|mon\s+|my\s+)?(?:signature(?:\s+email|\s+mail)?|email\s+signature)\b/,
+  },
+  {
+    key: "preferred_airline",
+    re: /^(?:(?:l\s+)?utilisateur\s+|ma\s+|mon\s+|my\s+)?(?:compagnie(?:\s+aerienne)?\s+preferee|preferred\s+airline)\b/,
+  },
+  {
+    key: "preferred_language",
+    re: /^(?:(?:l\s+)?utilisateur\s+|ma\s+|my\s+)?(?:langue\s+preferee|preferred\s+language)\b/,
+  },
+  {
+    key: "display_name",
+    re: /^(?:(?:l\s+)?utilisateur\s+|je\s+m\s+appelle|mon\s+prenom|mon\s+nom|prenom\s+de\s+l\s+utilisateur)\b/,
+  },
+  {
+    key: "work_role",
+    re: /^(?:(?:l\s+)?utilisateur\s+|mon\s+)?(?:poste\s+actuel|metier|profession|travaille\s+chez|entreprise\s+actuelle)\b/,
+  },
+];
+
+function extractSingleValueFactKey(content: string): string | null {
+  const norm = normalizeTextForMatch(content);
+  if (!norm) return null;
+  for (const p of SINGLE_VALUE_FACT_PATTERNS) {
+    if (p.re.test(norm)) return p.key;
+  }
+  // Generic "Subject : Value" single-value pattern (only when prefix before ':' is clean & short)
+  const colonIdx = content.indexOf(":");
+  if (colonIdx > 2 && colonIdx <= 42) {
+    const rawPrefix = content.slice(0, colonIdx);
+    const normPrefix = normalizeTextForMatch(rawPrefix)
+      .replace(/^(?:l\s+utilisateur\s+|mon\s+|ma\s+|mes\s+|my\s+)/, "")
+      .trim();
+    const rest = normalizeTextForMatch(content.slice(colonIdx + 1));
+    if (normPrefix.length >= 4 && normPrefix.split(/\s+/).length <= 4 && rest.length >= 1) {
+      return `kv:${normPrefix}`;
+    }
+  }
+  return null;
+}
+
+export function isValidIanaTimezone(tz: string): boolean {
+  if (!tz || typeof tz !== "string") return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz.trim() }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class HubDatabase {
   private db: DatabaseSyncType;
+  private ftsEnabled = false;
 
   constructor(dbPath: string) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -368,6 +590,9 @@ export class HubDatabase {
         category TEXT NOT NULL DEFAULT 'fact',
         content TEXT NOT NULL,
         source TEXT NOT NULL DEFAULT 'agent',
+        pinned INTEGER NOT NULL DEFAULT 0,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        last_accessed_at INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -381,10 +606,35 @@ export class HubDatabase {
         title TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'ok',
+        thread_id TEXT,
+        engine_id TEXT,
+        duration_ms INTEGER,
+        metadata_json TEXT,
         created_at INTEGER NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS notification_digest_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        thread_id TEXT,
+        routine_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS routine_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        routine_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        suppressed INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_routine_runs_routine ON routine_runs(routine_id, created_at DESC);
     `);
 
     // Safe additive ALTER TABLE migrations for existing databases
@@ -396,6 +646,16 @@ export class HubDatabase {
     this.ensureColumn("messages", "artifacts_json", "TEXT");
     this.ensureColumn("push_tokens", "device_id", "TEXT");
     this.ensureColumn("push_tokens", "push_e2e_key", "TEXT");
+    this.ensureColumn("memories", "pinned", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("memories", "confidence", "REAL NOT NULL DEFAULT 1.0");
+    this.ensureColumn("memories", "last_accessed_at", "INTEGER");
+    this.ensureColumn("activity_log", "thread_id", "TEXT");
+    this.ensureColumn("activity_log", "engine_id", "TEXT");
+    this.ensureColumn("activity_log", "duration_ms", "INTEGER");
+    this.ensureColumn("activity_log", "metadata_json", "TEXT");
+
+    // SQLite FTS5 full-text indexes for Sovereign Memory v2 & cross-thread episodic search
+    this.initFts5();
 
     // Seed default main thread
     const now = Date.now();
@@ -405,6 +665,95 @@ export class HubDatabase {
          VALUES ('main', 'Fil principal', 'chat', 'active', '', 1, ?, ?)`
       )
       .run(now, now);
+  }
+
+  private initFts5(): void {
+    try {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+          memory_id UNINDEXED,
+          category,
+          content,
+          tokenize='unicode61 remove_diacritics 2'
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+          message_id UNINDEXED,
+          thread_id UNINDEXED,
+          role UNINDEXED,
+          text,
+          tokenize='unicode61 remove_diacritics 2'
+        );
+      `);
+      this.ftsEnabled = true;
+      this.backfillFts5();
+    } catch {
+      this.ftsEnabled = false;
+    }
+  }
+
+  private backfillFts5(): void {
+    if (!this.ftsEnabled) return;
+    try {
+      this.db.exec(`
+        DELETE FROM memories_fts WHERE memory_id NOT IN (SELECT id FROM memories);
+        INSERT INTO memories_fts (memory_id, category, content)
+        SELECT id, category, content FROM memories
+        WHERE id NOT IN (SELECT memory_id FROM memories_fts);
+
+        DELETE FROM messages_fts WHERE rowid NOT IN (SELECT id FROM messages);
+        INSERT INTO messages_fts (rowid, message_id, thread_id, role, text)
+        SELECT id, CAST(id AS TEXT), thread_id, role, text FROM messages
+        WHERE id NOT IN (SELECT rowid FROM messages_fts);
+      `);
+    } catch {
+      // Non-fatal: LIKE fallback remains active
+    }
+  }
+
+  private syncMemoryFts(id: string, category: string, content: string): void {
+    if (!this.ftsEnabled) return;
+    try {
+      this.db.prepare("DELETE FROM memories_fts WHERE memory_id = ?").run(id);
+      this.db
+        .prepare("INSERT INTO memories_fts (memory_id, category, content) VALUES (?, ?, ?)")
+        .run(id, category, content);
+    } catch {
+      // Graceful fallback
+    }
+  }
+
+  private deleteMemoryFts(id: string): void {
+    if (!this.ftsEnabled) return;
+    try {
+      this.db.prepare("DELETE FROM memories_fts WHERE memory_id = ?").run(id);
+    } catch {
+      // Graceful fallback
+    }
+  }
+
+  private syncMessageFts(id: number, threadId: string, role: string, text: string): void {
+    if (!this.ftsEnabled) return;
+    try {
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO messages_fts (rowid, message_id, thread_id, role, text) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run(id, String(id), threadId, role, text);
+    } catch {
+      // Graceful fallback
+    }
+  }
+
+  private deleteThreadMessagesFts(threadId: string): void {
+    if (!this.ftsEnabled) return;
+    try {
+      this.db
+        .prepare("DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE thread_id = ?)")
+        .run(threadId);
+    } catch {
+      // Graceful fallback
+    }
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -492,8 +841,11 @@ export class HubDatabase {
         now
       );
 
+    const msgId = Number(info.lastInsertRowid);
+    this.syncMessageFts(msgId, threadId, input.role, input.text);
+
     return {
-      id: Number(info.lastInsertRowid),
+      id: msgId,
       thread_id: threadId,
       role: input.role,
       text: input.text,
@@ -545,6 +897,7 @@ export class HubDatabase {
   }
 
   clearThread(threadId = "main"): void {
+    this.deleteThreadMessagesFts(threadId);
     this.db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(threadId);
     this.db.prepare("UPDATE threads SET updated_at = ? WHERE id = ?").run(Date.now(), threadId);
@@ -728,6 +1081,7 @@ export class HubDatabase {
       this.clearThread("main");
       return { deleted: false, resetMain: true };
     }
+    this.deleteThreadMessagesFts(id);
     this.db.prepare("DELETE FROM messages WHERE thread_id = ?").run(id);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
     const res = this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
@@ -1120,8 +1474,237 @@ export class HubDatabase {
   }
 
   deleteRoutine(id: string): boolean {
+    this.db.prepare("DELETE FROM routine_runs WHERE routine_id = ?").run(id);
     const res = this.db.prepare("DELETE FROM routines WHERE id = ?").run(id);
     return Number(res.changes) > 0;
+  }
+
+  addRoutineRun(input: {
+    routineId: string;
+    status: "ok" | "silent" | "error";
+    suppressed?: boolean;
+    summary?: string;
+    durationMs?: number;
+  }): RoutineRunRecord {
+    const now = Date.now();
+    const suppressed = Boolean(input.suppressed || input.status === "silent");
+    const summary = (input.summary || "").trim().slice(0, 320);
+    const durationMs =
+      typeof input.durationMs === "number" && Number.isFinite(input.durationMs)
+        ? Math.max(0, Math.round(input.durationMs))
+        : 0;
+    const info = this.db
+      .prepare(
+        `INSERT INTO routine_runs (routine_id, status, suppressed, summary, duration_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(input.routineId, input.status, suppressed ? 1 : 0, summary, durationMs, now);
+
+    // Keep last 50 runs per routine
+    this.db
+      .prepare(
+        `DELETE FROM routine_runs
+         WHERE routine_id = ?
+           AND id NOT IN (
+             SELECT id FROM routine_runs WHERE routine_id = ? ORDER BY id DESC LIMIT 50
+           )`
+      )
+      .run(input.routineId, input.routineId);
+
+    return {
+      id: Number(info.lastInsertRowid),
+      routineId: input.routineId,
+      status: input.status,
+      suppressed,
+      summary,
+      durationMs,
+      createdAt: now,
+    };
+  }
+
+  listRoutineRuns(
+    routineId: string,
+    limit = 20
+  ): { runs: RoutineRunRecord[]; stats: { total: number; alerts: number; silent: number } } {
+    const cap = Math.max(1, Math.min(limit, 50));
+    const rows = this.db
+      .prepare(
+        `SELECT id, routine_id, status, suppressed, summary, duration_ms, created_at
+         FROM routine_runs
+         WHERE routine_id = ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(routineId, cap) as Array<{
+      id: number;
+      routine_id: string;
+      status: string;
+      suppressed: number;
+      summary: string;
+      duration_ms: number;
+      created_at: number;
+    }>;
+
+    const agg = this.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total,
+           COALESCE(SUM(CASE WHEN status = 'ok' AND suppressed = 0 THEN 1 ELSE 0 END), 0) AS alerts,
+           COALESCE(SUM(CASE WHEN suppressed = 1 OR status = 'silent' THEN 1 ELSE 0 END), 0) AS silent
+         FROM routine_runs
+         WHERE routine_id = ?`
+      )
+      .get(routineId) as { total: number; alerts: number; silent: number } | undefined;
+
+    return {
+      runs: rows.map((r) => ({
+        id: r.id,
+        routineId: r.routine_id,
+        status: (r.status === "silent" || r.status === "error" ? r.status : "ok") as "ok" | "silent" | "error",
+        suppressed: r.suppressed === 1,
+        summary: r.summary,
+        durationMs: Number(r.duration_ms || 0),
+        createdAt: r.created_at,
+      })),
+      stats: {
+        total: Number(agg?.total ?? 0),
+        alerts: Number(agg?.alerts ?? 0),
+        silent: Number(agg?.silent ?? 0),
+      },
+    };
+  }
+
+  // ---- Quiet Hours Preferences & Night Digest Queue ----
+
+  getNotificationPrefs(): QuietHoursConfig {
+    const defaults: QuietHoursConfig = {
+      enabled: false,
+      startHour: 22,
+      startMinute: 30,
+      endHour: 7,
+      endMinute: 30,
+      timezone: "Europe/Paris",
+      allowSentinelUrgent: true,
+    };
+    const raw = this.getMeta("notification_prefs_v1");
+    if (!raw) return defaults;
+    try {
+      const parsed = JSON.parse(raw) as Partial<QuietHoursConfig>;
+      const tz =
+        typeof parsed.timezone === "string" && isValidIanaTimezone(parsed.timezone)
+          ? parsed.timezone.trim()
+          : defaults.timezone;
+      const clamp = (v: unknown, min: number, max: number, fb: number) =>
+        typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.trunc(v))) : fb;
+      return {
+        enabled: Boolean(parsed.enabled),
+        startHour: clamp(parsed.startHour, 0, 23, defaults.startHour),
+        startMinute: clamp(parsed.startMinute, 0, 59, defaults.startMinute),
+        endHour: clamp(parsed.endHour, 0, 23, defaults.endHour),
+        endMinute: clamp(parsed.endMinute, 0, 59, defaults.endMinute),
+        timezone: tz,
+        allowSentinelUrgent: parsed.allowSentinelUrgent !== false,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  updateNotificationPrefs(patch: Partial<QuietHoursConfig>): QuietHoursConfig {
+    const prev = this.getNotificationPrefs();
+    const clamp = (v: unknown, min: number, max: number, fb: number) =>
+      typeof v === "number" && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.trunc(v))) : fb;
+    const nextTz =
+      typeof patch.timezone === "string" && isValidIanaTimezone(patch.timezone)
+        ? patch.timezone.trim()
+        : prev.timezone;
+    const next: QuietHoursConfig = {
+      enabled: typeof patch.enabled === "boolean" ? patch.enabled : prev.enabled,
+      startHour: patch.startHour !== undefined ? clamp(patch.startHour, 0, 23, prev.startHour) : prev.startHour,
+      startMinute:
+        patch.startMinute !== undefined ? clamp(patch.startMinute, 0, 59, prev.startMinute) : prev.startMinute,
+      endHour: patch.endHour !== undefined ? clamp(patch.endHour, 0, 23, prev.endHour) : prev.endHour,
+      endMinute: patch.endMinute !== undefined ? clamp(patch.endMinute, 0, 59, prev.endMinute) : prev.endMinute,
+      timezone: nextTz,
+      allowSentinelUrgent:
+        typeof patch.allowSentinelUrgent === "boolean" ? patch.allowSentinelUrgent : prev.allowSentinelUrgent,
+    };
+    this.setMeta("notification_prefs_v1", JSON.stringify(next));
+    return next;
+  }
+
+  enqueueNotificationDigest(item: {
+    title: string;
+    body: string;
+    threadId?: string | null;
+    routineId?: string | null;
+  }): NotificationDigestItem {
+    const now = Date.now();
+    const title = (item.title || "Ruzu").trim().slice(0, 140);
+    const body = (item.body || "").trim().slice(0, 500);
+    const threadId = item.threadId?.trim() || null;
+    const routineId = item.routineId?.trim() || null;
+    const info = this.db
+      .prepare(
+        `INSERT INTO notification_digest_queue (title, body, thread_id, routine_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(title, body, threadId, routineId, now);
+    return {
+      id: Number(info.lastInsertRowid),
+      title,
+      body,
+      threadId,
+      routineId,
+      createdAt: now,
+    };
+  }
+
+  listNotificationDigest(): NotificationDigestItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, body, thread_id, routine_id, created_at
+         FROM notification_digest_queue
+         ORDER BY created_at ASC, id ASC`
+      )
+      .all() as Array<{
+      id: number;
+      title: string;
+      body: string;
+      thread_id: string | null;
+      routine_id: string | null;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      body: r.body,
+      threadId: r.thread_id,
+      routineId: r.routine_id,
+      createdAt: r.created_at,
+    }));
+  }
+
+  countNotificationDigest(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS c FROM notification_digest_queue")
+      .get() as { c: number } | undefined;
+    return Number(row?.c ?? 0);
+  }
+
+  consumeNotificationDigest(): NotificationDigestItem[] {
+    this.db.exec("BEGIN");
+    try {
+      const items = this.listNotificationDigest();
+      if (items.length > 0) {
+        this.db.prepare("DELETE FROM notification_digest_queue").run();
+      }
+      this.db.exec("COMMIT");
+      return items;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   upsertPushToken(
@@ -1853,14 +2436,60 @@ export class HubDatabase {
     return Number(res.changes) > 0;
   }
 
-  // ---- Persistent User Memories ----
+  // ---- Persistent User Memories v2 (SQLite FTS5 + Pinning + Consolidation) ----
+
+  private mapMemoryRow(r: {
+    id: string;
+    category: string;
+    content: string;
+    source: string;
+    pinned?: number | null;
+    confidence?: number | null;
+    last_accessed_at?: number | null;
+    created_at: number;
+    updated_at: number;
+  }): MemoryRecord {
+    return {
+      id: r.id,
+      category: (VALID_MEMORY_CATEGORIES.has(r.category) ? r.category : "fact") as MemoryCategory,
+      content: r.content,
+      source: r.source === "user" ? "user" : "agent",
+      pinned: Number(r.pinned ?? 0) === 1,
+      confidence: typeof r.confidence === "number" && Number.isFinite(r.confidence) ? r.confidence : 1.0,
+      lastAccessedAt: typeof r.last_accessed_at === "number" ? r.last_accessed_at : null,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  getMemory(id: string): MemoryRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+         FROM memories WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          category: string;
+          content: string;
+          source: string;
+          pinned: number | null;
+          confidence: number | null;
+          last_accessed_at: number | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return row ? this.mapMemoryRow(row) : null;
+  }
 
   listMemories(limit = 100): MemoryRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, category, content, source, created_at, updated_at
+        `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
          FROM memories
-         ORDER BY updated_at DESC
+         ORDER BY pinned DESC, updated_at DESC
          LIMIT ?`
       )
       .all(Math.max(1, Math.min(limit, 500))) as Array<{
@@ -1868,80 +2497,592 @@ export class HubDatabase {
       category: string;
       content: string;
       source: string;
+      pinned: number | null;
+      confidence: number | null;
+      last_accessed_at: number | null;
       created_at: number;
       updated_at: number;
     }>;
-    return rows.map((r) => ({
-      id: r.id,
-      category: (["preference", "fact", "contact", "goal", "instruction"].includes(r.category)
-        ? r.category
-        : "fact") as MemoryCategory,
-      content: r.content,
-      source: r.source === "user" ? "user" : "agent",
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    }));
+    return rows.map((r) => this.mapMemoryRow(r));
+  }
+
+  listPinnedMemories(limit = 50): MemoryRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+         FROM memories
+         WHERE pinned = 1
+         ORDER BY updated_at DESC
+         LIMIT ?`
+      )
+      .all(Math.max(1, Math.min(limit, 200))) as Array<{
+      id: string;
+      category: string;
+      content: string;
+      source: string;
+      pinned: number | null;
+      confidence: number | null;
+      last_accessed_at: number | null;
+      created_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => this.mapMemoryRow(r));
+  }
+
+  countMemories(category?: string): number {
+    const cleanCat = category && VALID_MEMORY_CATEGORIES.has(category) ? category : null;
+    const row = cleanCat
+      ? (this.db.prepare("SELECT COUNT(*) AS c FROM memories WHERE category = ?").get(cleanCat) as { c: number })
+      : (this.db.prepare("SELECT COUNT(*) AS c FROM memories").get() as { c: number });
+    return Number(row?.c ?? 0);
   }
 
   addMemory(input: {
     content: string;
     category?: MemoryCategory;
     source?: "agent" | "user";
+    pinned?: boolean;
+    confidence?: number;
   }): MemoryRecord {
     const clean = input.content.trim().slice(0, 600);
     if (!clean) {
       throw new Error("Contenu mémoire vide.");
     }
     const category: MemoryCategory =
-      input.category && ["preference", "fact", "contact", "goal", "instruction"].includes(input.category)
-        ? input.category
-        : "fact";
+      input.category && VALID_MEMORY_CATEGORIES.has(input.category) ? input.category : "fact";
     const source: "agent" | "user" = input.source === "user" ? "user" : "agent";
+    const confidence =
+      typeof input.confidence === "number" && Number.isFinite(input.confidence)
+        ? Math.max(0, Math.min(1, input.confidence))
+        : 1.0;
     const now = Date.now();
 
     // Deduplicate case-insensitive exact match by refreshing category/timestamp
     const existing = this.db
-      .prepare("SELECT id, created_at FROM memories WHERE lower(trim(content)) = lower(?) LIMIT 1")
-      .get(clean) as { id: string; created_at: number } | undefined;
+      .prepare(
+        "SELECT id, pinned, confidence, last_accessed_at, created_at FROM memories WHERE lower(trim(content)) = lower(?) LIMIT 1"
+      )
+      .get(clean) as
+      | {
+          id: string;
+          pinned: number | null;
+          confidence: number | null;
+          last_accessed_at: number | null;
+          created_at: number;
+        }
+      | undefined;
 
     if (existing) {
+      const nextPinned = typeof input.pinned === "boolean" ? (input.pinned ? 1 : 0) : Number(existing.pinned ?? 0);
       this.db
-        .prepare("UPDATE memories SET category = ?, content = ?, source = ?, updated_at = ? WHERE id = ?")
-        .run(category, clean, source, now, existing.id);
+        .prepare(
+          "UPDATE memories SET category = ?, content = ?, source = ?, pinned = ?, confidence = ?, updated_at = ? WHERE id = ?"
+        )
+        .run(category, clean, source, nextPinned, confidence, now, existing.id);
+      this.syncMemoryFts(existing.id, category, clean);
       return {
         id: existing.id,
         category,
         content: clean,
         source,
+        pinned: nextPinned === 1,
+        confidence,
+        lastAccessedAt: existing.last_accessed_at ?? null,
         createdAt: existing.created_at,
         updatedAt: now,
       };
     }
 
     const id = `mem_${crypto.randomBytes(6).toString("hex")}`;
+    const pinnedInt = input.pinned ? 1 : 0;
     this.db
       .prepare(
-        `INSERT INTO memories (id, category, content, source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO memories (id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`
       )
-      .run(id, category, clean, source, now, now);
+      .run(id, category, clean, source, pinnedInt, confidence, now, now);
+    this.syncMemoryFts(id, category, clean);
 
     return {
       id,
       category,
       content: clean,
       source,
+      pinned: pinnedInt === 1,
+      confidence,
+      lastAccessedAt: null,
       createdAt: now,
       updatedAt: now,
     };
   }
 
+  updateMemory(
+    id: string,
+    patch: {
+      content?: string;
+      category?: MemoryCategory;
+      pinned?: boolean;
+      confidence?: number;
+    }
+  ): MemoryRecord | null {
+    const existing = this.getMemory(id);
+    if (!existing) return null;
+
+    let nextContent = existing.content;
+    if (patch.content !== undefined) {
+      const trimmed = String(patch.content).trim().slice(0, 600);
+      if (!trimmed) {
+        throw new Error("Contenu mémoire vide.");
+      }
+      nextContent = trimmed;
+    }
+    const nextCategory: MemoryCategory =
+      patch.category && VALID_MEMORY_CATEGORIES.has(patch.category) ? patch.category : existing.category;
+    const nextPinned = typeof patch.pinned === "boolean" ? patch.pinned : existing.pinned;
+    const nextConfidence =
+      typeof patch.confidence === "number" && Number.isFinite(patch.confidence)
+        ? Math.max(0, Math.min(1, patch.confidence))
+        : existing.confidence;
+    const now = Date.now();
+
+    this.db
+      .prepare(
+        `UPDATE memories
+         SET content = ?, category = ?, pinned = ?, confidence = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(nextContent, nextCategory, nextPinned ? 1 : 0, nextConfidence, now, id);
+    this.syncMemoryFts(id, nextCategory, nextContent);
+
+    return {
+      ...existing,
+      content: nextContent,
+      category: nextCategory,
+      pinned: nextPinned,
+      confidence: nextConfidence,
+      updatedAt: now,
+    };
+  }
+
   deleteMemory(id: string): boolean {
+    this.deleteMemoryFts(id);
     const res = this.db.prepare("DELETE FROM memories WHERE id = ?").run(id);
     return Number(res.changes) > 0;
   }
 
-  // ---- Transparent Activity & Sentinel Audit Trail ----
+  searchMemories(opts?: {
+    query?: string;
+    category?: string;
+    limit?: number;
+    matchAny?: boolean;
+    touchAccess?: boolean;
+  }): MemoryRecord[] {
+    const limit = Math.max(1, Math.min(opts?.limit ?? 200, 500));
+    const category =
+      opts?.category && VALID_MEMORY_CATEGORIES.has(opts.category) ? (opts.category as MemoryCategory) : null;
+    const rawQuery = (opts?.query || "").trim();
+
+    type MemRow = {
+      id: string;
+      category: string;
+      content: string;
+      source: string;
+      pinned: number | null;
+      confidence: number | null;
+      last_accessed_at: number | null;
+      created_at: number;
+      updated_at: number;
+    };
+
+    const touchRows = (records: MemoryRecord[]): MemoryRecord[] => {
+      if (records.length === 0 || opts?.touchAccess === false) return records;
+      const now = Date.now();
+      const stmt = this.db.prepare("UPDATE memories SET last_accessed_at = ? WHERE id = ?");
+      for (const rec of records) {
+        stmt.run(now, rec.id);
+        rec.lastAccessedAt = now;
+      }
+      return records;
+    };
+
+    if (!rawQuery) {
+      const rows = (
+        category
+          ? this.db
+              .prepare(
+                `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+                 FROM memories WHERE category = ? ORDER BY pinned DESC, updated_at DESC LIMIT ?`
+              )
+              .all(category, limit)
+          : this.db
+              .prepare(
+                `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+                 FROM memories ORDER BY pinned DESC, updated_at DESC LIMIT ?`
+              )
+              .all(limit)
+      ) as MemRow[];
+      const mapped = rows.map((r) => this.mapMemoryRow(r));
+      return opts?.touchAccess === true ? touchRows(mapped) : mapped;
+    }
+
+    const runFts = (ftsQuery: string): MemRow[] => {
+      if (!this.ftsEnabled || !ftsQuery) return [];
+      const sql = category
+        ? `SELECT m.id, m.category, m.content, m.source, m.pinned, m.confidence, m.last_accessed_at, m.created_at, m.updated_at
+           FROM memories_fts f
+           JOIN memories m ON m.id = f.memory_id
+           WHERE memories_fts MATCH ? AND m.category = ?
+           ORDER BY (bm25(memories_fts) - CASE WHEN m.pinned = 1 THEN 2.0 ELSE 0.0 END) ASC, m.updated_at DESC
+           LIMIT ?`
+        : `SELECT m.id, m.category, m.content, m.source, m.pinned, m.confidence, m.last_accessed_at, m.created_at, m.updated_at
+           FROM memories_fts f
+           JOIN memories m ON m.id = f.memory_id
+           WHERE memories_fts MATCH ?
+           ORDER BY (bm25(memories_fts) - CASE WHEN m.pinned = 1 THEN 2.0 ELSE 0.0 END) ASC, m.updated_at DESC
+           LIMIT ?`;
+      return (category
+        ? this.db.prepare(sql).all(ftsQuery, category, limit)
+        : this.db.prepare(sql).all(ftsQuery, limit)) as MemRow[];
+    };
+
+    let rows: MemRow[] = [];
+    try {
+      if (opts?.matchAny) {
+        const ftsOr = buildSafeFtsQuery(rawQuery, "or", true) || buildSafeFtsQuery(rawQuery, "or", false);
+        rows = runFts(ftsOr);
+      } else {
+        const ftsAnd = buildSafeFtsQuery(rawQuery, "and", false);
+        rows = runFts(ftsAnd);
+        if (rows.length === 0) {
+          const ftsOr = buildSafeFtsQuery(rawQuery, "or", false);
+          if (ftsOr && ftsOr !== ftsAnd) {
+            rows = runFts(ftsOr);
+          }
+        }
+      }
+    } catch {
+      rows = [];
+    }
+
+    // Graceful LIKE / diacritic-normalized fallback when FTS returns no rows or is unavailable
+    if (rows.length === 0) {
+      const likeTerm = `%${rawQuery.toLowerCase()}%`;
+      const likeSql = category
+        ? `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+           FROM memories
+           WHERE category = ? AND lower(content) LIKE ?
+           ORDER BY pinned DESC, updated_at DESC
+           LIMIT ?`
+        : `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+           FROM memories
+           WHERE lower(content) LIKE ?
+           ORDER BY pinned DESC, updated_at DESC
+           LIMIT ?`;
+      rows = (category
+        ? this.db.prepare(likeSql).all(category, likeTerm, limit)
+        : this.db.prepare(likeSql).all(likeTerm, limit)) as MemRow[];
+
+      if (rows.length === 0) {
+        const normQuery = normalizeTextForMatch(rawQuery);
+        if (normQuery) {
+          const tokens = normQuery.split(/\s+/).filter(Boolean);
+          const allCandidates = (
+            category
+              ? this.db
+                  .prepare(
+                    `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+                     FROM memories WHERE category = ? ORDER BY pinned DESC, updated_at DESC LIMIT 500`
+                  )
+                  .all(category)
+              : this.db
+                  .prepare(
+                    `SELECT id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+                     FROM memories ORDER BY pinned DESC, updated_at DESC LIMIT 500`
+                  )
+                  .all()
+          ) as MemRow[];
+          rows = allCandidates
+            .filter((r) => {
+              const normContent = normalizeTextForMatch(r.content);
+              return opts?.matchAny
+                ? tokens.some((t) => normContent.includes(t))
+                : tokens.every((t) => normContent.includes(t));
+            })
+            .slice(0, limit);
+        }
+      }
+    }
+
+    return touchRows(rows.map((r) => this.mapMemoryRow(r)));
+  }
+
+  consolidateMemories(): { mergedCount: number; removedIds: string[]; memories: MemoryRecord[] } {
+    const rawRows = this.db
+      .prepare(
+        `SELECT rowid AS _rowid, id, category, content, source, pinned, confidence, last_accessed_at, created_at, updated_at
+         FROM memories
+         ORDER BY pinned DESC, updated_at DESC, rowid DESC
+         LIMIT 500`
+      )
+      .all() as Array<{
+      _rowid: number;
+      id: string;
+      category: string;
+      content: string;
+      source: string;
+      pinned: number | null;
+      confidence: number | null;
+      last_accessed_at: number | null;
+      created_at: number;
+      updated_at: number;
+    }>;
+    if (rawRows.length <= 1) {
+      return { mergedCount: 0, removedIds: [], memories: rawRows.map((r) => this.mapMemoryRow(r)) };
+    }
+
+    // Priority order: pinned first, then newest updatedAt, then newest insertion rowid, then richer content
+    const ordered = rawRows.map((r) => this.mapMemoryRow(r));
+
+    const kept: Array<{ mem: MemoryRecord; norm: string; factKey: string | null }> = [];
+    const removedIds: string[] = [];
+
+    for (const candidate of ordered) {
+      const candNorm = normalizeTextForMatch(candidate.content);
+      const candFactKey = extractSingleValueFactKey(candidate.content);
+      let isDuplicateOrSuperseded = false;
+
+      for (const existing of kept) {
+        // 1. Exact normalized match
+        if (candNorm && existing.norm === candNorm) {
+          isDuplicateOrSuperseded = true;
+          break;
+        }
+        // 2. Substring containment (require meaningful minimum length >= 8 chars)
+        const minLen = Math.min(candNorm.length, existing.norm.length);
+        if (
+          minLen >= 8 &&
+          (existing.norm.includes(candNorm) || candNorm.includes(existing.norm))
+        ) {
+          // If candidate strictly contains existing AND neither is pinned (or same pin status)
+          // and timestamps are equal, we already sorted longer first; otherwise existing has higher priority.
+          isDuplicateOrSuperseded = true;
+          break;
+        }
+        // 3. Near-identical Jaccard similarity >= 0.78
+        if (jaccardSimilarity(candidate.content, existing.mem.content) >= 0.78) {
+          isDuplicateOrSuperseded = true;
+          break;
+        }
+        // 4. Conflicting single-value fact (same normalized subject prefix -> keep higher-priority newest/pinned)
+        if (candFactKey && existing.factKey && candFactKey === existing.factKey) {
+          isDuplicateOrSuperseded = true;
+          break;
+        }
+      }
+
+      if (isDuplicateOrSuperseded) {
+        removedIds.push(candidate.id);
+      } else {
+        kept.push({ mem: candidate, norm: candNorm, factKey: candFactKey });
+      }
+    }
+
+    if (removedIds.length > 0) {
+      this.db.exec("BEGIN");
+      try {
+        const delMem = this.db.prepare("DELETE FROM memories WHERE id = ?");
+        for (const id of removedIds) {
+          delMem.run(id);
+          this.deleteMemoryFts(id);
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    }
+
+    return {
+      mergedCount: removedIds.length,
+      removedIds,
+      memories: this.listMemories(200),
+    };
+  }
+
+  // ---- Structured Sovereign User Profile ----
+
+  getUserProfile(): UserProfile {
+    const defaults: UserProfile = {
+      displayName: "",
+      tone: "",
+      language: "fr",
+      timezone: "Europe/Paris",
+      emailSignature: "",
+      workContext: "",
+      preferencesSummary: "",
+      updatedAt: 0,
+    };
+    const raw = this.getMeta("user_profile_v1");
+    if (!raw) return defaults;
+    try {
+      const parsed = JSON.parse(raw) as Partial<UserProfile>;
+      const tz =
+        typeof parsed.timezone === "string" && isValidIanaTimezone(parsed.timezone)
+          ? parsed.timezone.trim()
+          : defaults.timezone;
+      return {
+        displayName: typeof parsed.displayName === "string" ? parsed.displayName : "",
+        tone: typeof parsed.tone === "string" ? parsed.tone : "",
+        language: typeof parsed.language === "string" && parsed.language.trim() ? parsed.language.trim() : "fr",
+        timezone: tz,
+        emailSignature: typeof parsed.emailSignature === "string" ? parsed.emailSignature : "",
+        workContext: typeof parsed.workContext === "string" ? parsed.workContext : "",
+        preferencesSummary: typeof parsed.preferencesSummary === "string" ? parsed.preferencesSummary : "",
+        updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  updateUserProfile(patch: Partial<Omit<UserProfile, "updatedAt">>): UserProfile {
+    const prev = this.getUserProfile();
+    const cleanStr = (val: unknown, maxLen: number, fallback: string) =>
+      typeof val === "string" ? val.trim().slice(0, maxLen) : fallback;
+    const nextTz =
+      typeof patch.timezone === "string" && isValidIanaTimezone(patch.timezone)
+        ? patch.timezone.trim()
+        : prev.timezone;
+    const nextLang =
+      typeof patch.language === "string" && patch.language.trim()
+        ? patch.language.trim().slice(0, 16)
+        : prev.language;
+    const next: UserProfile = {
+      displayName: cleanStr(patch.displayName, 120, prev.displayName),
+      tone: cleanStr(patch.tone, 200, prev.tone),
+      language: nextLang,
+      timezone: nextTz,
+      emailSignature: cleanStr(patch.emailSignature, 500, prev.emailSignature),
+      workContext: cleanStr(patch.workContext, 600, prev.workContext),
+      preferencesSummary: cleanStr(patch.preferencesSummary, 800, prev.preferencesSummary),
+      updatedAt: Date.now(),
+    };
+    this.setMeta("user_profile_v1", JSON.stringify(next));
+    return next;
+  }
+
+  // ---- Cross-Thread Episodic Message Search (SQLite FTS5 + LIKE Fallback) ----
+
+  searchMessagesCrossThread(opts: {
+    query: string;
+    threadId?: string;
+    limit?: number;
+  }): CrossThreadSearchHit[] {
+    const rawQuery = (opts.query || "").trim();
+    if (!rawQuery) return [];
+    const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
+    const threadId = opts.threadId?.trim() || null;
+
+    type HitRow = {
+      message_id: number;
+      thread_id: string;
+      thread_title: string | null;
+      role: string;
+      snippet: string;
+      created_at: number;
+    };
+
+    const runFts = (ftsQuery: string): HitRow[] => {
+      if (!this.ftsEnabled || !ftsQuery) return [];
+      const sql = threadId
+        ? `SELECT
+             m.id AS message_id,
+             m.thread_id AS thread_id,
+             COALESCE(t.title, m.thread_id) AS thread_title,
+             m.role AS role,
+             snippet(messages_fts, 3, '', '', '…', 24) AS snippet,
+             m.created_at AS created_at
+           FROM messages_fts f
+           JOIN messages m ON m.id = f.rowid
+           LEFT JOIN threads t ON t.id = m.thread_id
+           WHERE messages_fts MATCH ? AND m.thread_id = ?
+           ORDER BY bm25(messages_fts) ASC, m.created_at DESC
+           LIMIT ?`
+        : `SELECT
+             m.id AS message_id,
+             m.thread_id AS thread_id,
+             COALESCE(t.title, m.thread_id) AS thread_title,
+             m.role AS role,
+             snippet(messages_fts, 3, '', '', '…', 24) AS snippet,
+             m.created_at AS created_at
+           FROM messages_fts f
+           JOIN messages m ON m.id = f.rowid
+           LEFT JOIN threads t ON t.id = m.thread_id
+           WHERE messages_fts MATCH ?
+           ORDER BY bm25(messages_fts) ASC, m.created_at DESC
+           LIMIT ?`;
+      return (threadId
+        ? this.db.prepare(sql).all(ftsQuery, threadId, limit)
+        : this.db.prepare(sql).all(ftsQuery, limit)) as HitRow[];
+    };
+
+    let rows: HitRow[] = [];
+    try {
+      const ftsAnd = buildSafeFtsQuery(rawQuery, "and", false);
+      rows = runFts(ftsAnd);
+      if (rows.length === 0) {
+        const ftsOr = buildSafeFtsQuery(rawQuery, "or", false);
+        if (ftsOr && ftsOr !== ftsAnd) {
+          rows = runFts(ftsOr);
+        }
+      }
+    } catch {
+      rows = [];
+    }
+
+    if (rows.length === 0) {
+      const likeTerm = `%${rawQuery.toLowerCase()}%`;
+      const sql = threadId
+        ? `SELECT
+             m.id AS message_id,
+             m.thread_id AS thread_id,
+             COALESCE(t.title, m.thread_id) AS thread_title,
+             m.role AS role,
+             m.text AS snippet,
+             m.created_at AS created_at
+           FROM messages m
+           LEFT JOIN threads t ON t.id = m.thread_id
+           WHERE m.thread_id = ? AND lower(m.text) LIKE ?
+           ORDER BY m.created_at DESC
+           LIMIT ?`
+        : `SELECT
+             m.id AS message_id,
+             m.thread_id AS thread_id,
+             COALESCE(t.title, m.thread_id) AS thread_title,
+             m.role AS role,
+             m.text AS snippet,
+             m.created_at AS created_at
+           FROM messages m
+           LEFT JOIN threads t ON t.id = m.thread_id
+           WHERE lower(m.text) LIKE ?
+           ORDER BY m.created_at DESC
+           LIMIT ?`;
+      rows = (threadId
+        ? this.db.prepare(sql).all(threadId, likeTerm, limit)
+        : this.db.prepare(sql).all(likeTerm, limit)) as HitRow[];
+    }
+
+    return rows.map((r) => ({
+      messageId: Number(r.message_id),
+      threadId: r.thread_id,
+      threadTitle: r.thread_title || r.thread_id,
+      role: (r.role === "user" || r.role === "routine" ? r.role : "assistant") as "user" | "assistant" | "routine",
+      snippet: (r.snippet || "").replace(/\s+/g, " ").trim().slice(0, 220),
+      createdAt: r.created_at,
+    }));
+  }
+
+  // ---- Transparent Activity & Sentinel Audit Trail v2 (5000 retention + rich filters) ----
 
   addActivity(input: {
     category: ActivityCategory;
@@ -1949,22 +3090,46 @@ export class HubDatabase {
     title: string;
     detail?: string;
     status?: ActivityStatus;
+    threadId?: string | null;
+    engineId?: string | null;
+    durationMs?: number | null;
+    metadata?: Record<string, unknown> | null;
   }): ActivityLogRecord {
     const now = Date.now();
     const detail = (input.detail ?? "").trim().slice(0, 400);
+    const title = input.title.trim().slice(0, 140);
     const status: ActivityStatus = input.status ?? "ok";
+    const threadId = input.threadId?.trim() || null;
+    const engineId = input.engineId?.trim() || null;
+    const durationMs =
+      typeof input.durationMs === "number" && Number.isFinite(input.durationMs)
+        ? Math.max(0, Math.round(input.durationMs))
+        : null;
+    const metadataJson = input.metadata ? JSON.stringify(input.metadata).slice(0, 2000) : null;
+
     const info = this.db
       .prepare(
-        `INSERT INTO activity_log (category, tool_name, title, detail, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO activity_log (category, tool_name, title, detail, status, thread_id, engine_id, duration_ms, metadata_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(input.category, input.toolName, input.title.trim().slice(0, 140), detail, status, now);
+      .run(
+        input.category,
+        input.toolName,
+        title,
+        detail,
+        status,
+        threadId,
+        engineId,
+        durationMs,
+        metadataJson,
+        now
+      );
 
-    // Keep audit log bounded to the 300 most recent entries
+    // Keep audit log bounded to the 5000 most recent entries
     this.db
       .prepare(
         `DELETE FROM activity_log
-         WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT 300)`
+         WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT 5000)`
       )
       .run();
 
@@ -1972,39 +3137,121 @@ export class HubDatabase {
       id: Number(info.lastInsertRowid),
       category: input.category,
       toolName: input.toolName,
-      title: input.title.trim().slice(0, 140),
+      title,
       detail,
       status,
+      ...(threadId ? { threadId } : {}),
+      ...(engineId ? { engineId } : {}),
+      ...(durationMs !== null ? { durationMs } : {}),
+      ...(input.metadata ? { metadata: input.metadata } : {}),
       createdAt: now,
     };
   }
 
-  listActivity(limit = 80): ActivityLogRecord[] {
+  private mapActivityRow(r: {
+    id: number;
+    category: string;
+    tool_name: string;
+    title: string;
+    detail: string;
+    status: string;
+    thread_id: string | null;
+    engine_id: string | null;
+    duration_ms: number | null;
+    metadata_json: string | null;
+    created_at: number;
+  }): ActivityLogRecord {
+    let parsedMeta: Record<string, unknown> | undefined;
+    if (r.metadata_json) {
+      try {
+        const p = JSON.parse(r.metadata_json);
+        if (p && typeof p === "object" && !Array.isArray(p)) {
+          parsedMeta = p as Record<string, unknown>;
+        }
+      } catch {
+        // ignore malformed metadata
+      }
+    }
+    return {
+      id: r.id,
+      category: (VALID_ACTIVITY_CATEGORIES.has(r.category) ? r.category : "connector") as ActivityCategory,
+      toolName: r.tool_name,
+      title: r.title,
+      detail: r.detail,
+      status: (VALID_ACTIVITY_STATUSES.has(r.status) ? r.status : "ok") as ActivityStatus,
+      ...(r.thread_id ? { threadId: r.thread_id } : {}),
+      ...(r.engine_id ? { engineId: r.engine_id } : {}),
+      ...(r.duration_ms !== null && r.duration_ms !== undefined ? { durationMs: Number(r.duration_ms) } : {}),
+      ...(parsedMeta ? { metadata: parsedMeta } : {}),
+      createdAt: r.created_at,
+    };
+  }
+
+  queryActivity(opts?: {
+    limit?: number;
+    category?: string;
+    status?: string;
+    q?: string;
+    threadId?: string;
+  }): { items: ActivityLogRecord[]; total: number } {
+    const limit = Math.max(1, Math.min(opts?.limit ?? 100, 5000));
+    const whereParts: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (opts?.category && VALID_ACTIVITY_CATEGORIES.has(opts.category)) {
+      whereParts.push("category = ?");
+      params.push(opts.category);
+    }
+    if (opts?.status && VALID_ACTIVITY_STATUSES.has(opts.status)) {
+      whereParts.push("status = ?");
+      params.push(opts.status);
+    }
+    if (opts?.threadId && opts.threadId.trim()) {
+      whereParts.push("thread_id = ?");
+      params.push(opts.threadId.trim());
+    }
+    if (opts?.q && opts.q.trim()) {
+      const like = `%${opts.q.trim().toLowerCase()}%`;
+      whereParts.push("(lower(title) LIKE ? OR lower(detail) LIKE ? OR lower(tool_name) LIKE ?)");
+      params.push(like, like, like);
+    }
+
+    const whereClause = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS c FROM activity_log ${whereClause}`)
+      .get(...params) as { c: number } | undefined;
+    const total = Number(countRow?.c ?? 0);
+
     const rows = this.db
       .prepare(
-        `SELECT id, category, tool_name, title, detail, status, created_at
+        `SELECT id, category, tool_name, title, detail, status, thread_id, engine_id, duration_ms, metadata_json, created_at
          FROM activity_log
+         ${whereClause}
          ORDER BY id DESC
          LIMIT ?`
       )
-      .all(Math.max(1, Math.min(limit, 300))) as Array<{
+      .all(...params, limit) as Array<{
       id: number;
       category: string;
       tool_name: string;
       title: string;
       detail: string;
       status: string;
+      thread_id: string | null;
+      engine_id: string | null;
+      duration_ms: number | null;
+      metadata_json: string | null;
       created_at: number;
     }>;
-    return rows.map((r) => ({
-      id: r.id,
-      category: r.category as ActivityCategory,
-      toolName: r.tool_name,
-      title: r.title,
-      detail: r.detail,
-      status: r.status as ActivityStatus,
-      createdAt: r.created_at,
-    }));
+
+    return {
+      items: rows.map((r) => this.mapActivityRow(r)),
+      total,
+    };
+  }
+
+  listActivity(limit = 80): ActivityLogRecord[] {
+    return this.queryActivity({ limit }).items;
   }
 
   close(): void {

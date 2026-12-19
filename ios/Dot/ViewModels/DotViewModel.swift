@@ -4,6 +4,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 import UserNotifications
+import WidgetKit
 
 @MainActor
 @Observable
@@ -23,7 +24,24 @@ public final class DotViewModel {
     public var routines: [RoutineRecord] = []
     public var routinePresets: [RoutinePreset] = []
     public var memories: [MemoryRecord] = []
+    public var userProfile = UserProfile()
+    public var isSavingProfile = false
+    public var profileStatusMessage: String?
+    public var isConsolidatingMemories = false
+    public var memoryStatusMessage: String?
+    public var crossThreadSearchResults: [CrossThreadSearchHit] = []
+    public var isSearchingThreads = false
     public var activityLog: [ActivityLogRecord] = []
+    public var sentinelSessions: [SentinelSessionView] = []
+    public var liveBrowserPreviewImage: UIImage?
+    public var isLiveBrowserPreviewRedacted = false
+    public var notificationPrefs = QuietHoursConfig()
+    public var isSavingNotificationPrefs = false
+    public var notificationPrefsStatus: String?
+    public var routineRunsById: [String: RoutineRunsResponse] = [:]
+    public var loadingRoutineRunsId: String?
+    public var routineStatusMessage: String?
+    public var shouldStartVoiceDictation = false
     public var artifacts: [ArtifactRecord] = []
     public var engines: [AcpEngineInfo] = []
     public var activeEngineId: String = "agy"
@@ -87,6 +105,14 @@ public final class DotViewModel {
         activeThread?.title ?? "Fil principal"
     }
 
+    public var isBrowserToolActive: Bool {
+        guard isSending else { return false }
+        return streamingTools.contains { tool in
+            let n = tool.name.lowercased()
+            return n.contains("browser") || n.contains("playwright") || n.contains("navigate")
+        }
+    }
+
     public init() {
         let loaded = KeychainStore().load()
         self.config = loaded
@@ -103,7 +129,11 @@ public final class DotViewModel {
                     await self?.refreshChannels()
                     await self?.refreshArtifacts()
                     await self?.refreshEngines()
+                    await self?.refreshProfile()
+                    await self?.refreshSentinelSessions()
+                    await self?.refreshNotificationPrefs()
                 }
+                self?.syncWidgetSnapshot()
             }
         }
         client.onWsEvent = { [weak self] event in
@@ -131,10 +161,14 @@ public final class DotViewModel {
         await refreshConnectors()
         await refreshChannels()
         await refreshMemories()
+        await refreshProfile()
         await refreshActivity()
+        await refreshSentinelSessions()
+        await refreshNotificationPrefs()
         await refreshArtifacts()
         await refreshEngines()
         await refreshPendingVaultApprovals()
+        syncWidgetSnapshot()
     }
 
     // MARK: - Multi-Thread & Autonomous Goals
@@ -260,9 +294,9 @@ public final class DotViewModel {
         }
     }
 
-    public func refreshMemories() async {
+    public func refreshMemories(query: String? = nil, category: String? = nil) async {
         guard !config.isDemoMode && config.isConfigured else { return }
-        if let list = try? await client.getMemories() {
+        if let list = try? await client.getMemories(query: query, category: category) {
             memories = list
         }
     }
@@ -283,6 +317,180 @@ public final class DotViewModel {
         }
     }
 
+    public func updateMemory(id: String, content: String? = nil, category: String? = nil, pinned: Bool? = nil) async {
+        let cleanContent = content?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            memories = memories.map { mem in
+                guard mem.id == id else { return mem }
+                return MemoryRecord(
+                    id: mem.id,
+                    category: category ?? mem.category,
+                    content: (cleanContent?.isEmpty == false) ? cleanContent! : mem.content,
+                    source: mem.source,
+                    createdAt: mem.createdAt,
+                    updatedAt: now,
+                    pinned: pinned ?? mem.pinned,
+                    confidence: mem.confidence,
+                    lastAccessedAt: mem.lastAccessedAt
+                )
+            }
+            memoryStatusMessage = "Souvenir mis à jour (mode démo)."
+            return
+        }
+        do {
+            let req = UpdateMemoryRequest(
+                content: (cleanContent?.isEmpty == false) ? cleanContent : nil,
+                category: category,
+                pinned: pinned
+            )
+            let resp = try await client.updateMemory(id: id, request: req)
+            memories = resp.memories
+            memoryStatusMessage = "Souvenir mis à jour."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func consolidateMemories() async {
+        isConsolidatingMemories = true
+        memoryStatusMessage = nil
+        defer { isConsolidatingMemories = false }
+
+        if config.isDemoMode {
+            var kept: [MemoryRecord] = []
+            var removed = 0
+            for mem in memories {
+                let norm = mem.content.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let isDuplicate = kept.contains { existing in
+                    let eNorm = existing.content.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    return eNorm == norm || eNorm.contains(norm) || norm.contains(eNorm)
+                }
+                if isDuplicate && !mem.pinned {
+                    removed += 1
+                } else {
+                    kept.append(mem)
+                }
+            }
+            memories = kept
+            memoryStatusMessage = removed > 0
+                ? "\(removed) doublon\(removed > 1 ? "s" : "") consolidé\(removed > 1 ? "s" : "") (mode démo)."
+                : "Ta mémoire est déjà propre et consolidée."
+            return
+        }
+
+        do {
+            let resp = try await client.consolidateMemories()
+            memories = resp.memories
+            if resp.mergedCount > 0 {
+                memoryStatusMessage = "\(resp.mergedCount) souvenir\(resp.mergedCount > 1 ? "s" : "") fusionné\(resp.mergedCount > 1 ? "s" : "")."
+            } else {
+                memoryStatusMessage = "Aucun doublon détecté · mémoire déjà consolidée."
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func exportMemoriesToTempFile(format: String = "md") async -> URL? {
+        let ext = format == "json" ? "json" : "md"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruzu-exports", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let fileUrl = dir.appendingPathComponent("ruzu-memoire.\(ext)")
+            let data: Data
+            if config.isDemoMode {
+                data = demoMemoriesExportData(format: ext)
+            } else {
+                data = try await client.exportMemories(format: ext)
+            }
+            try data.write(to: fileUrl, options: .atomic)
+            return fileUrl
+        } catch {
+            errorMessage = "Export mémoire impossible : \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    public func refreshProfile() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let profile = try? await client.getProfile() {
+            userProfile = profile
+        }
+    }
+
+    public func saveUserProfile(_ updated: UserProfile) async {
+        isSavingProfile = true
+        profileStatusMessage = nil
+        defer { isSavingProfile = false }
+
+        if config.isDemoMode {
+            var copy = updated
+            copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+            userProfile = copy
+            profileStatusMessage = "Profil & style enregistrés (mode démo)."
+            return
+        }
+        do {
+            let req = UpdateProfileRequest(
+                displayName: updated.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+                tone: updated.tone.trimmingCharacters(in: .whitespacesAndNewlines),
+                language: updated.language.trimmingCharacters(in: .whitespacesAndNewlines),
+                timezone: updated.timezone.trimmingCharacters(in: .whitespacesAndNewlines),
+                emailSignature: updated.emailSignature.trimmingCharacters(in: .whitespacesAndNewlines),
+                workContext: updated.workContext.trimmingCharacters(in: .whitespacesAndNewlines),
+                preferencesSummary: updated.preferencesSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            userProfile = try await client.updateProfile(req)
+            profileStatusMessage = "Profil souverain enregistré sur ta VM."
+        } catch {
+            profileStatusMessage = "Échec : \(error.localizedDescription)"
+        }
+    }
+
+    public func searchMessagesCrossThread(query: String) async {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            crossThreadSearchResults = []
+            isSearchingThreads = false
+            return
+        }
+
+        isSearchingThreads = true
+        defer { isSearchingThreads = false }
+
+        if config.isDemoMode {
+            let needle = clean.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            var hits: [CrossThreadSearchHit] = []
+            for (tid, threadMsgs) in demoMessagesByThread {
+                let title = threads.first(where: { $0.id == tid })?.title ?? "Fil principal"
+                for msg in threadMsgs {
+                    let haystack = msg.text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+                    if haystack.contains(needle) {
+                        hits.append(
+                            CrossThreadSearchHit(
+                                messageId: msg.id,
+                                threadId: tid,
+                                threadTitle: title,
+                                role: msg.role,
+                                snippet: String(msg.text.replacingOccurrences(of: "\n", with: " ").prefix(160)),
+                                createdAt: msg.createdAt
+                            )
+                        )
+                    }
+                }
+            }
+            crossThreadSearchResults = hits.sorted { $0.createdAt > $1.createdAt }
+            return
+        }
+
+        do {
+            crossThreadSearchResults = try await client.searchMessagesCrossThread(query: clean, limit: 25)
+        } catch {
+            crossThreadSearchResults = []
+        }
+    }
+
     public func deleteMemory(id: String) async {
         if config.isDemoMode {
             memories.removeAll { $0.id == id }
@@ -295,11 +503,298 @@ public final class DotViewModel {
         }
     }
 
-    public func refreshActivity() async {
+    public func refreshActivity(
+        limit: Int = 100,
+        category: String? = nil,
+        status: String? = nil,
+        query: String? = nil
+    ) async {
         guard !config.isDemoMode && config.isConfigured else { return }
-        if let items = try? await client.getActivity(limit: 80) {
+        if let items = try? await client.getActivity(limit: limit, category: category, status: status, query: query) {
             activityLog = items
         }
+    }
+
+    public func exportActivityCsvToTempFile() async -> URL? {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruzu-exports", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let fileUrl = dir.appendingPathComponent("ruzu-activite.csv")
+            let data: Data
+            if config.isDemoMode {
+                data = demoActivityCsvData()
+            } else {
+                data = try await client.exportActivity(format: "csv")
+            }
+            try data.write(to: fileUrl, options: .atomic)
+            return fileUrl
+        } catch {
+            errorMessage = "Export CSV impossible : \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    public func refreshSentinelSessions() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let list = try? await client.getSentinelSessions() {
+            sentinelSessions = list
+            syncWidgetSnapshot()
+        }
+    }
+
+    public func revokeSentinelSession(connectorId: String) async {
+        if config.isDemoMode {
+            let removedName = sentinelSessions.first(where: { $0.connectorId == connectorId })?.displayName ?? connectorId
+            sentinelSessions.removeAll { $0.connectorId == connectorId }
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            activityLog.insert(
+                ActivityLogRecord(
+                    id: now,
+                    category: "sentinel",
+                    toolName: "sentinel_revoke",
+                    title: "Session Sentinel révoquée",
+                    detail: removedName,
+                    status: "denied",
+                    createdAt: now,
+                    threadId: activeThreadId,
+                    engineId: activeEngineId,
+                    durationMs: 12
+                ),
+                at: 0
+            )
+            syncWidgetSnapshot()
+            return
+        }
+        do {
+            sentinelSessions = try await client.revokeSentinelSession(connectorId: connectorId)
+            syncWidgetSnapshot()
+            await refreshActivity()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshLiveBrowserPreview() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if activeVaultApproval != nil {
+            liveBrowserPreviewImage = nil
+            isLiveBrowserPreviewRedacted = true
+            return
+        }
+        do {
+            let outcome = try await client.fetchBrowserScreenshot()
+            switch outcome {
+            case let .image(data):
+                isLiveBrowserPreviewRedacted = false
+                if let img = UIImage(data: data) {
+                    liveBrowserPreviewImage = img
+                }
+            case .redacted:
+                liveBrowserPreviewImage = nil
+                isLiveBrowserPreviewRedacted = true
+            case .unavailable:
+                break
+            }
+        } catch {
+            // Silently skip transient screenshot errors while streaming
+        }
+    }
+
+    public func refreshNotificationPrefs() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let prefs = try? await client.getNotificationPrefs() {
+            notificationPrefs = prefs
+        }
+    }
+
+    public func saveNotificationPrefs(_ updated: QuietHoursConfig) async {
+        isSavingNotificationPrefs = true
+        notificationPrefsStatus = nil
+        defer { isSavingNotificationPrefs = false }
+
+        if config.isDemoMode {
+            notificationPrefs = updated
+            notificationPrefsStatus = "Heures calmes enregistrées (mode démo)."
+            return
+        }
+        do {
+            notificationPrefs = try await client.saveNotificationPrefs(updated)
+            notificationPrefsStatus = "Heures calmes mises à jour sur ta VM."
+        } catch {
+            notificationPrefsStatus = "Échec : \(error.localizedDescription)"
+        }
+    }
+
+    public func updateRoutine(id: String, request: UpdateRoutineRequest) async {
+        routineStatusMessage = nil
+        if config.isDemoMode {
+            if let idx = routines.firstIndex(where: { $0.id == id }) {
+                let r = routines[idx]
+                routines[idx] = RoutineRecord(
+                    id: r.id,
+                    name: request.name ?? r.name,
+                    cron: request.cron ?? r.cron,
+                    prompt: request.prompt ?? r.prompt,
+                    enabled: request.enabled ?? r.enabled,
+                    lastRunAt: r.lastRunAt,
+                    lastStatus: r.lastStatus,
+                    createdAt: r.createdAt,
+                    kind: request.kind ?? r.kind,
+                    runAt: request.runAt ?? r.runAt,
+                    notifyOnlyIfRelevant: request.notifyOnlyIfRelevant ?? r.notifyOnlyIfRelevant,
+                    threadId: request.threadId ?? r.threadId
+                )
+            }
+            routineStatusMessage = "Routine modifiée (mode démo)."
+            syncWidgetSnapshot()
+            return
+        }
+        do {
+            let updated = try await client.updateRoutine(id: id, request: request)
+            if let idx = routines.firstIndex(where: { $0.id == id }) {
+                routines[idx] = updated
+            }
+            routineStatusMessage = "Routine mise à jour."
+            syncWidgetSnapshot()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func snoozeRoutine(id: String, minutes: Int? = nil, untilTomorrowMorning: Bool = false) async {
+        routineStatusMessage = nil
+        if config.isDemoMode {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let targetMs: Int64
+            if untilTomorrowMorning {
+                let cal = Calendar.current
+                var comps = cal.dateComponents([.year, .month, .day], from: Date())
+                comps.hour = 9
+                comps.minute = 0
+                comps.second = 0
+                let base = cal.date(from: comps) ?? Date()
+                let tomorrow = cal.date(byAdding: .day, value: 1, to: base) ?? Date().addingTimeInterval(86_400)
+                targetMs = Int64(tomorrow.timeIntervalSince1970 * 1000)
+            } else {
+                targetMs = nowMs + Int64((minutes ?? 15) * 60) * 1000
+            }
+            let sourceName = routines.first(where: { $0.id == id })?.name ?? "Rappel"
+            let sourcePrompt = routines.first(where: { $0.id == id })?.prompt ?? "Vérifier la tâche reportée."
+            let snoozed = RoutineRecord(
+                id: "demo_snooze_\(nowMs)",
+                name: "\(sourceName) (reporté)",
+                cron: "",
+                prompt: sourcePrompt,
+                enabled: true,
+                createdAt: nowMs,
+                kind: "once",
+                runAt: targetMs,
+                notifyOnlyIfRelevant: false,
+                threadId: activeThreadId
+            )
+            routines.insert(snoozed, at: 0)
+            routineStatusMessage = untilTomorrowMorning
+                ? "Reporté à demain 9h00 (mode démo)."
+                : "Reporté de +\(minutes ?? 15) min (mode démo)."
+            syncWidgetSnapshot()
+            return
+        }
+        do {
+            let resp = try await client.snoozeRoutine(id: id, minutes: minutes, untilTomorrowMorning: untilTomorrowMorning)
+            if let list = resp.routines {
+                routines = list
+            } else {
+                await refreshRoutines()
+            }
+            routineStatusMessage = untilTomorrowMorning
+                ? "Rappel reporté à demain 9h00."
+                : "Rappel reporté de +\(minutes ?? 15) min."
+            syncWidgetSnapshot()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func loadRoutineRuns(id: String) async {
+        if config.isDemoMode {
+            if routineRunsById[id] == nil {
+                routineRunsById[id] = RoutineRunsResponse(
+                    runs: [],
+                    stats: RoutineRunStats(total: 0, alerts: 0, silent: 0)
+                )
+            }
+            return
+        }
+        loadingRoutineRunsId = id
+        defer { if loadingRoutineRunsId == id { loadingRoutineRunsId = nil } }
+        if let resp = try? await client.getRoutineRuns(id: id, limit: 20) {
+            routineRunsById[id] = resp
+        }
+    }
+
+    // MARK: - App Group Shared Inbox, Intents & Widget Snapshot
+
+    public func handleAppDidBecomeActive() async {
+        consumeSharedInbox()
+        if let action = SharedInboxStore.shared.consumePendingIntentAction() {
+            if let prompt = action.autoSendPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !prompt.isEmpty {
+                closeAllSheets()
+                if config.isConfigured || config.isDemoMode {
+                    await sendMessage(prompt)
+                } else {
+                    pendingSharedText = prompt
+                }
+            } else if let url = URL(string: action.deepLink),
+                      let destination = DeepLinkRouter.parse(url) {
+                await handleDeepLink(destination)
+            }
+        }
+        if config.isConfigured && !config.isDemoMode {
+            await refreshSentinelSessions()
+        }
+        syncWidgetSnapshot()
+    }
+
+    public func consumeSharedInbox() {
+        let items = SharedInboxStore.shared.consumeAllInboxItems()
+        guard !items.isEmpty else { return }
+        let combined = items
+            .map { $0.composedPrompt }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        guard !combined.isEmpty else { return }
+        if let existing = pendingSharedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            pendingSharedText = "\(existing)\n\n\(combined)"
+        } else {
+            pendingSharedText = combined
+        }
+    }
+
+    public func syncWidgetSnapshot() {
+        let activeWatchers = routines.filter { $0.enabled }.count
+        let isConnected = config.isDemoMode || (wsState == .connected && (health?.ok ?? true))
+        let lastAssistant = messages.last(where: { $0.role != "user" })?.text
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let summary: String
+        if !lastAssistant.isEmpty {
+            summary = String(lastAssistant.prefix(90))
+        } else if activeWatchers > 0 {
+            summary = "\(activeWatchers) veille\(activeWatchers > 1 ? "s" : "") active\(activeWatchers > 1 ? "s" : "")"
+        } else {
+            summary = isConnected ? "Ruzu est en ligne" : "Ouvre Ruzu pour te connecter"
+        }
+        let snapshot = RuzuWidgetSnapshot(
+            activeWatchersCount: activeWatchers,
+            lastSummary: summary,
+            connected: isConnected,
+            activeSentinelCount: sentinelSessions.count,
+            updatedAt: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        SharedInboxStore.shared.saveWidgetSnapshot(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     public func refreshConnectors() async {
@@ -850,7 +1345,12 @@ public final class DotViewModel {
         case .permissions:
             isPermissionsOpen = true
         case let .share(text):
-            pendingSharedText = text
+            if !text.isEmpty {
+                pendingSharedText = text
+            }
+            consumeSharedInbox()
+        case .voice:
+            shouldStartVoiceDictation = true
         }
     }
 
@@ -1179,6 +1679,16 @@ public final class DotViewModel {
                 replyText = "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
             } else if isSentinel && choiceId == "approve_session" {
                 replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* et autorisation accordée pour 30 min sur cette tâche."
+                sentinelSessions.removeAll { $0.connectorId == "google_workspace" }
+                sentinelSessions.append(
+                    SentinelSessionView(
+                        connectorId: "google_workspace",
+                        displayName: "Google Workspace (Gmail)",
+                        expiresAt: now + 1_800_000,
+                        remainingSeconds: 1800
+                    )
+                )
+                syncWidgetSnapshot()
             } else if isSentinel {
                 replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
             } else {
@@ -1558,6 +2068,7 @@ public final class DotViewModel {
         guard !config.isDemoMode && config.isConfigured else { return }
         if let list = try? await client.listRoutines() {
             routines = list
+            syncWidgetSnapshot()
         }
     }
 
@@ -1786,6 +2297,13 @@ public final class DotViewModel {
         channels = []
         engines = []
         activeEngineId = "agy"
+        sentinelSessions = []
+        userProfile = UserProfile()
+        notificationPrefs = QuietHoursConfig()
+        routineRunsById = [:]
+        crossThreadSearchResults = []
+        liveBrowserPreviewImage = nil
+        isLiveBrowserPreviewRedacted = false
         lastSpokenTriggerMessage = nil
         activeVaultApproval = nil
         isSettingsOpen = false
@@ -1794,6 +2312,7 @@ public final class DotViewModel {
         lastWebhookSigningSecret = nil
         lastWebhookInboundPath = nil
         onboardingStatus = nil
+        syncWidgetSnapshot()
     }
 
     private func applyDemoSeed() {
@@ -1887,7 +2406,7 @@ public final class DotViewModel {
                 id: 1,
                 threadId: "main",
                 role: "assistant",
-                text: "Bienvenue dans la démo **Ruzu v1.4** (`ruzu.me`).\n\nExplore les **Canaux externes** (Telegram & Webhook), l'**Installateur multi-ACP** (Claude, Codex, OpenCode), les **Autorisations & Liens natifs** et la **Veille proactive**.",
+                text: "Bienvenue dans la démo **Ruzu v1.5** (`ruzu.me`).\n\nExplore la **Mémoire souveraine v2** (Profil & Style, Consolidation), les **Sessions Sentinel 30 min**, les **Heures calmes & Digest matinal**, la **Recherche multi-fils** et les raccourcis natifs iOS.",
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
@@ -2124,6 +2643,86 @@ public final class DotViewModel {
             )
         ]
 
+        userProfile = UserProfile(
+            displayName: "Étienne",
+            tone: "Direct et concis",
+            language: "fr",
+            timezone: "Europe/Paris",
+            emailSignature: "Bien cordialement,\nÉtienne",
+            workContext: "Fondateur produit & tech · voyages réguliers Paris–Tokyo",
+            preferencesSummary: "Privilégier les vols directs le matin et les réponses structurées sur mobile.",
+            updatedAt: now - 3_600_000
+        )
+
+        sentinelSessions = [
+            SentinelSessionView(
+                connectorId: "google_workspace",
+                displayName: "Google Workspace (Gmail)",
+                expiresAt: now + 1_440_000,
+                remainingSeconds: 1440
+            )
+        ]
+
+        notificationPrefs = QuietHoursConfig(
+            enabled: true,
+            startHour: 22,
+            startMinute: 30,
+            endHour: 7,
+            endMinute: 30,
+            timezone: "Europe/Paris",
+            allowSentinelUrgent: true,
+            digestPendingCount: 2
+        )
+
+        routineRunsById = [
+            "demo_watcher_1": RoutineRunsResponse(
+                runs: [
+                    RoutineRunRecord(
+                        id: 301,
+                        routineId: "demo_watcher_1",
+                        status: "silent",
+                        suppressed: true,
+                        summary: "Aucun nouvel email urgent détecté.",
+                        durationMs: 840,
+                        createdAt: now - 900_000
+                    ),
+                    RoutineRunRecord(
+                        id: 300,
+                        routineId: "demo_watcher_1",
+                        status: "ok",
+                        suppressed: false,
+                        summary: "Alerte envoyée : facture client urgente d'Alex.",
+                        durationMs: 1_240,
+                        createdAt: now - 5_400_000
+                    ),
+                    RoutineRunRecord(
+                        id: 299,
+                        routineId: "demo_watcher_1",
+                        status: "silent",
+                        suppressed: true,
+                        summary: "Boîte calme, rien à signaler.",
+                        durationMs: 690,
+                        createdAt: now - 9_000_000
+                    )
+                ],
+                stats: RoutineRunStats(total: 12, alerts: 2, silent: 10)
+            ),
+            "demo_routine_1": RoutineRunsResponse(
+                runs: [
+                    RoutineRunRecord(
+                        id: 210,
+                        routineId: "demo_routine_1",
+                        status: "ok",
+                        suppressed: false,
+                        summary: "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                        durationMs: 2_310,
+                        createdAt: now - 7_200_000
+                    )
+                ],
+                stats: RoutineRunStats(total: 5, alerts: 5, silent: 0)
+            )
+        ]
+
         memories = [
             MemoryRecord(
                 id: "demo_mem_1",
@@ -2131,7 +2730,10 @@ public final class DotViewModel {
                 content: "Réponses concises en français, orientées action sur mobile.",
                 source: "agent",
                 createdAt: now - 172_800_000,
-                updatedAt: now - 172_800_000
+                updatedAt: now - 172_800_000,
+                pinned: true,
+                confidence: 1.0,
+                lastAccessedAt: now - 3_600_000
             ),
             MemoryRecord(
                 id: "demo_mem_2",
@@ -2139,10 +2741,59 @@ public final class DotViewModel {
                 content: "Toujours demander une validation Sentinel avant d'envoyer un email.",
                 source: "user",
                 createdAt: now - 86_400_000,
-                updatedAt: now - 86_400_000
+                updatedAt: now - 86_400_000,
+                pinned: true,
+                confidence: 1.0,
+                lastAccessedAt: now - 1_800_000
+            ),
+            MemoryRecord(
+                id: "demo_mem_3",
+                category: "preference",
+                content: "Privilégie les vols directs le matin pour Paris → Tokyo.",
+                source: "agent",
+                createdAt: now - 43_200_000,
+                updatedAt: now - 43_200_000,
+                pinned: false,
+                confidence: 0.94,
+                lastAccessedAt: now - 7_200_000
+            ),
+            MemoryRecord(
+                id: "demo_mem_4",
+                category: "preference",
+                content: "Privilégie les vols directs le matin pour Paris → Tokyo",
+                source: "agent",
+                createdAt: now - 36_000_000,
+                updatedAt: now - 36_000_000,
+                pinned: false,
+                confidence: 0.88,
+                lastAccessedAt: nil
             )
         ]
         activityLog = [
+            ActivityLogRecord(
+                id: 104,
+                category: "sentinel",
+                toolName: "gmail_send",
+                title: "Session Sentinel 30 min accordée",
+                detail: "Google Workspace (Gmail) · autorisé par l'utilisateur",
+                status: "approved",
+                createdAt: now - 360_000,
+                threadId: "main",
+                engineId: "agy",
+                durationMs: 45
+            ),
+            ActivityLogRecord(
+                id: 103,
+                category: "browser",
+                toolName: "browser_navigate",
+                title: "Comparaison vols Paris → Tokyo",
+                detail: "https://www.airfrance.fr · capture tarif octobre",
+                status: "ok",
+                createdAt: now - 1_800_000,
+                threadId: "demo_goal_japan",
+                engineId: "claude",
+                durationMs: 1_920
+            ),
             ActivityLogRecord(
                 id: 102,
                 category: "routine",
@@ -2150,7 +2801,10 @@ public final class DotViewModel {
                 title: "Routine · Brief matinal",
                 detail: "3 emails prioritaires et 2 rendez-vous synthétisés.",
                 status: "ok",
-                createdAt: now - 7_200_000
+                createdAt: now - 7_200_000,
+                threadId: "main",
+                engineId: "agy",
+                durationMs: 2_310
             ),
             ActivityLogRecord(
                 id: 101,
@@ -2159,9 +2813,13 @@ public final class DotViewModel {
                 title: "Lecture web",
                 detail: "https://ruzu.me",
                 status: "ok",
-                createdAt: now - 14_400_000
+                createdAt: now - 14_400_000,
+                threadId: "main",
+                engineId: "agy",
+                durationMs: 310
             )
         ]
+        syncWidgetSnapshot()
     }
 
     private func handleDemoMessage(_ text: String) async {
@@ -2541,6 +3199,7 @@ public final class DotViewModel {
             memories = list
         case let .routinesUpdated(list):
             routines = list
+            syncWidgetSnapshot()
         case let .activityUpdated(items):
             activityLog = items
         case let .threadsUpdated(list):
@@ -2555,6 +3214,13 @@ public final class DotViewModel {
             engines = list
         case let .channelsUpdated(list):
             channels = list
+        case let .profileUpdated(profile):
+            userProfile = profile
+        case let .sentinelSessionsUpdated(sessions):
+            sentinelSessions = sessions
+            syncWidgetSnapshot()
+        case let .notificationPrefsUpdated(prefs):
+            notificationPrefs = prefs
         case let .threadReset(threadId):
             if threadId == activeThreadId {
                 messages = []
@@ -2620,11 +3286,73 @@ public final class DotViewModel {
         }
     }
 
+    private func demoMemoriesExportData(format: String) -> Data {
+        if format == "json" {
+            struct ExportBundle: Encodable {
+                let exportedAt: Int64
+                let profile: UserProfile
+                let memories: [MemoryRecord]
+            }
+            let bundle = ExportBundle(
+                exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                profile: userProfile,
+                memories: memories
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            return (try? encoder.encode(bundle)) ?? Data("{}".utf8)
+        }
+        var lines: [String] = ["# Mémoire souveraine Ruzu", ""]
+        if !userProfile.displayName.isEmpty || !userProfile.tone.isEmpty {
+            lines.append("## Profil & Style")
+            if !userProfile.displayName.isEmpty { lines.append("- Nom : \(userProfile.displayName)") }
+            if !userProfile.tone.isEmpty { lines.append("- Ton : \(userProfile.tone)") }
+            if !userProfile.workContext.isEmpty { lines.append("- Contexte : \(userProfile.workContext)") }
+            if !userProfile.preferencesSummary.isEmpty { lines.append("- Préférences : \(userProfile.preferencesSummary)") }
+            lines.append("")
+        }
+        lines.append("## Souvenirs (\(memories.count))")
+        for mem in memories {
+            let pin = mem.pinned ? " [épinglé]" : ""
+            lines.append("- **[\(mem.category)]**\(pin) \(mem.content)")
+        }
+        return Data(lines.joined(separator: "\n").utf8)
+    }
+
+    private func demoActivityCsvData() -> Data {
+        func escapeCsv(_ raw: String) -> String {
+            var val = raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
+            if let first = val.first, ["=", "+", "-", "@", "\t", "\r"].contains(first) {
+                val = "'" + val
+            }
+            let escaped = val.replacingOccurrences(of: "\"", with: "\"\"")
+            return "\"\(escaped)\""
+        }
+        var rows = ["id,created_at,category,status,tool_name,title,detail,thread_id,engine_id,duration_ms"]
+        for item in activityLog {
+            rows.append([
+                String(item.id),
+                String(item.createdAt),
+                escapeCsv(item.category),
+                escapeCsv(item.status),
+                escapeCsv(item.toolName),
+                escapeCsv(item.title),
+                escapeCsv(item.detail),
+                escapeCsv(item.threadId ?? ""),
+                escapeCsv(item.engineId ?? ""),
+                item.durationMs.map(String.init) ?? ""
+            ].joined(separator: ","))
+        }
+        return Data(rows.joined(separator: "\n").utf8)
+    }
+
     private func resetStreaming() {
         streamingRunId = nil
         streamingText = ""
         streamingThought = ""
         streamingTools = []
+        liveBrowserPreviewImage = nil
+        isLiveBrowserPreviewRedacted = false
     }
 
     private func compressJpeg(_ image: UIImage, maxDimension: CGFloat) -> Data? {

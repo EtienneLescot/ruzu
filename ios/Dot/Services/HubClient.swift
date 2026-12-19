@@ -138,6 +138,43 @@ public final class HubClient: @unchecked Sendable {
         return resp.tabs
     }
 
+    public func fetchBrowserScreenshot() async throws -> BrowserScreenshotOutcome {
+        let req = try makeRequest("/api/browser/screenshot", method: "GET")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            return .unavailable
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        if http.statusCode == 423 {
+            return .redacted
+        }
+        if http.statusCode == 204 || data.isEmpty {
+            return .unavailable
+        }
+        if (200 ..< 300).contains(http.statusCode) {
+            return .image(data)
+        }
+        return .unavailable
+    }
+
+    public func searchMessagesCrossThread(
+        query: String,
+        threadId: String? = nil,
+        limit: Int = 20
+    ) async throws -> [CrossThreadSearchHit] {
+        var params = ["q=\(encodeQueryValue(query))", "limit=\(limit)"]
+        if let threadId, !threadId.isEmpty {
+            params.append("threadId=\(encodeQueryValue(threadId))")
+        }
+        let resp: CrossThreadSearchResponse = try await requestJson(
+            "/api/messages/search?\(params.joined(separator: "&"))",
+            method: "GET"
+        )
+        return resp.results
+    }
+
     public func listRoutines() async throws -> [RoutineRecord] {
         let resp: RoutinesResponse = try await requestJson("/api/routines", method: "GET")
         return resp.routines
@@ -174,16 +211,50 @@ public final class HubClient: @unchecked Sendable {
 
     public func toggleRoutine(id: String, enabled: Bool) async throws -> RoutineRecord {
         let body = try JSONSerialization.data(withJSONObject: ["enabled": enabled])
-        let resp: RoutineSingleResponse = try await requestJson("/api/routines/\(id)", method: "PATCH", body: body)
+        let resp: RoutineSingleResponse = try await requestJson("/api/routines/\(encodePathSegment(id))", method: "PATCH", body: body)
         return resp.routine
     }
 
+    public func updateRoutine(id: String, request: UpdateRoutineRequest) async throws -> RoutineRecord {
+        let body = try JSONEncoder().encode(request)
+        let resp: RoutineSingleResponse = try await requestJson("/api/routines/\(encodePathSegment(id))", method: "PATCH", body: body)
+        return resp.routine
+    }
+
+    public func snoozeRoutine(
+        id: String,
+        minutes: Int? = nil,
+        untilTomorrowMorning: Bool = false
+    ) async throws -> SnoozeRoutineResponse {
+        let payload = SnoozeRoutineRequest(
+            minutes: untilTomorrowMorning ? nil : minutes,
+            untilTomorrowMorning: untilTomorrowMorning ? true : nil
+        )
+        let body = try JSONEncoder().encode(payload)
+        return try await requestJson("/api/routines/\(encodePathSegment(id))/snooze", method: "POST", body: body)
+    }
+
+    public func getRoutineRuns(id: String, limit: Int = 20) async throws -> RoutineRunsResponse {
+        try await requestJson("/api/routines/\(encodePathSegment(id))/runs?limit=\(limit)", method: "GET")
+    }
+
+    public func getNotificationPrefs() async throws -> QuietHoursConfig {
+        let resp: NotificationPreferencesResponse = try await requestJson("/api/notifications/preferences", method: "GET")
+        return resp.preferences
+    }
+
+    public func saveNotificationPrefs(_ prefs: QuietHoursConfig) async throws -> QuietHoursConfig {
+        let body = try JSONEncoder().encode(prefs)
+        let resp: NotificationPreferencesResponse = try await requestJson("/api/notifications/preferences", method: "PATCH", body: body)
+        return resp.preferences
+    }
+
     public func deleteRoutine(id: String) async throws {
-        try await requestEmpty("/api/routines/\(id)", method: "DELETE")
+        try await requestEmpty("/api/routines/\(encodePathSegment(id))", method: "DELETE")
     }
 
     public func runRoutineNow(id: String) async throws {
-        try await requestEmpty("/api/routines/\(id)/run", method: "POST", body: Data("{}".utf8))
+        try await requestEmpty("/api/routines/\(encodePathSegment(id))/run", method: "POST", body: Data("{}".utf8))
     }
 
     public func registerPushToken(_ token: String, deviceId: String? = nil) async throws {
@@ -467,10 +538,21 @@ public final class HubClient: @unchecked Sendable {
         return try await requestJson("/api/channels/\(encoded)", method: "DELETE")
     }
 
-    // MARK: - Memory & Activity Audit Trail
+    // MARK: - Memory, Profile, Sentinel Sessions & Activity Audit Trail
 
-    public func getMemories() async throws -> [MemoryRecord] {
-        let resp: MemoriesResponse = try await requestJson("/api/memories", method: "GET")
+    public func getMemories(
+        query: String? = nil,
+        category: String? = nil,
+        limit: Int = 200
+    ) async throws -> [MemoryRecord] {
+        var params = ["limit=\(limit)"]
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params.append("q=\(encodeQueryValue(query.trimmingCharacters(in: .whitespacesAndNewlines)))")
+        }
+        if let category, !category.isEmpty, category != "all" {
+            params.append("category=\(encodeQueryValue(category))")
+        }
+        let resp: MemoriesResponse = try await requestJson("/api/memories?\(params.joined(separator: "&"))", method: "GET")
         return resp.memories
     }
 
@@ -480,15 +562,74 @@ public final class HubClient: @unchecked Sendable {
         return resp.memories
     }
 
+    public func updateMemory(id: String, request: UpdateMemoryRequest) async throws -> MemoryMutationResponse {
+        let encoded = encodePathSegment(id)
+        let body = try JSONEncoder().encode(request)
+        return try await requestJson("/api/memories/\(encoded)", method: "PATCH", body: body)
+    }
+
+    public func consolidateMemories() async throws -> ConsolidateMemoriesResponse {
+        try await requestJson("/api/memories/consolidate", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func exportMemories(format: String = "md") async throws -> Data {
+        try await requestData("/api/memories/export?format=\(encodeQueryValue(format))", method: "GET")
+    }
+
+    public func getProfile() async throws -> UserProfile {
+        let resp: ProfileResponse = try await requestJson("/api/profile", method: "GET")
+        return resp.profile
+    }
+
+    public func updateProfile(_ request: UpdateProfileRequest) async throws -> UserProfile {
+        let body = try JSONEncoder().encode(request)
+        let resp: ProfileResponse = try await requestJson("/api/profile", method: "PATCH", body: body)
+        return resp.profile
+    }
+
     public func deleteMemory(id: String) async throws -> [MemoryRecord] {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = encodePathSegment(id)
         let resp: MemoryMutationResponse = try await requestJson("/api/memories/\(encoded)", method: "DELETE")
         return resp.memories
     }
 
-    public func getActivity(limit: Int = 80) async throws -> [ActivityLogRecord] {
-        let resp: ActivityLogResponse = try await requestJson("/api/activity?limit=\(limit)", method: "GET")
+    public func getActivity(
+        limit: Int = 100,
+        category: String? = nil,
+        status: String? = nil,
+        query: String? = nil,
+        threadId: String? = nil
+    ) async throws -> [ActivityLogRecord] {
+        var params = ["limit=\(limit)"]
+        if let category, !category.isEmpty, category != "all" {
+            params.append("category=\(encodeQueryValue(category))")
+        }
+        if let status, !status.isEmpty, status != "all" {
+            params.append("status=\(encodeQueryValue(status))")
+        }
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params.append("q=\(encodeQueryValue(query.trimmingCharacters(in: .whitespacesAndNewlines)))")
+        }
+        if let threadId, !threadId.isEmpty {
+            params.append("threadId=\(encodeQueryValue(threadId))")
+        }
+        let resp: ActivityLogResponse = try await requestJson("/api/activity?\(params.joined(separator: "&"))", method: "GET")
         return resp.items
+    }
+
+    public func exportActivity(format: String = "csv") async throws -> Data {
+        try await requestData("/api/activity/export?format=\(encodeQueryValue(format))", method: "GET")
+    }
+
+    public func getSentinelSessions() async throws -> [SentinelSessionView] {
+        let resp: SentinelSessionsResponse = try await requestJson("/api/sentinel/sessions", method: "GET")
+        return resp.sessions
+    }
+
+    public func revokeSentinelSession(connectorId: String) async throws -> [SentinelSessionView] {
+        let encoded = encodePathSegment(connectorId)
+        let resp: SentinelSessionsResponse = try await requestJson("/api/sentinel/sessions/\(encoded)", method: "DELETE")
+        return resp.sessions
     }
 
     public func startWebSocket() {
@@ -611,6 +752,22 @@ public final class HubClient: @unchecked Sendable {
             throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
         }
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func requestData(_ path: String, method: String, body: Data? = nil) async throws -> Data {
+        let req = try makeRequest(path, method: method, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, "Réponse invalide")
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
+        }
+        return data
     }
 
     private func requestEmpty(_ path: String, method: String, body: Data? = nil) async throws {
