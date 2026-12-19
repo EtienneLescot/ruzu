@@ -15,6 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxi6 \
     libxcb1 \
     libxext6 \
+    libxtst6 \
+    libxfixes3 \
+    libxrandr2 \
     jq \
     git \
     tini \
