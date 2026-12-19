@@ -7,13 +7,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,12 +34,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.agydots.dot.data.DeepLinkRouter
+import com.agydots.dot.data.HubConfig
 import com.agydots.dot.data.RuzuDestination
 import com.agydots.dot.notifications.DotNotifications
 import com.agydots.dot.permissions.PermissionsManager
 import com.agydots.dot.ui.DotViewModel
 import com.agydots.dot.ui.VoiceSpeaker
 import com.agydots.dot.ui.screens.ExtensionsSheet
+import com.agydots.dot.ui.screens.FrictionReportSheet
 import com.agydots.dot.ui.screens.LiveBrowserDialog
 import com.agydots.dot.ui.screens.MemoryActivitySheet
 import com.agydots.dot.ui.screens.MobileWebLoginDialog
@@ -71,15 +73,18 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         voiceSpeaker = VoiceSpeaker(applicationContext)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
+        enableEdgeToEdge()
         handleIncomingIntent(intent)
 
         setContent {
-            RuzuTheme {
-                val state by viewModel.uiState.collectAsState()
+            val state by viewModel.uiState.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDark = when (state.config.themeMode) {
+                HubConfig.THEME_MODE_LIGHT -> false
+                HubConfig.THEME_MODE_DARK -> true
+                else -> systemDark
+            }
+            RuzuTheme(darkTheme = effectiveDark) {
                 val speakingMessageId by voiceSpeaker.speakingMessageId.collectAsState()
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -297,6 +302,9 @@ class MainActivity : FragmentActivity() {
                         onRevokeSentinelSession = viewModel::revokeSentinelSession,
                         onFetchBrowserScreenshot = viewModel::fetchLiveBrowserScreenshotBytes,
                         onExitDemoToConnect = viewModel::exitToOnboarding,
+                        onReportError = { errMsg ->
+                            viewModel.openFrictionReport(tag = "Erreur", prefillNote = errMsg)
+                        },
                         onClearError = viewModel::clearError
                     )
                 }
@@ -624,7 +632,17 @@ class MainActivity : FragmentActivity() {
                         isSavingEngineCredentials = state.isSavingEngineCredentials,
                         engineStatusMessage = state.engineStatusMessage,
                         permissionsSnapshot = permissionsSnapshot,
+                        activeRoutinesCount = state.routines.count { it.enabled },
                         focusEngines = state.settingsFocusEngines,
+                        onSelectThemeMode = viewModel::setThemeMode,
+                        onOpenRoutines = {
+                            viewModel.setSettingsOpen(false)
+                            viewModel.setRoutinesOpen(true)
+                        },
+                        onOpenFrictionReport = {
+                            viewModel.setSettingsOpen(false)
+                            viewModel.openFrictionReport()
+                        },
                         onOpenPermissions = {
                             refreshPermissionsSnapshot()
                             viewModel.setSettingsOpen(false)
@@ -666,6 +684,18 @@ class MainActivity : FragmentActivity() {
                         onOpenBiometricSettings = { PermissionsManager.openBiometricSettings(this@MainActivity) },
                         onOpenAppLinksSettings = { PermissionsManager.openAppLinksSettings(this@MainActivity) },
                         onSendTestPush = viewModel::sendTestPush
+                    )
+                }
+
+                if (state.isFrictionSheetOpen) {
+                    FrictionReportSheet(
+                        initialTag = state.frictionInitialTag,
+                        initialNote = state.frictionInitialNote,
+                        activeScreenLabel = viewModel.currentActiveScreenLabel(),
+                        isSubmitting = state.isSubmittingFriction,
+                        statusMessage = state.frictionStatusMessage,
+                        onDismiss = viewModel::closeFrictionReport,
+                        onSubmit = viewModel::submitFrictionReport
                     )
                 }
             }

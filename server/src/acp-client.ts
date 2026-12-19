@@ -190,6 +190,7 @@ export class AcpClient {
   private activeBrowserUrl: string | null = null;
   private activeText = "";
   private stderrTail = "";
+  private pendingToolsRefresh = false;
   private closed = false;
 
   constructor(
@@ -202,6 +203,7 @@ export class AcpClient {
       extraEnv?: Record<string, string | undefined>;
       requestTimeoutMs?: number;
       getActiveEngineId?: () => string;
+      getActiveConnectorsSummary?: () => string;
       onActivity?: () => void;
     }
   ) {}
@@ -239,6 +241,28 @@ export class AcpClient {
     const prevProc = this.proc;
     this.resetProcessState("engine switched");
     if (prevProc && !prevProc.killed) {
+      prevProc.kill("SIGTERM");
+    }
+  }
+
+  /**
+   * Forces the ACP agent process to respawn and re-query MCP `tools/list` (preserving all SQLite
+   * sessions so `session/load` seamlessly resumes conversations with newly connected tools).
+   */
+  markToolsChanged(): void {
+    if (this.closed) return;
+    if (!this.proc || this.proc.killed) {
+      this.pendingToolsRefresh = false;
+      return;
+    }
+    if (this.activeSessionId !== null) {
+      this.pendingToolsRefresh = true;
+      return;
+    }
+    this.pendingToolsRefresh = false;
+    const prevProc = this.proc;
+    this.resetProcessState("mcp tools updated");
+    if (!prevProc.killed) {
       prevProc.kill("SIGTERM");
     }
   }
@@ -610,7 +634,11 @@ export class AcpClient {
       const sysHash = sys ? this.computeSystemPromptHash(sys) : "";
       const sysMetaKey = threadId === "main" ? "system_prompt_hash" : `system_prompt_hash:${threadId}`;
       const memMetaKey = threadId === "main" ? "memory_snapshot_hash" : `memory_snapshot_hash:${threadId}`;
+      const connMetaKey = threadId === "main" ? "connectors_snapshot_hash" : `connectors_snapshot_hash:${threadId}`;
       const lastHash = sys ? this.db.getMeta(sysMetaKey) : null;
+      const connectorsBlock = (this.opts.getActiveConnectorsSummary?.() || "").trim();
+      const connectorsHash = this.computeSystemPromptHash(connectorsBlock);
+      const lastConnectorsHash = this.db.getMeta(connMetaKey);
 
       const profile = this.db.getUserProfile();
       const profileBlock = formatCompactUserProfile(profile);
@@ -678,6 +706,15 @@ export class AcpClient {
         );
       }
 
+      if (connectorsBlock && (needsSys || lastHash !== sysHash || lastConnectorsHash !== connectorsHash)) {
+        prefixParts.push(
+          `[Connecteurs natifs actifs — À UTILISER EN PRIORITÉ ABSOLUE AVANT LE NAVIGATEUR]\n${connectorsBlock}`
+        );
+        this.db.setMeta(connMetaKey, connectorsHash);
+      } else if (!connectorsBlock && lastConnectorsHash && lastConnectorsHash !== connectorsHash) {
+        this.db.setMeta(connMetaKey, connectorsHash);
+      }
+
       if (prefixParts.length > 0) {
         fullText = `${prefixParts.join("\n\n")}\n\n[Message utilisateur]\n${input.text}`;
       }
@@ -720,6 +757,14 @@ export class AcpClient {
       } finally {
         this.activeCallbacks = null;
         this.activeSessionId = null;
+        if (this.pendingToolsRefresh && !this.closed && this.proc && !this.proc.killed) {
+          this.pendingToolsRefresh = false;
+          const prevProc = this.proc;
+          this.resetProcessState("mcp tools updated");
+          if (!prevProc.killed) {
+            prevProc.kill("SIGTERM");
+          }
+        }
       }
     };
 

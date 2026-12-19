@@ -780,10 +780,12 @@ export async function sendPushNotification(
   payload: PushPayload,
   opts?: SendPushOptions
 ): Promise<PushDeliverySummary> {
+  const pushStartedAt = Date.now();
   const summary: PushDeliverySummary = { fcm: 0, apns: 0, web: 0, details: [] };
   const effectiveType = resolveEffectiveType(payload);
   const channel = resolveEffectiveChannel(payload, effectiveType);
   const routineId = resolveEffectiveRoutineId(payload);
+  const relayStatuses: number[] = [];
 
   // Quiet Hours enforcement: queue non-urgent pushes into notification_digest_queue
   const quietPrefs = db.getNotificationPrefs();
@@ -802,6 +804,25 @@ export async function sendPushNotification(
     });
     summary.queuedForDigest = true;
     summary.details.push("queued: quiet_hours");
+    try {
+      db.recordDiagnostic({
+        category: "push",
+        level: "info",
+        name: "push_dispatch",
+        durationMs: Date.now() - pushStartedAt,
+        threadId: payload.threadId ?? null,
+        message: "Queued for quiet hours digest",
+        metadata: {
+          effectiveType,
+          channel,
+          queuedForDigest: true,
+          attempted: 0,
+          delivered: 0,
+        },
+      });
+    } catch {
+      // Non-fatal telemetry
+    }
     return summary;
   }
 
@@ -842,6 +863,7 @@ export async function sendPushNotification(
       await Promise.all(
         iosRecords.map(async (rec) => {
           const r = await sendViaRelay(db, relayUrl, "ios", rec, payload, effectiveType, channel, fetchFn);
+          relayStatuses.push(r.status);
           if (r.ok) {
             summary.apns += 1;
             if (r.encrypted) e2eeCount += 1;
@@ -890,6 +912,7 @@ export async function sendPushNotification(
       await Promise.all(
         androidRecords.map(async (rec) => {
           const r = await sendViaRelay(db, relayUrl, "android", rec, payload, effectiveType, channel, fetchFn);
+          relayStatuses.push(r.status);
           if (r.ok) {
             summary.fcm += 1;
             if (r.encrypted) e2eeCount += 1;
@@ -921,6 +944,36 @@ export async function sendPushNotification(
       })
     );
     summary.details.push(`web(vapid): ${summary.web}/${webSubs.length}`);
+  }
+
+  const attempted = iosRecords.length + androidRecords.length + webSubs.length;
+  const delivered = summary.apns + summary.fcm + summary.web;
+  const hasFailed = attempted > 0 && delivered < attempted;
+  const worstStatus = relayStatuses.find((s) => s === 0 || s >= 400) ?? (relayStatuses[0] ?? null);
+  try {
+    db.recordDiagnostic({
+      category: "push",
+      level: hasFailed ? "error" : "info",
+      name: "push_dispatch",
+      statusCode: worstStatus,
+      durationMs: Date.now() - pushStartedAt,
+      threadId: payload.threadId ?? null,
+      message: hasFailed
+        ? `Push delivery incomplete (${delivered}/${attempted}): ${summary.details.join("; ")}`
+        : summary.details.join("; "),
+      metadata: {
+        effectiveType,
+        channel,
+        attempted,
+        delivered,
+        fcm: summary.fcm,
+        apns: summary.apns,
+        web: summary.web,
+        details: summary.details,
+      },
+    });
+  } catch {
+    // Non-fatal telemetry
   }
 
   return summary;

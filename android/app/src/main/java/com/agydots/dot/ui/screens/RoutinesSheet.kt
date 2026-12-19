@@ -259,7 +259,6 @@ fun RoutinesSheet(
     var kind by rememberSaveable { mutableStateOf("recurring") }
     var name by rememberSaveable { mutableStateOf("") }
     var cron by rememberSaveable { mutableStateOf("0 8 * * *") }
-    var customCronMode by rememberSaveable { mutableStateOf(false) }
     var quickDelayId by rememberSaveable { mutableStateOf("in_1h") }
     var prompt by rememberSaveable { mutableStateOf("") }
 
@@ -311,6 +310,12 @@ fun RoutinesSheet(
                     color = RuzuTextHi
                 )
             }
+
+            Text(
+                "Demande directement dans le chat pour créer ou ajuster une automatisation. Cet écran te permet de voir, mettre en pause ou couper ce qui tourne en fond.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DotTextMuted
+            )
 
             // Collapsible Quiet Hours & Morning Digest card
             QuietHoursDigestCard(
@@ -570,14 +575,6 @@ fun RoutinesSheet(
                                                 )
                                             }
                                         }
-                                        OutlinedTextField(
-                                            value = editCron,
-                                            onValueChange = { editCron = it },
-                                            label = { Text("Expression Cron") },
-                                            singleLine = true,
-                                            colors = fieldColors,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
                                     }
                                     OutlinedTextField(
                                         value = editPrompt,
@@ -914,7 +911,6 @@ fun RoutinesSheet(
                                 onClick = {
                                     kind = "watcher"
                                     cron = "*/15 * * * *"
-                                    customCronMode = false
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -1016,31 +1012,14 @@ fun RoutinesSheet(
                                 )
                                 SCHEDULE_PRESETS.forEach { preset ->
                                     FilterChip(
-                                        selected = !customCronMode && cron == preset.cron,
+                                        selected = cron == preset.cron,
                                         onClick = {
-                                            customCronMode = false
                                             cron = preset.cron
                                         },
                                         colors = chipColors,
                                         label = { Text(preset.label) }
                                     )
                                 }
-                                FilterChip(
-                                    selected = customCronMode,
-                                    onClick = { customCronMode = true },
-                                    colors = chipColors,
-                                    label = { Text("Personnalisé") }
-                                )
-                            }
-
-                            if (customCronMode) {
-                                OutlinedTextField(
-                                    value = cron,
-                                    onValueChange = { cron = it },
-                                    label = { Text("Expression Cron (ex: 0 8 * * *)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
                             }
                         }
 

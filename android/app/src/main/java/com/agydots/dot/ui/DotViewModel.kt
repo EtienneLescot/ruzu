@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.agydots.dot.BuildConfig
 import com.agydots.dot.data.AcpEngineInfo
 import com.agydots.dot.data.ActivityLogRecord
 import com.agydots.dot.data.ArtifactRecord
@@ -16,6 +17,7 @@ import com.agydots.dot.data.BrowserScreenshotResult
 import com.agydots.dot.data.BrowserTab
 import com.agydots.dot.data.ChannelPatchRequest
 import com.agydots.dot.data.ChatMessage
+import com.agydots.dot.data.ClientDiagnosticRequest
 import com.agydots.dot.data.CrossThreadSearchHit
 import com.agydots.dot.data.ExternalChannelView
 import com.agydots.dot.data.HealthResponse
@@ -150,6 +152,11 @@ data class DotUiState(
     val isSettingsOpen: Boolean = false,
     val settingsFocusEngines: Boolean = false,
     val isPermissionsOpen: Boolean = false,
+    val isFrictionSheetOpen: Boolean = false,
+    val frictionInitialTag: String = "UX",
+    val frictionInitialNote: String = "",
+    val isSubmittingFriction: Boolean = false,
+    val frictionStatusMessage: String? = null,
     val isSendingTestPush: Boolean = false,
     val pushTestStatus: String? = null,
     val activeVaultApproval: VaultApprovalRequest? = null,
@@ -171,10 +178,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     val apiClient = HubApiClient().apply {
         config = configStore.load()
     }
-    private val wsClient = HubWebSocketClient(apiClient, viewModelScope)
+    private val wsClient = HubWebSocketClient(apiClient, viewModelScope) { code, reason ->
+        reportClientError(
+            name = "ws_disconnect",
+            message = reason ?: "WebSocket disconnected",
+            statusCode = code
+        )
+    }
 
     private val _uiState = MutableStateFlow(DotUiState(config = apiClient.config))
     val uiState: StateFlow<DotUiState> = _uiState.asStateFlow()
+    private val pendingClientDiagnostics = mutableListOf<ClientDiagnosticRequest>()
+    private val lastDiagnosticSentAt = mutableMapOf<String, Long>()
     private var pushPollJob: Job? = null
     private var crossThreadSearchJob: Job? = null
     private val demoMessagesByThread = mutableMapOf<String, List<ChatMessage>>()
@@ -207,6 +222,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     refreshGpmExtension()
                     refreshConnectors()
                     refreshChannels()
+                    flushPendingClientDiagnostics()
                 }
             }
         }
@@ -608,6 +624,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure { err ->
+                    reportClientError("google_oauth_start", err.message ?: "startGoogleConnectorOAuth failed")
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
@@ -1996,6 +2013,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 refreshThreads()
                 refreshArtifacts()
             }.onFailure { err ->
+                reportClientError("send_message", err.message ?: "sendMessage failed")
                 _uiState.update {
                     it.copy(
                         isSending = false,
@@ -3543,6 +3561,153 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumePendingSharedText() {
         _uiState.update { it.copy(pendingSharedText = null) }
+    }
+
+    fun setThemeMode(mode: String) {
+        configStore.setThemeMode(mode)
+        val updated = configStore.load()
+        apiClient.config = updated
+        _uiState.update { it.copy(config = updated) }
+    }
+
+    fun openFrictionReport(tag: String = "UX", prefillNote: String = "") {
+        _uiState.update {
+            it.copy(
+                isFrictionSheetOpen = true,
+                frictionInitialTag = tag,
+                frictionInitialNote = prefillNote,
+                frictionStatusMessage = null
+            )
+        }
+    }
+
+    fun closeFrictionReport() {
+        _uiState.update {
+            it.copy(
+                isFrictionSheetOpen = false,
+                frictionStatusMessage = null
+            )
+        }
+    }
+
+    fun currentActiveScreenLabel(): String {
+        val s = _uiState.value
+        return when {
+            s.isLiveBrowserOpen -> "Navigateur live"
+            s.isExtensionsOpen -> "Connecteurs"
+            s.isMemoryActivityOpen -> "Mémoire & Activité"
+            s.isRoutinesOpen -> "Routines"
+            s.isPermissionsOpen -> "Autorisations"
+            s.isSettingsOpen -> "Réglages"
+            s.isThreadsOpen -> "Fils"
+            else -> "Fil (${s.activeThreadId})"
+        }
+    }
+
+    fun submitFrictionReport(tag: String, note: String) {
+        val clean = note.trim()
+        if (clean.isEmpty()) return
+        val screen = currentActiveScreenLabel()
+        if (!canCallLiveHub()) {
+            _uiState.update {
+                it.copy(
+                    frictionStatusMessage = "Enregistré localement (mode démo / hors ligne)."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isSubmittingFriction = true, frictionStatusMessage = null) }
+        viewModelScope.launch {
+            val req = ClientDiagnosticRequest(
+                kind = "friction",
+                name = tag,
+                tag = tag,
+                screen = screen,
+                threadId = _uiState.value.activeThreadId,
+                source = "android",
+                appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                osVersion = "Android ${Build.VERSION.RELEASE}",
+                message = clean
+            )
+            runCatching { apiClient.sendDiagnosticEvent(req) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isSubmittingFriction = false,
+                            frictionStatusMessage = "Friction enregistrée sur ta VM. Merci !"
+                        )
+                    }
+                    delay(900L)
+                    _uiState.update {
+                        it.copy(
+                            isFrictionSheetOpen = false,
+                            frictionStatusMessage = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSubmittingFriction = false,
+                            frictionStatusMessage = err.message ?: "Impossible d'envoyer vers la VM."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun reportClientError(name: String, message: String, statusCode: Int? = null) {
+        val cfg = _uiState.value.config
+        if (!cfg.isConfigured || cfg.isDemoMode) return
+        val cleanMsg = message.trim().take(360)
+        if (cleanMsg.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val dedupeKey = "$name|${statusCode ?: 0}|${cleanMsg.take(60)}"
+        val lastAt = lastDiagnosticSentAt[dedupeKey]
+        if (lastAt != null && now - lastAt < 60_000L) return
+        lastDiagnosticSentAt[dedupeKey] = now
+        if (lastDiagnosticSentAt.size > 60) {
+            lastDiagnosticSentAt.entries.removeIf { now - it.value > 120_000L }
+        }
+
+        val req = ClientDiagnosticRequest(
+            kind = "client_error",
+            name = name,
+            screen = currentActiveScreenLabel(),
+            threadId = _uiState.value.activeThreadId,
+            source = "android",
+            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            osVersion = "Android ${Build.VERSION.RELEASE}",
+            statusCode = statusCode,
+            message = cleanMsg
+        )
+
+        viewModelScope.launch {
+            runCatching { apiClient.sendDiagnosticEvent(req) }
+                .onFailure {
+                    synchronized(pendingClientDiagnostics) {
+                        if (pendingClientDiagnostics.size >= 15) {
+                            pendingClientDiagnostics.removeAt(0)
+                        }
+                        pendingClientDiagnostics.add(req)
+                    }
+                }
+        }
+    }
+
+    private fun flushPendingClientDiagnostics() {
+        if (!canCallLiveHub()) return
+        val batch = synchronized(pendingClientDiagnostics) {
+            if (pendingClientDiagnostics.isEmpty()) return
+            val copy = pendingClientDiagnostics.toList()
+            pendingClientDiagnostics.clear()
+            copy
+        }
+        viewModelScope.launch {
+            for (req in batch) {
+                runCatching { apiClient.sendDiagnosticEvent(req) }
+            }
+        }
     }
 
     fun setSettingsOpen(open: Boolean) {

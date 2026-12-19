@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.agydots.dot.ui.theme.LocalRuzuColors
 import com.agydots.dot.ui.theme.RuzuSeal
 
 private val MascotPaper = Color(0xFFF5F2E9)
@@ -58,6 +59,9 @@ fun RuzuMascot(
         label = "ruzuBlink"
     )
     val eyeScaleY = if (blinkPhase > 0.93f && blinkPhase < 0.98f) 0.14f else 1f
+    val isDark = LocalRuzuColors.current.isDark
+    val bodyColor = if (showSealBackground || isDark) MascotPaper else RuzuSeal
+    val faceColor = if (showSealBackground || isDark) RuzuSeal else MascotPaper
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
@@ -95,9 +99,8 @@ fun RuzuMascot(
             cubicTo(sx(312f), sy(374f), sx(420f), sy(292f), sx(474f), sy(250f))
             close()
         }
-        drawPath(path = bodyPath, color = MascotPaper)
+        drawPath(path = bodyPath, color = bodyColor)
 
-        val faceColor = RuzuSeal
         val eyeRx = 36f * scale
         val eyeRy = 40f * scale * eyeScaleY
         val eyeCy = sy(477f)
@@ -116,12 +119,12 @@ fun RuzuMascot(
 
         if (eyeScaleY > 0.5f) {
             drawCircle(
-                color = MascotPaper,
+                color = bodyColor,
                 radius = 11.5f * scale,
                 center = Offset(sx(371f), sy(458f))
             )
             drawCircle(
-                color = MascotPaper,
+                color = bodyColor,
                 radius = 11.5f * scale,
                 center = Offset(sx(613f), sy(458f))
             )

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.agydots.dot.BuildConfig
 import com.agydots.dot.ui.components.RuzuOrb
 import com.agydots.dot.ui.theme.RuzuBg
 import com.agydots.dot.ui.theme.RuzuCard
@@ -54,6 +55,7 @@ import com.agydots.dot.ui.theme.RuzuError
 import com.agydots.dot.ui.theme.RuzuJade
 import com.agydots.dot.ui.theme.RuzuJadeOnBadge
 import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuText
 import com.agydots.dot.ui.theme.RuzuTextHi
@@ -205,7 +207,7 @@ fun OnboardingScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = RuzuTextHi,
-                                    contentColor = RuzuShell,
+                                    contentColor = RuzuOnInk,
                                     disabledContainerColor = RuzuElevated,
                                     disabledContentColor = RuzuTextMuted
                                 ),
@@ -217,7 +219,7 @@ fun OnboardingScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = RuzuShell
+                                        color = RuzuOnInk
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 }
@@ -233,7 +235,7 @@ fun OnboardingScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
-                        contentColor = RuzuShell
+                        contentColor = RuzuOnInk
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -243,7 +245,7 @@ fun OnboardingScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = RuzuShell
+                            color = RuzuOnInk
                         )
                     } else {
                         Icon(
@@ -301,6 +303,12 @@ fun OnboardingScreen(
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
+
+                Text(
+                    text = "Ruzu v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    color = RuzuTextMuted.copy(alpha = 0.65f),
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }

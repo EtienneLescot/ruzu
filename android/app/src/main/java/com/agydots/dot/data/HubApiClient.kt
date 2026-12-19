@@ -765,6 +765,13 @@ class HubApiClient {
         return executeJson(requestBuilder("/api/engines/$encoded/credentials").delete().build())
     }
 
+    // ---- Sovereign Diagnostics & Friction Reporting (100% local to user's VM) ----
+
+    suspend fun sendDiagnosticEvent(request: ClientDiagnosticRequest): ClientDiagnosticResponse {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/diagnostics/client").post(body).build())
+    }
+
     fun buildLiveBrowserUrl(): String {
         val base = normalizeBaseUrl(config.serverUrl)
         val token = config.authToken.trim()

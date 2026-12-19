@@ -68,11 +68,36 @@ data class PushTestResponse(
 data class HealthResponse(
     val ok: Boolean = false,
     val serverName: String = "Ruzu",
+    val serverVersion: String? = null,
     val acpReady: Boolean = false,
     val browserReady: Boolean = false,
     val authMode: String = "tailnet",
     val sessionId: String? = null,
     val push: PushStatus = PushStatus()
+)
+
+@Serializable
+data class ClientDiagnosticRequest(
+    val kind: String = "client_error",
+    val name: String? = null,
+    val tag: String? = null,
+    val screen: String? = null,
+    val threadId: String? = null,
+    val source: String = "android",
+    val appVersion: String? = null,
+    val osVersion: String? = null,
+    val statusCode: Int? = null,
+    val durationMs: Long? = null,
+    val message: String,
+    val metadata: Map<String, String>? = null
+)
+
+@Serializable
+data class ClientDiagnosticResponse(
+    val ok: Boolean = false,
+    val id: Long = 0L,
+    val createdAt: Long = 0L,
+    val error: String? = null
 )
 
 @Serializable

@@ -16,8 +16,15 @@ data class HubConfig(
     val isConfigured: Boolean = false,
     val isDemoMode: Boolean = false,
     val deviceId: String? = null,
-    val pushE2eKey: String? = null
-)
+    val pushE2eKey: String? = null,
+    val themeMode: String = THEME_MODE_SYSTEM
+) {
+    companion object {
+        const val THEME_MODE_SYSTEM = "system"
+        const val THEME_MODE_LIGHT = "light"
+        const val THEME_MODE_DARK = "dark"
+    }
+}
 
 class HubConfigStore(context: Context) {
     private val prefs = context.getSharedPreferences("dot_hub_config", Context.MODE_PRIVATE)
@@ -32,13 +39,19 @@ class HubConfigStore(context: Context) {
         val deviceId = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
         val encryptedPushKey = prefs.getString(KEY_PUSH_E2E_ENC, null)
         val pushE2eKey = if (encryptedPushKey.isNullOrEmpty()) null else decryptSecret(encryptedPushKey).takeIf { it.isNotBlank() }
+        val rawTheme = prefs.getString(KEY_THEME_MODE, HubConfig.THEME_MODE_SYSTEM)?.trim().orEmpty()
+        val themeMode = when (rawTheme) {
+            HubConfig.THEME_MODE_LIGHT, HubConfig.THEME_MODE_DARK -> rawTheme
+            else -> HubConfig.THEME_MODE_SYSTEM
+        }
         return HubConfig(
             serverUrl = url,
             authToken = token,
             isConfigured = hasExplicitConfig,
             isDemoMode = isDemoMode,
             deviceId = deviceId,
-            pushE2eKey = pushE2eKey
+            pushE2eKey = pushE2eKey,
+            themeMode = themeMode
         )
     }
 
@@ -68,6 +81,17 @@ class HubConfigStore(context: Context) {
     fun setDemoMode(enabled: Boolean) {
         prefs.edit()
             .putBoolean(KEY_DEMO_MODE, enabled)
+            .apply()
+    }
+
+    fun setThemeMode(mode: String) {
+        val safe = when (mode.trim().lowercase()) {
+            HubConfig.THEME_MODE_LIGHT -> HubConfig.THEME_MODE_LIGHT
+            HubConfig.THEME_MODE_DARK -> HubConfig.THEME_MODE_DARK
+            else -> HubConfig.THEME_MODE_SYSTEM
+        }
+        prefs.edit()
+            .putString(KEY_THEME_MODE, safe)
             .apply()
     }
 
@@ -128,6 +152,7 @@ class HubConfigStore(context: Context) {
         private const val KEY_DEMO_MODE = "is_demo_mode"
         private const val KEY_DEVICE_ID = "paired_device_id"
         private const val KEY_PUSH_E2E_ENC = "push_e2e_key_enc"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEYSTORE_ALIAS = "dot_hub_token_aes_key"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"

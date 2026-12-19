@@ -20,15 +20,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Shield
+import com.agydots.dot.BuildConfig
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,7 +126,11 @@ fun SettingsSheet(
     isSavingEngineCredentials: Boolean,
     engineStatusMessage: String?,
     permissionsSnapshot: PermissionsSnapshot?,
+    activeRoutinesCount: Int = 0,
     focusEngines: Boolean = false,
+    onSelectThemeMode: (String) -> Unit = {},
+    onOpenRoutines: () -> Unit = {},
+    onOpenFrictionReport: () -> Unit = {},
     onOpenPermissions: () -> Unit,
     onSelectEngine: (String) -> Unit,
     onInstallEngine: (String) -> Unit,
@@ -155,12 +165,96 @@ fun SettingsSheet(
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                "Réglages & VM Ruzu",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = RuzuTextHi
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Réglages & VM Ruzu",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RuzuTextHi,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = DotSurfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, DotBorder)
+                ) {
+                    val serverSuffix = health?.serverVersion?.takeIf { it.isNotBlank() }?.let { " · VM $it" }.orEmpty()
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$serverSuffix",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = DotTextMuted,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // ---- Appearance (Auto OS by default, Light Paper / Dark Matsu) ----
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Apparence",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RuzuTextHi
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val options = listOf(
+                            Triple(HubConfig.THEME_MODE_SYSTEM, "Auto (OS)", Icons.Rounded.SettingsBrightness),
+                            Triple(HubConfig.THEME_MODE_LIGHT, "Clair", Icons.Rounded.LightMode),
+                            Triple(HubConfig.THEME_MODE_DARK, "Sombre", Icons.Rounded.DarkMode)
+                        )
+                        options.forEach { (mode, label, icon) ->
+                            val selected = config.themeMode == mode
+                            Surface(
+                                color = if (selected) RuzuTextHi else DotSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (selected) RuzuTextHi else DotBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSelectThemeMode(mode) }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        icon,
+                                        contentDescription = null,
+                                        tint = if (selected) RuzuOnInk else DotTextMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) RuzuOnInk else DotText,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // ---- Native Permissions & App Links Entry Card ----
             val activePerms = permissionsSnapshot?.activeCount ?: 0
@@ -222,6 +316,120 @@ fun SettingsSheet(
                         )
                     }
                     Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // ---- Discreet Routines & Background Watchers Control Card ----
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenRoutines)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = if (activeRoutinesCount > 0) DotEmerald else DotTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Veilles & Routines",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Text(
+                            "Crée-les par chat · contrôle, pause ou supprime ici",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (activeRoutinesCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            color = RuzuPositiveTint,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                "$activeRoutinesCount active${if (activeRoutinesCount > 1) "s" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DotEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // ---- Dogfooding Friction Reporter Card (100% local to user's VM) ----
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenFrictionReport)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = DotAmber,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Signaler une friction (Dogfooding)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Text(
+                            "Enregistre une note sur ta VM pour les prochaines itérations",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Icon(
                         Icons.Rounded.ChevronRight,
                         contentDescription = null,

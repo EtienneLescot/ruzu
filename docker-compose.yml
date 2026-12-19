@@ -1,5 +1,12 @@
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   browser:
+    logging: *default-logging
     build:
       context: .
       dockerfile: docker/browser-cua/Dockerfile
@@ -34,6 +41,7 @@ services:
   cdp-proxy:
     image: nginx:1-alpine
     restart: unless-stopped
+    logging: *default-logging
     network_mode: "service:browser"
     security_opt:
       - no-new-privileges:true
@@ -63,6 +71,7 @@ services:
       dockerfile: server/Dockerfile
     image: agy-dots-hub:local
     restart: unless-stopped
+    logging: *default-logging
     security_opt:
       - no-new-privileges:true
     cap_drop:

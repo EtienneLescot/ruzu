@@ -34,8 +34,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
@@ -164,6 +170,7 @@ fun ThreadScreen(
     onRevokeSentinelSession: (String) -> Unit = {},
     onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
     onExitDemoToConnect: () -> Unit = {},
+    onReportError: (String) -> Unit = {},
     onClearError: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -179,8 +186,15 @@ fun ThreadScreen(
 
     LaunchedEffect(state.errorMessage) {
         val msg = state.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        val res = snackbarHostState.showSnackbar(
+            message = msg,
+            actionLabel = "Signaler",
+            duration = SnackbarDuration.Long
+        )
         onClearError()
+        if (res == SnackbarResult.ActionPerformed) {
+            onReportError(msg)
+        }
     }
 
     LaunchedEffect(state.messages.size, state.streamingText.length, state.isSending) {
@@ -205,7 +219,7 @@ fun ThreadScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = DotSurface,
+                    containerColor = DotBg,
                     titleContentColor = DotText
                 ),
                 title = {
@@ -311,9 +325,6 @@ fun ThreadScreen(
                         ) {
                             Icon(Icons.Rounded.Psychology, contentDescription = "Mémoire, activité et fichiers")
                         }
-                    }
-                    IconButton(onClick = onOpenRoutines) {
-                        Icon(Icons.Rounded.Schedule, contentDescription = "Veille et routines")
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Réglages")
@@ -436,8 +447,8 @@ fun ThreadScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
                         if (msg.role == "user") {
@@ -457,6 +468,7 @@ fun ThreadScreen(
                         item(key = "streaming") {
                             StreamingCard(
                                 text = state.streamingText,
+                                thought = state.streamingThought,
                                 activeTools = state.streamingTools,
                                 vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
                                 onFetchBrowserScreenshot = onFetchBrowserScreenshot,
@@ -528,11 +540,10 @@ private fun UserMessageBubble(msg: ChatMessage) {
     ) {
         Surface(
             color = DotSurfaceVariant,
-            shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-            border = BorderStroke(1.dp, DotBorder),
-            modifier = Modifier.widthIn(max = 310.dp)
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.widthIn(max = 300.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
                 if (msg.images.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -543,7 +554,11 @@ private fun UserMessageBubble(msg: ChatMessage) {
                         }
                     }
                 }
-                Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = DotText)
+                Text(
+                    msg.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                    color = DotText
+                )
             }
         }
     }
@@ -570,33 +585,29 @@ private fun AssistantMessageCard(
         }
     }
 
-    Surface(
-        color = DotSurface,
-        shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
-        border = BorderStroke(1.dp, DotBorder),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (msg.role == "routine") {
-                AssistChip(
-                    onClick = {},
-                    label = { Text("Routine automatique", style = MaterialTheme.typography.labelSmall) },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = DotSurfaceVariant,
-                        labelColor = DotEmerald,
-                        leadingIconContentColor = DotEmerald
-                    )
-                )
-            }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            RuzuOrb(size = 18.dp, thinking = false, showSealBackground = false)
+            Text(
+                text = if (msg.role == "routine") "Ruzu · Routine" else "Ruzu",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (msg.role == "routine") DotEmerald else DotTextMuted
+            )
+        }
 
-            MarkdownText(text = msg.text)
+        MarkdownText(
+            text = msg.text,
+            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp)
+        )
 
             if (msg.artifacts.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -747,7 +758,7 @@ private fun AssistantMessageCard(
             if (msg.text.isNotBlank()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -825,7 +836,6 @@ private fun AssistantMessageCard(
                     }
                 }
             }
-        }
     }
 }
 
@@ -904,6 +914,7 @@ private fun ActiveSentinelSessionsBanner(
 @Composable
 private fun StreamingCard(
     text: String,
+    thought: String = "",
     activeTools: List<ToolEventRecord>,
     vaultApprovalActive: Boolean = false,
     onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
@@ -911,24 +922,29 @@ private fun StreamingCard(
 ) {
     var timelineExpanded by remember { mutableStateOf(true) }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var elapsedSec by remember { mutableStateOf(0) }
 
-    val hasActiveBrowserTool = remember(activeTools) {
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(1_000L)
+            elapsedSec += 1
+        }
+    }
+
+    // Keep live browser thumbnail active throughout the turn once any browser/CUA step has run
+    val hasBrowserActivity = remember(activeTools) {
         activeTools.any { tool ->
             val n = tool.name.lowercase()
-            val isBrowser = n.startsWith("browser_") ||
+            n.startsWith("browser_") ||
                 n.contains("browser") ||
                 n.contains("playwright") ||
                 n.contains("navigate") ||
                 n.contains("cua")
-            val isRunning = tool.status.equals("running", ignoreCase = true) ||
-                tool.status.equals("pending", ignoreCase = true) ||
-                tool.status.equals("in_progress", ignoreCase = true)
-            isBrowser && isRunning
         }
     }
 
-    LaunchedEffect(hasActiveBrowserTool, vaultApprovalActive) {
-        if (!hasActiveBrowserTool || vaultApprovalActive) {
+    LaunchedEffect(hasBrowserActivity, vaultApprovalActive) {
+        if (!hasBrowserActivity || vaultApprovalActive) {
             previewBitmap = null
             return@LaunchedEffect
         }
@@ -948,7 +964,10 @@ private fun StreamingCard(
         }
     }
 
-    val liveStatusLabel = remember(activeTools) {
+    val cleanedThought = remember(thought) { sanitizeLiveThought(thought) }
+    val hasDetails = activeTools.isNotEmpty() || cleanedThought.isNotEmpty()
+
+    val liveStatusLabel = remember(activeTools, cleanedThought, text) {
         val current = activeTools.lastOrNull {
             it.status.equals("running", ignoreCase = true) ||
                 it.status.equals("pending", ignoreCase = true) ||
@@ -956,176 +975,225 @@ private fun StreamingCard(
                 it.status.equals("waiting_sentinel", ignoreCase = true)
         } ?: activeTools.lastOrNull()
         when {
-            current == null -> "Ruzu réfléchit…"
-            !current.summary.isNullOrBlank() -> current.summary
-            else -> humanToolAction(current, finished = false)
+            current != null -> current.summary?.takeIf { it.isNotBlank() } ?: humanToolAction(current, finished = false)
+            text.isNotBlank() -> "Rédaction de la réponse…"
+            cleanedThought.isNotEmpty() -> "Analyse en cours…"
+            else -> "Ruzu réfléchit…"
         }
     }
 
-    Surface(
-        color = DotSurface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, DotBorder),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = hasDetails) { timelineExpanded = !timelineExpanded }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            RuzuOrb(size = 20.dp, thinking = true, showSealBackground = false)
+            Text(
+                text = liveStatusLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = RuzuTextHi,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (elapsedSec > 0) {
+                Text(
+                    text = "${elapsedSec} s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DotTextMuted
+                )
+            }
+            if (activeTools.isNotEmpty()) {
+                val doneCount = activeTools.count {
+                    it.status.equals("done", ignoreCase = true) ||
+                        it.status.equals("completed", ignoreCase = true)
+                }
+                Surface(
+                    color = DotSurfaceVariant,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "$doneCount/${activeTools.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DotEmerald,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (hasDetails) {
+                Icon(
+                    if (timelineExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (timelineExpanded) "Réduire" else "Détails",
+                    tint = DotTextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = timelineExpanded && hasDetails) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = activeTools.isNotEmpty()) { timelineExpanded = !timelineExpanded },
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(start = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                RuzuOrb(size = 24.dp, thinking = true, showSealBackground = false)
-                Text(
-                    text = liveStatusLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RuzuTextHi,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (activeTools.isNotEmpty()) {
-                    val doneCount = activeTools.count {
-                        it.status.equals("done", ignoreCase = true) ||
-                            it.status.equals("completed", ignoreCase = true)
-                    }
-                    Surface(
-                        color = DotSurfaceVariant,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, DotBorder)
-                    ) {
-                        Text(
-                            text = "$doneCount/${activeTools.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DotEmerald,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                    Icon(
-                        if (timelineExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (timelineExpanded) "Réduire" else "Détails",
-                        tint = DotTextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = timelineExpanded && activeTools.isNotEmpty()) {
-                Surface(
-                    color = DotSurfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, RuzuLine),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        activeTools.forEach { step ->
-                            val st = step.status.lowercase()
-                            val isDone = st == "done" || st == "completed"
-                            val isSentinelWait = st == "waiting_sentinel"
-                            val isErr = st == "error" || st == "failed"
-                            val statusGlyph = when {
-                                isSentinelWait -> "🛡️"
-                                isErr -> "✕"
-                                isDone -> "✓"
-                                else -> "⏳"
-                            }
-                            val statusColor = when {
-                                isSentinelWait -> DotAmber
-                                isErr -> DotError
-                                isDone -> DotEmerald
-                                else -> RuzuTextHi
-                            }
-                            val stepLabel = step.summary?.takeIf { it.isNotBlank() }
-                                ?: humanToolAction(step, finished = isDone)
-                            val durationLabel = formatToolDuration(step.durationMs)
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = statusGlyph,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = statusColor,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = stepLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDone) DotTextMuted else RuzuTextHi,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (durationLabel != null) {
-                                    Text(
-                                        text = durationLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = DotTextMuted.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            previewBitmap?.let { bmp ->
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(144.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, DotEmerald.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenLiveBrowser)
+                        .width(2.dp)
+                        .height(
+                            ((activeTools.size * 24) + (if (cleanedThought.isNotEmpty()) 44 else 0))
+                                .coerceIn(24, 180).dp
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(RuzuLine)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = "Aperçu navigateur en direct",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                    ) {
+                    if (cleanedThought.isNotEmpty()) {
+                        Text(
+                            text = cleanedThought,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontStyle = FontStyle.Italic,
+                                lineHeight = 18.sp
+                            ),
+                            color = DotTextMuted,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    activeTools.forEach { step ->
+                        val st = step.status.lowercase()
+                        val isDone = st == "done" || st == "completed"
+                        val isSentinelWait = st == "waiting_sentinel"
+                        val isErr = st == "error" || st == "failed"
+                        val statusGlyph = when {
+                            isSentinelWait -> "🛡️"
+                            isErr -> "✕"
+                            isDone -> "✓"
+                            else -> "⏳"
+                        }
+                        val statusColor = when {
+                            isSentinelWait -> DotAmber
+                            isErr -> DotError
+                            isDone -> DotEmerald
+                            else -> RuzuTextHi
+                        }
+                        val stepLabel = step.summary?.takeIf { it.isNotBlank() }
+                            ?: humanToolAction(step, finished = isDone)
+                        val durationLabel = formatToolDuration(step.durationMs)
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                Icons.Rounded.Language,
-                                contentDescription = null,
-                                tint = DotEmerald,
-                                modifier = Modifier.size(13.dp)
+                            Text(
+                                text = statusGlyph,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Direct · Ouvrir",
+                                text = stepLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = if (isDone) DotTextMuted else RuzuTextHi,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (durationLabel != null) {
+                                Text(
+                                    text = durationLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DotTextMuted.copy(alpha = 0.85f)
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
 
-            if (text.isNotBlank()) {
-                MarkdownText(text = text)
+        previewBitmap?.let { bmp ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(144.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, DotEmerald.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenLiveBrowser)
+            ) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = "Aperçu navigateur en direct",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = DotEmerald,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Direct · Ouvrir",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
+
+        if (text.isNotBlank()) {
+            MarkdownText(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp)
+            )
+        }
     }
+}
+
+private fun sanitizeLiveThought(raw: String): String {
+    if (raw.isBlank()) return ""
+    val cleaned = raw
+        .replace(Regex("```[\\s\\S]*?```"), " ")
+        .replace(Regex("`[^`]*`"), " ")
+        .replace(Regex("\\b(?:mcp_[a-z0-9_]+|browser_[a-z_]+|vault_[a-z_]+|gpm_[a-z_]+|gmail_[a-z_]+|gcal_[a-z_]+|memory_[a-z_]+|routine_[a-z_]+|watcher_[a-z_]+)\\b", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("[*_#]+"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+    if (cleaned.length <= 180) return cleaned
+    val tail = cleaned.takeLast(180)
+    val spaceIdx = tail.indexOf(' ')
+    return if (spaceIdx in 1..24) "…" + tail.substring(spaceIdx + 1) else "…$tail"
 }
 
 private fun formatToolDuration(durationMs: Long?): String? {
@@ -1205,128 +1273,129 @@ private fun ComposerBar(
     onStopSpeaking: () -> Unit,
     onRemovePendingImage: (Int) -> Unit
 ) {
-    Surface(
-        color = DotSurface,
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(DotBg)
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-        ) {
-            HorizontalDivider(thickness = 1.dp, color = RuzuLine)
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                if (autoReadAloud || isSpeaking) {
-                    Surface(
-                        color = RuzuPositiveTint,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.RecordVoiceOver,
-                                    contentDescription = null,
-                                    tint = DotEmerald,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (isSpeaking) "Lecture vocale en cours…" else "Mode Voix actif · lecture auto",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = DotEmerald,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (isSpeaking) {
-                                Text(
-                                    text = "Arrêter",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = RuzuTextHi,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable(onClick = onStopSpeaking)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (pendingImages.isNotEmpty()) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    ) {
-                        itemsIndexed(pendingImages) { idx, img ->
-                            Box {
-                                Base64Thumbnail(img, sizeDp = 64)
-                                FilledIconButton(
-                                    onClick = { onRemovePendingImage(idx) },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(20.dp),
-                                    colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = Color.Black.copy(alpha = 0.78f),
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Retirer", modifier = Modifier.size(12.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
+        if (autoReadAloud || isSpeaking) {
+            Surface(
+                color = RuzuPositiveTint,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
                 Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    IconButton(onClick = onPickImage, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Image", tint = DotTextMuted)
-                    }
-                    IconButton(onClick = onVoiceInput, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Mic, contentDescription = "Dictée vocale", tint = DotTextMuted)
-                    }
-                    Surface(
-                        onClick = onToggleAutoRead,
-                        color = if (autoReadAloud) RuzuPositiveTint else Color.Transparent,
-                        shape = CircleShape,
-                        border = if (autoReadAloud) BorderStroke(1.dp, DotEmerald.copy(alpha = 0.6f)) else null,
-                        modifier = Modifier.size(40.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.RecordVoiceOver,
-                                contentDescription = "Mode Voix (lecture auto)",
-                                tint = if (autoReadAloud) DotEmerald else DotTextMuted,
-                                modifier = Modifier.size(20.dp)
+                        Icon(
+                            Icons.Rounded.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = DotEmerald,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isSpeaking) "Lecture vocale en cours…" else "Mode Voix actif · lecture auto",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = DotEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isSpeaking) {
+                        Text(
+                            text = "Arrêter",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onStopSpeaking)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (pendingImages.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
+                itemsIndexed(pendingImages) { idx, img ->
+                    Box {
+                        Base64Thumbnail(img, sizeDp = 64)
+                        FilledIconButton(
+                            onClick = { onRemovePendingImage(idx) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(20.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.78f),
+                                contentColor = Color.White
                             )
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Retirer", modifier = Modifier.size(12.dp))
                         }
                     }
+                }
+            }
+        }
 
-                    OutlinedTextField(
+        // Seamless borderless floating pill dock (zero rectangular box, zero hard outline)
+        Surface(
+            color = DotSurfaceVariant,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+            ) {
+                IconButton(onClick = onPickImage, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.Rounded.AddPhotoAlternate,
+                        contentDescription = "Image",
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp, vertical = 9.dp)
+                ) {
+                    if (draftText.isEmpty()) {
+                        Text(
+                            text = "Écrire à Ruzu…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DotTextMuted
+                        )
+                    }
+                    BasicTextField(
                         value = draftText,
                         onValueChange = onDraftChange,
-                        placeholder = { Text("Écrire à Ruzu…", color = DotTextMuted) },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = DotText),
+                        cursorBrush = SolidColor(RuzuTextHi),
                         maxLines = 5,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(22.dp),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Send
@@ -1338,40 +1407,53 @@ private fun ComposerBar(
                                 }
                             }
                         ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = DotEmerald.copy(alpha = 0.65f),
-                            unfocusedBorderColor = RuzuLine,
-                            focusedTextColor = DotText,
-                            unfocusedTextColor = DotText,
-                            focusedContainerColor = DotSurfaceVariant,
-                            unfocusedContainerColor = DotSurfaceVariant
-                        )
+                        modifier = Modifier.fillMaxWidth()
                     )
+                }
 
-                    if (isSending) {
-                        FilledIconButton(
-                            onClick = onCancelRun,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = DotError,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "Stop")
-                        }
-                    } else {
-                        val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
-                        FilledIconButton(
-                            onClick = onSend,
-                            enabled = canSend,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = RuzuTextHi,
-                                contentColor = RuzuShell,
-                                disabledContainerColor = DotSurfaceVariant,
-                                disabledContentColor = DotTextMuted
-                            )
-                        ) {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Envoyer")
-                        }
+                IconButton(onClick = onVoiceInput, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.Rounded.Mic,
+                        contentDescription = "Dictée vocale",
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                IconButton(onClick = onToggleAutoRead, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.Rounded.RecordVoiceOver,
+                        contentDescription = "Mode Voix (lecture auto)",
+                        tint = if (autoReadAloud) DotEmerald else DotTextMuted,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                if (isSending) {
+                    FilledIconButton(
+                        onClick = onCancelRun,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = DotError,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
+                    }
+                } else {
+                    val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
+                    FilledIconButton(
+                        onClick = onSend,
+                        enabled = canSend,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = RuzuTextHi,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = DotTextMuted.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Envoyer", modifier = Modifier.size(19.dp))
                     }
                 }
             }

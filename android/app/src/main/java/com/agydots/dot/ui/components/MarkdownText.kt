@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
+import com.agydots.dot.ui.theme.LocalRuzuColors
 
 @Composable
 fun MarkdownText(
@@ -26,10 +27,13 @@ fun MarkdownText(
     style: TextStyle = MaterialTheme.typography.bodyMedium
 ) {
     val uriHandler = LocalUriHandler.current
-    val linkColor = Color(0xFF93C5FD)
+    val isDark = LocalRuzuColors.current.isDark
+    val codeBackground = DotSurfaceVariant
+    val linkColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+    val codeTextColor = if (isDark) Color(0xFFC7D2FE) else Color(0xFF1E3A5F)
 
-    val annotated = remember(text, color) {
-        buildMarkdownAnnotatedString(text, color, linkColor)
+    val annotated = remember(text, color, linkColor, codeBackground, codeTextColor) {
+        buildMarkdownAnnotatedString(text, color, linkColor, codeBackground, codeTextColor)
     }
 
     @Suppress("DEPRECATION")
@@ -48,7 +52,9 @@ fun MarkdownText(
 private fun buildMarkdownAnnotatedString(
     raw: String,
     textColor: Color,
-    linkColor: Color
+    linkColor: Color,
+    codeBackground: Color,
+    codeTextColor: Color
 ): AnnotatedString {
     return buildAnnotatedString {
         val lines = raw.replace("\r\n", "\n").split("\n")
@@ -68,8 +74,8 @@ private fun buildMarkdownAnnotatedString(
                 addStyle(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = DotSurfaceVariant,
-                        color = Color(0xFFC7D2FE)
+                        background = codeBackground,
+                        color = codeTextColor
                     ),
                     start,
                     length
@@ -83,7 +89,7 @@ private fun buildMarkdownAnnotatedString(
                     trimmed.startsWith("* ") -> "• ${trimmed.removePrefix("* ")}"
                     else -> line
                 }
-                appendInlineMarkdown(normalized, textColor, linkColor)
+                appendInlineMarkdown(normalized, textColor, linkColor, codeBackground, codeTextColor)
             }
 
             if (idx < lines.lastIndex) {
@@ -100,7 +106,9 @@ private val INLINE_TOKEN_REGEX = Regex(
 private fun AnnotatedString.Builder.appendInlineMarkdown(
     line: String,
     textColor: Color,
-    linkColor: Color
+    linkColor: Color,
+    codeBackground: Color,
+    codeTextColor: Color
 ) {
     var cursor = 0
     for (match in INLINE_TOKEN_REGEX.findAll(line)) {
@@ -115,8 +123,8 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
                 addStyle(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = DotSurfaceVariant,
-                        color = Color(0xFFC7D2FE)
+                        background = codeBackground,
+                        color = codeTextColor
                     ),
                     start,
                     length

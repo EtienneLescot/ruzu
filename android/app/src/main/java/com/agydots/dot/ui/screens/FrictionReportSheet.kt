@@ -1,0 +1,217 @@
+package com.agydots.dot.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.agydots.dot.BuildConfig
+import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.theme.DotBorder
+import com.agydots.dot.ui.theme.DotEmerald
+import com.agydots.dot.ui.theme.DotSurface
+import com.agydots.dot.ui.theme.DotSurfaceVariant
+import com.agydots.dot.ui.theme.DotText
+import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.RuzuAccentSoft
+import com.agydots.dot.ui.theme.RuzuOnInk
+import com.agydots.dot.ui.theme.RuzuTextHi
+
+private val FRICTION_TAGS = listOf(
+    "Lent",
+    "Erreur",
+    "Notif",
+    "Navigateur",
+    "Réponse IA",
+    "UX"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FrictionReportSheet(
+    initialTag: String = "UX",
+    initialNote: String = "",
+    activeScreenLabel: String,
+    isSubmitting: Boolean,
+    statusMessage: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (tag: String, note: String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedTag by remember(initialTag) {
+        mutableStateOf(if (initialTag in FRICTION_TAGS) initialTag else "UX")
+    }
+    var note by remember(initialNote) { mutableStateOf(initialNote) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = DotSurface,
+        contentColor = DotText
+    ) {
+        KeepDarkSystemBars()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    tint = DotAmber,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    "Signaler une friction",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RuzuTextHi
+                )
+            }
+
+            Text(
+                "Enregistré localement sur ta VM (zéro envoi externe) pour le suivi dogfooding.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DotTextMuted
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                FRICTION_TAGS.forEach { tag ->
+                    val active = selectedTag == tag
+                    Surface(
+                        color = if (active) RuzuAccentSoft else DotSurfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, if (active) DotAmber else DotBorder),
+                        modifier = Modifier.clickable { selectedTag = tag }
+                    ) {
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) DotAmber else DotText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                placeholder = { Text("Ex. trop lent sur Gmail, bouton peu lisible, notif non reçue…", color = DotTextMuted) },
+                minLines = 3,
+                maxLines = 6,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = DotEmerald,
+                    unfocusedBorderColor = DotBorder,
+                    focusedContainerColor = DotSurfaceVariant,
+                    unfocusedContainerColor = DotSurfaceVariant,
+                    focusedTextColor = DotText,
+                    unfocusedTextColor = DotText
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text(
+                text = "Contexte auto : $activeScreenLabel · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                color = DotTextMuted
+            )
+
+            if (!statusMessage.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = DotEmerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotEmerald
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onSubmit(selectedTag, note.trim()) },
+                enabled = !isSubmitting && note.trim().isNotEmpty(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RuzuTextHi,
+                    contentColor = RuzuOnInk,
+                    disabledContainerColor = DotSurfaceVariant,
+                    disabledContentColor = DotTextMuted
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = RuzuOnInk
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Enregistrer sur ma VM", fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}

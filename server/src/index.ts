@@ -43,6 +43,11 @@ import {
   type UserProfile,
 } from "./db.js";
 import {
+  buildDiagnosticsSummary,
+  normalizeDiagnosticPath,
+  type DiagnosticSource,
+} from "./diagnostics.js";
+import {
   deleteEngineCredential,
   detectAcpEngines,
   getActiveEngineEnv,
@@ -271,6 +276,43 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     }
   }
 
+  const serverStartedAtMs = Date.now();
+  const SERVER_VERSION = "1.5.1";
+  let connectors!: ConnectorManager;
+
+  function buildActiveConnectorsSummaryForAgent(): string {
+    try {
+      const active = connectors
+        .listPublicConnectors()
+        .filter((c) => c.connected && c.enabled);
+      if (active.length === 0) return "";
+      const tools = connectors.listActiveMcpTools().map((t) => t.name);
+      const toolSet = new Set(tools);
+      const lines: string[] = [];
+      for (const c of active) {
+        if (c.id === "google_workspace") {
+          const gTools = tools.filter((n) => /^(gmail|gcal|gdrive|gdocs|gsheets)_/.test(n));
+          lines.push(
+            `- Google Workspace (${c.accountLabel || "connecté"}, autonomie=${c.autonomy}) : utilise ${gTools.join(", ")} au lieu d'ouvrir mail.google.com / calendar / drive dans Chrome.`
+          );
+        } else if (c.id === "email_imap") {
+          const eTools = tools.filter((n) => n.startsWith("email_"));
+          lines.push(`- Email IMAP/SMTP (${c.accountLabel || "connecté"}, autonomie=${c.autonomy}) : utilise ${eTools.join(", ")}.`);
+        } else if (c.kind === "remote_mcp") {
+          const rTools = tools.filter((n) => n.startsWith(`${c.id}__`));
+          if (rTools.length > 0) {
+            lines.push(`- ${c.displayName} (${c.accountLabel || "MCP"}) : ${rTools.slice(0, 12).join(", ")}.`);
+          }
+        } else if (c.id === "web_fetch" && toolSet.has("web_fetch")) {
+          lines.push(`- Lecture web rapide : web_fetch.`);
+        }
+      }
+      return lines.join("\n");
+    } catch {
+      return "";
+    }
+  }
+
   const acp = new AcpClient(db, {
     workspaceDir,
     systemPromptPath,
@@ -278,14 +320,54 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     args: initialLaunch.args,
     extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
     getActiveEngineId: () => activeEngineId,
+    getActiveConnectorsSummary: () => buildActiveConnectorsSummaryForAgent(),
     onActivity: () => {
       broadcast({ type: "activity:updated", items: db.listActivity(80) });
     },
   });
 
   wss.on("connection", (ws) => {
+    const connectedAt = Date.now();
     clients.add(ws);
-    ws.on("close", () => clients.delete(ws));
+    try {
+      db.recordDiagnostic({
+        category: "ws",
+        level: "info",
+        name: "ws_open",
+        metadata: { activeClients: clients.size },
+      });
+    } catch {
+      // Non-fatal
+    }
+    ws.on("error", (err) => {
+      try {
+        db.recordDiagnostic({
+          category: "ws",
+          level: "error",
+          name: "ws_error",
+          durationMs: Date.now() - connectedAt,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      } catch {
+        // Non-fatal
+      }
+    });
+    ws.on("close", (code, reasonBuf) => {
+      clients.delete(ws);
+      const abnormal = code !== 1000 && code !== 1001;
+      try {
+        db.recordDiagnostic({
+          category: "ws",
+          level: abnormal ? "warn" : "info",
+          name: "ws_close",
+          statusCode: code,
+          durationMs: Date.now() - connectedAt,
+          message: reasonBuf ? reasonBuf.toString("utf8").slice(0, 120) : "",
+        });
+      } catch {
+        // Non-fatal
+      }
+    });
     ws.send(JSON.stringify({ type: "ready", acpReady: acp.isReady }));
   });
 
@@ -372,12 +454,32 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     },
   });
 
-  const connectors = new ConnectorManager(
+  let lastConnectorToolSignature = "";
+  connectors = new ConnectorManager(
     db,
     vault,
     path.dirname(dbPath),
     () => {
       broadcast({ type: "connectors:updated", connectors: connectors.listPublicConnectors() });
+      try {
+        const nextSig = connectors
+          .listActiveMcpTools()
+          .map((t) => t.name)
+          .sort()
+          .join(",");
+        if (lastConnectorToolSignature && nextSig !== lastConnectorToolSignature) {
+          acp.markToolsChanged();
+          db.recordDiagnostic({
+            category: "connector",
+            level: "info",
+            name: "mcp_tools_refreshed",
+            message: `Active MCP toolset changed (${nextSig.split(",").filter(Boolean).length} tools)`,
+          });
+        }
+        lastConnectorToolSignature = nextSig;
+      } catch {
+        // Non-fatal
+      }
     },
     {
       onMemoriesChanged: () => {
@@ -453,6 +555,52 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       },
     })
   );
+
+  // Initialize baseline MCP tool signature for change detection
+  lastConnectorToolSignature = connectors
+    .listActiveMcpTools()
+    .map((t) => t.name)
+    .sort()
+    .join(",");
+
+  // Sovereign HTTP diagnostics middleware: records /api/* errors (>=400 except expected 423 vault redaction) and slow calls (>=1500ms)
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith("/api/") || req.path.startsWith("/api/diagnostics")) {
+      next();
+      return;
+    }
+    const reqStartedAt = Date.now();
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (body && typeof body === "object" && "error" in body) {
+        res.locals.diagError = String((body as { error: unknown }).error ?? "");
+      }
+      return origJson(body);
+    }) as Response["json"];
+
+    res.on("finish", () => {
+      const durationMs = Math.max(0, Date.now() - reqStartedAt);
+      const status = res.statusCode;
+      const isTurnRoute = req.path === "/api/messages" || req.path === "/api/takeover/done";
+      const isExpectedVaultLock = status === 423 && req.path === "/api/browser/screenshot";
+      const shouldLogError = status >= 400 && !isExpectedVaultLock;
+      const shouldLogSlow = !isTurnRoute && status < 400 && durationMs >= 1500;
+      if (!shouldLogError && !shouldLogSlow) return;
+      try {
+        db.recordDiagnostic({
+          category: "http",
+          level: status >= 500 ? "error" : "warn",
+          name: `${req.method} ${normalizeDiagnosticPath(req.originalUrl || req.path)}`,
+          statusCode: status,
+          durationMs,
+          message: typeof res.locals.diagError === "string" ? res.locals.diagError : "",
+        });
+      } catch {
+        // Non-fatal
+      }
+    });
+    next();
+  });
 
   const liveBrowserCookieKey = crypto.randomBytes(32);
 
@@ -644,6 +792,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({
       ok: true,
       serverName: "Ruzu",
+      serverVersion: SERVER_VERSION,
       acpReady: acp.isReady,
       browserReady,
       authMode,
@@ -914,14 +1063,24 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     });
     const runId = crypto.randomUUID();
     broadcast({ type: "chat:start", runId, threadId, userMessage });
+    let firstTokenAt: number | null = null;
 
     try {
       const result = await acp.prompt(
         { text, images, threadId },
         {
-          onDelta: (delta) => broadcast({ type: "chat:delta", runId, threadId, delta }),
-          onThought: (delta) => broadcast({ type: "chat:thought", runId, threadId, delta }),
-          onTool: (tool: ToolEventRecord) => broadcast({ type: "chat:tool", runId, threadId, tool }),
+          onDelta: (delta) => {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
+            broadcast({ type: "chat:delta", runId, threadId, delta });
+          },
+          onThought: (delta) => {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
+            broadcast({ type: "chat:thought", runId, threadId, delta });
+          },
+          onTool: (tool: ToolEventRecord) => {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
+            broadcast({ type: "chat:tool", runId, threadId, tool });
+          },
         }
       );
 
@@ -976,9 +1135,45 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         );
       }
 
+      try {
+        const failedTools = result.toolEvents.filter((t) => t.status === "error" || t.status === "failed").length;
+        db.recordDiagnostic({
+          category: "turn",
+          level: failedTools > 0 ? "warn" : "info",
+          name: "acp_turn",
+          durationMs: Date.now() - turnStartedAt,
+          ttftMs: firstTokenAt !== null ? Math.max(0, firstTokenAt - turnStartedAt) : null,
+          threadId,
+          engineId: activeEngineId,
+          message: failedTools > 0 ? `${failedTools} tool(s) reported error` : "",
+          metadata: {
+            toolCount: result.toolEvents.length,
+            failedTools,
+            takeoverRequested: result.takeoverRequested,
+            stopReason: result.stopReason,
+          },
+        });
+      } catch {
+        // Non-fatal
+      }
+
       return { userMessage, assistantMessage };
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
+      try {
+        db.recordDiagnostic({
+          category: "turn",
+          level: "error",
+          name: "acp_turn",
+          durationMs: Date.now() - turnStartedAt,
+          ttftMs: firstTokenAt !== null ? Math.max(0, firstTokenAt - turnStartedAt) : null,
+          threadId,
+          engineId: activeEngineId,
+          message: errorMsg,
+        });
+      } catch {
+        // Non-fatal
+      }
       broadcast({ type: "chat:error", runId, threadId, error: errorMsg });
       throw err;
     }
@@ -2446,6 +2641,113 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     const threadId = typeof req.query.threadId === "string" && req.query.threadId.trim() ? req.query.threadId.trim() : undefined;
     const result = db.queryActivity({ limit, category, status, q, threadId });
     res.json(result);
+  });
+
+  // ---- Sovereign Diagnostics & Dogfooding API (100% local on user's VM) ----
+
+  const clientDiagRateWindow = { startedAt: Date.now(), errors: 0, frictions: 0 };
+
+  app.post("/api/diagnostics/client", requireAuth, (req, res) => {
+    const now = Date.now();
+    if (now - clientDiagRateWindow.startedAt > 60_000) {
+      clientDiagRateWindow.startedAt = now;
+      clientDiagRateWindow.errors = 0;
+      clientDiagRateWindow.frictions = 0;
+    }
+
+    const body = (req.body || {}) as {
+      kind?: string;
+      name?: string;
+      tag?: string;
+      screen?: string;
+      threadId?: string;
+      source?: string;
+      appVersion?: string;
+      osVersion?: string;
+      statusCode?: number;
+      durationMs?: number;
+      message?: string;
+      metadata?: Record<string, unknown>;
+    };
+
+    const isFriction = body.kind === "friction";
+    if (isFriction) {
+      if (clientDiagRateWindow.frictions >= 30) {
+        res.status(429).json({ error: "Trop de signalements rapprochés, réessaie dans une minute." });
+        return;
+      }
+      clientDiagRateWindow.frictions += 1;
+    } else {
+      if (clientDiagRateWindow.errors >= 60) {
+        res.status(429).json({ error: "Client diagnostics rate limit reached" });
+        return;
+      }
+      clientDiagRateWindow.errors += 1;
+    }
+
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (!message) {
+      res.status(400).json({ error: "message required" });
+      return;
+    }
+
+    const rawSource = typeof body.source === "string" ? body.source.trim().toLowerCase() : "android";
+    const source: DiagnosticSource =
+      rawSource === "ios" || rawSource === "web" || rawSource === "android" ? rawSource : "android";
+    const tag = typeof body.tag === "string" ? body.tag.trim().slice(0, 48) : "";
+    const screen = typeof body.screen === "string" ? body.screen.trim().slice(0, 64) : "";
+    const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim().slice(0, 48) : "";
+    const osVersion = typeof body.osVersion === "string" ? body.osVersion.trim().slice(0, 48) : "";
+
+    const record = db.recordDiagnostic({
+      category: isFriction ? "friction" : "client_error",
+      level: isFriction ? "warn" : "error",
+      name:
+        (typeof body.name === "string" && body.name.trim()) ||
+        (isFriction ? tag || "friction" : "client_error"),
+      statusCode: typeof body.statusCode === "number" ? body.statusCode : null,
+      durationMs: typeof body.durationMs === "number" ? body.durationMs : null,
+      threadId: typeof body.threadId === "string" ? body.threadId : null,
+      engineId: activeEngineId,
+      source,
+      message,
+      metadata: {
+        ...(body.metadata && typeof body.metadata === "object" ? body.metadata : {}),
+        ...(tag ? { tag } : {}),
+        ...(screen ? { screen } : {}),
+        ...(appVersion ? { appVersion } : {}),
+        ...(osVersion ? { osVersion } : {}),
+      },
+    });
+
+    res.status(201).json({ ok: true, id: record.id, createdAt: record.createdAt });
+  });
+
+  app.get("/api/diagnostics/events", requireAuth, (req, res) => {
+    const rawDays = Number(req.query.days || 7);
+    const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(Math.round(rawDays), 30)) : 7;
+    const rawLimit = Number(req.query.limit || 100);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(Math.round(rawLimit), 1000)) : 100;
+    const category =
+      typeof req.query.category === "string" && req.query.category.trim() ? req.query.category.trim() : undefined;
+    const level =
+      typeof req.query.level === "string" && req.query.level.trim() ? req.query.level.trim() : undefined;
+    const source =
+      typeof req.query.source === "string" && req.query.source.trim() ? req.query.source.trim() : undefined;
+    const sinceMs = Date.now() - days * 86_400_000;
+    const result = db.queryDiagnostics({ sinceMs, category, level, source, limit });
+    res.json({ days, ...result });
+  });
+
+  app.get("/api/diagnostics/summary", requireAuth, (req, res) => {
+    const rawDays = Number(req.query.days || 7);
+    const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(Math.round(rawDays), 30)) : 7;
+    const summary = buildDiagnosticsSummary(db, {
+      days,
+      activeEngineId,
+      startedAtMs: serverStartedAtMs,
+    });
+    res.json(summary);
   });
 
   // ---- Files & Artifacts API ----

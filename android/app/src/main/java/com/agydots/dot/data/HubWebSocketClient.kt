@@ -24,7 +24,8 @@ enum class WsConnectionState {
 
 class HubWebSocketClient(
     private val api: HubApiClient,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onDisconnectDiagnostic: ((code: Int?, reason: String?) -> Unit)? = null
 ) {
     private val _events = MutableSharedFlow<WsEvent>(extraBufferCapacity = 128)
     val events: SharedFlow<WsEvent> = _events.asSharedFlow()
@@ -102,10 +103,14 @@ class HubWebSocketClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (code != 1000 && code != 1001) {
+                    onDisconnectDiagnostic?.invoke(code, reason.ifBlank { "closed($code)" })
+                }
                 handleDisconnect(webSocket)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                onDisconnectDiagnostic?.invoke(response?.code, t.message ?: t::class.simpleName)
                 handleDisconnect(webSocket)
             }
         })

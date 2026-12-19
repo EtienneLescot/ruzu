@@ -16,7 +16,6 @@ struct DotApp: App {
                     ThreadView(viewModel: viewModel)
                 }
             }
-            .preferredColorScheme(.dark)
             .tint(RuzuTheme.jade)
             .onOpenURL { url in
                 routeIncomingUrl(url)

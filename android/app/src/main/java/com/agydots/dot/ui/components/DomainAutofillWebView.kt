@@ -40,6 +40,7 @@ import com.agydots.dot.ui.theme.DotPrimary
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.LocalRuzuColors
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.concurrent.atomic.AtomicReference
@@ -136,7 +137,8 @@ internal object DomainAutofillHelper {
         passwordPlaceholder: String,
         initialUsername: String,
         isEmail: Boolean,
-        isNewPassword: Boolean
+        isNewPassword: Boolean,
+        isDark: Boolean = true
     ): String {
         val safeAction = escapeHtml(actionUrl)
         val safeUserLabel = escapeHtml(usernameLabel)
@@ -147,6 +149,13 @@ internal object DomainAutofillHelper {
         val userType = if (isEmail) "email" else "text"
         val userAutocomplete = if (isEmail) "username email" else "username"
         val passAutocomplete = if (isNewPassword) "new-password" else "current-password"
+        val textHex = if (isDark) "#EEF0E6" else "#181816"
+        val labelHex = if (isDark) "#ACB5A6" else "#5D5B54"
+        val inputBg = if (isDark) "#101A12" else "#F4F3EF"
+        val autofillBg = if (isDark) "#18241B" else "#ECEBE6"
+        val borderHex = if (isDark) "rgba(236, 240, 228, 0.16)" else "rgba(27, 26, 24, 0.18)"
+        val focusHex = if (isDark) "#A8C69C" else "#1F7446"
+        val placeholderHex = if (isDark) "#7E8879" else "#817E76"
 
         return """
 <!DOCTYPE html>
@@ -160,7 +169,7 @@ internal object DomainAutofillHelper {
     margin: 0;
     padding: 0;
     background: transparent;
-    color: #F3F4F6;
+    color: $textHex;
     font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", sans-serif;
     overflow: hidden;
   }
@@ -178,7 +187,7 @@ internal object DomainAutofillHelper {
   label {
     font-size: 12px;
     font-weight: 500;
-    color: #9CA3AF;
+    color: $labelHex;
     padding-left: 2px;
   }
   .input-wrap {
@@ -191,9 +200,9 @@ internal object DomainAutofillHelper {
     height: 48px;
     padding: 0 14px;
     border-radius: 12px;
-    border: 1px solid #282E42;
-    background: #0E1018;
-    color: #F3F4F6;
+    border: 1px solid $borderHex;
+    background: $inputBg;
+    color: $textHex;
     font-size: 15px;
     outline: none;
     transition: border-color 0.15s ease;
@@ -202,16 +211,16 @@ internal object DomainAutofillHelper {
     padding-right: 44px;
   }
   input:focus {
-    border-color: #6366F1;
+    border-color: $focusHex;
   }
   input::placeholder {
-    color: #6B7280;
+    color: $placeholderHex;
   }
   input:-webkit-autofill,
   input:-webkit-autofill:focus {
-    -webkit-text-fill-color: #F3F4F6 !important;
-    -webkit-box-shadow: 0 0 0 1000px #15192B inset !important;
-    border-color: #6366F1 !important;
+    -webkit-text-fill-color: $textHex !important;
+    -webkit-box-shadow: 0 0 0 1000px $autofillBg inset !important;
+    border-color: $focusHex !important;
   }
   .eye-btn {
     position: absolute;
@@ -221,7 +230,7 @@ internal object DomainAutofillHelper {
     border: none;
     border-radius: 8px;
     background: transparent;
-    color: #9CA3AF;
+    color: $labelHex;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -229,7 +238,7 @@ internal object DomainAutofillHelper {
     cursor: pointer;
   }
   .eye-btn:active {
-    color: #F3F4F6;
+    color: $textHex;
   }
 </style>
 </head>
@@ -408,6 +417,7 @@ fun DomainAutofillWebView(
     val targetUrl = remember(activeDomain, effectivePath) {
         DomainAutofillHelper.buildSyntheticLoginUrl(activeDomain, effectivePath)
     }
+    val isDark = LocalRuzuColors.current.isDark
     var latestUsername by remember(exactDomain) { mutableStateOf(initialUsername) }
     val htmlPayload = remember(
         targetUrl,
@@ -417,7 +427,8 @@ fun DomainAutofillWebView(
         passwordPlaceholder,
         latestUsername,
         isEmail,
-        isNewPassword
+        isNewPassword,
+        isDark
     ) {
         DomainAutofillHelper.buildFormHtml(
             actionUrl = targetUrl,
@@ -427,7 +438,8 @@ fun DomainAutofillWebView(
             passwordPlaceholder = passwordPlaceholder,
             initialUsername = latestUsername,
             isEmail = isEmail,
-            isNewPassword = isNewPassword
+            isNewPassword = isNewPassword,
+            isDark = isDark
         ).toByteArray(Charsets.UTF_8)
     }
 

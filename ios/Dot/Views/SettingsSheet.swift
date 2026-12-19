@@ -13,6 +13,17 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Version") {
+                    let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.1"
+                    let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
+                    HStack {
+                        Text("Application Ruzu")
+                        Spacer()
+                        Text("v\(shortVer) (\(buildVer))")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 // MARK: - Native Permissions & Universal Links Card
                 Section("Autorisations & Liens natifs") {
                     Button {

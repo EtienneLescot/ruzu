@@ -3,6 +3,19 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import {
+  emitStructuredDiagnosticLog,
+  sanitizeDiagnosticMeta,
+  sanitizeDiagnosticText,
+  VALID_DIAGNOSTIC_CATEGORIES,
+  VALID_DIAGNOSTIC_LEVELS,
+  VALID_DIAGNOSTIC_SOURCES,
+  type DiagnosticCategory,
+  type DiagnosticEventRecord,
+  type DiagnosticLevel,
+  type DiagnosticSource,
+  type RecordDiagnosticInput,
+} from "./diagnostics.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -420,6 +433,7 @@ export function isValidIanaTimezone(tz: string): boolean {
 export class HubDatabase {
   private db: DatabaseSyncType;
   private ftsEnabled = false;
+  private diagnosticInsertCount = 0;
 
   constructor(dbPath: string) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -635,6 +649,25 @@ export class HubDatabase {
       );
 
       CREATE INDEX IF NOT EXISTS idx_routine_runs_routine ON routine_runs(routine_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS diagnostics_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        level TEXT NOT NULL DEFAULT 'info',
+        name TEXT NOT NULL,
+        status_code INTEGER,
+        duration_ms INTEGER,
+        ttft_ms INTEGER,
+        thread_id TEXT,
+        engine_id TEXT,
+        source TEXT NOT NULL DEFAULT 'server',
+        message TEXT NOT NULL DEFAULT '',
+        metadata_json TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_diagnostics_created ON diagnostics_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_diagnostics_cat_created ON diagnostics_events(category, created_at DESC);
     `);
 
     // Safe additive ALTER TABLE migrations for existing databases
@@ -3252,6 +3285,315 @@ export class HubDatabase {
 
   listActivity(limit = 80): ActivityLogRecord[] {
     return this.queryActivity({ limit }).items;
+  }
+
+  // ---- Sovereign Diagnostics & Dogfooding Telemetry (100% local, 14-day retention) ----
+
+  recordDiagnostic(input: RecordDiagnosticInput): DiagnosticEventRecord {
+    const now = typeof input.createdAt === "number" && Number.isFinite(input.createdAt) ? input.createdAt : Date.now();
+    const category = (VALID_DIAGNOSTIC_CATEGORIES.has(input.category) ? input.category : "system") as DiagnosticCategory;
+    const level = (input.level && VALID_DIAGNOSTIC_LEVELS.has(input.level) ? input.level : "info") as DiagnosticLevel;
+    const source = (input.source && VALID_DIAGNOSTIC_SOURCES.has(input.source) ? input.source : "server") as DiagnosticSource;
+    const name = sanitizeDiagnosticText(input.name || "event", 120) || "event";
+    const message = sanitizeDiagnosticText(input.message, 600);
+    const statusCode =
+      typeof input.statusCode === "number" && Number.isFinite(input.statusCode)
+        ? Math.round(input.statusCode)
+        : null;
+    const durationMs =
+      typeof input.durationMs === "number" && Number.isFinite(input.durationMs)
+        ? Math.max(0, Math.round(input.durationMs))
+        : null;
+    const ttftMs =
+      typeof input.ttftMs === "number" && Number.isFinite(input.ttftMs)
+        ? Math.max(0, Math.round(input.ttftMs))
+        : null;
+    const threadId = input.threadId?.trim().slice(0, 80) || null;
+    const engineId = input.engineId?.trim().slice(0, 40) || null;
+    const cleanMeta = sanitizeDiagnosticMeta(input.metadata);
+    const metadataJson = cleanMeta ? JSON.stringify(cleanMeta).slice(0, 2000) : null;
+
+    const info = this.db
+      .prepare(
+        `INSERT INTO diagnostics_events
+           (category, level, name, status_code, duration_ms, ttft_ms, thread_id, engine_id, source, message, metadata_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        category,
+        level,
+        name,
+        statusCode,
+        durationMs,
+        ttftMs,
+        threadId,
+        engineId,
+        source,
+        message,
+        metadataJson,
+        now
+      );
+
+    this.diagnosticInsertCount += 1;
+    if (this.diagnosticInsertCount % 50 === 0) {
+      const cutoff = now - 14 * 86_400_000;
+      this.db.prepare("DELETE FROM diagnostics_events WHERE created_at < ?").run(cutoff);
+      this.db
+        .prepare(
+          `DELETE FROM diagnostics_events
+           WHERE id NOT IN (SELECT id FROM diagnostics_events ORDER BY id DESC LIMIT 20000)`
+        )
+        .run();
+    }
+
+    const record: DiagnosticEventRecord = {
+      id: Number(info.lastInsertRowid),
+      category,
+      level,
+      name,
+      statusCode,
+      durationMs,
+      ttftMs,
+      threadId,
+      engineId,
+      source,
+      message,
+      ...(cleanMeta ? { metadata: cleanMeta } : {}),
+      createdAt: now,
+    };
+    emitStructuredDiagnosticLog(record);
+    return record;
+  }
+
+  private mapDiagnosticRow(r: {
+    id: number;
+    category: string;
+    level: string;
+    name: string;
+    status_code: number | null;
+    duration_ms: number | null;
+    ttft_ms: number | null;
+    thread_id: string | null;
+    engine_id: string | null;
+    source: string;
+    message: string;
+    metadata_json: string | null;
+    created_at: number;
+  }): DiagnosticEventRecord {
+    let metadata: Record<string, unknown> | undefined;
+    if (r.metadata_json) {
+      try {
+        const parsed = JSON.parse(r.metadata_json);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          metadata = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+    return {
+      id: Number(r.id),
+      category: (VALID_DIAGNOSTIC_CATEGORIES.has(r.category) ? r.category : "system") as DiagnosticCategory,
+      level: (VALID_DIAGNOSTIC_LEVELS.has(r.level) ? r.level : "info") as DiagnosticLevel,
+      name: r.name,
+      statusCode: r.status_code !== null && r.status_code !== undefined ? Number(r.status_code) : null,
+      durationMs: r.duration_ms !== null && r.duration_ms !== undefined ? Number(r.duration_ms) : null,
+      ttftMs: r.ttft_ms !== null && r.ttft_ms !== undefined ? Number(r.ttft_ms) : null,
+      threadId: r.thread_id || null,
+      engineId: r.engine_id || null,
+      source: (VALID_DIAGNOSTIC_SOURCES.has(r.source) ? r.source : "server") as DiagnosticSource,
+      message: r.message || "",
+      ...(metadata ? { metadata } : {}),
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  queryDiagnostics(opts?: {
+    sinceMs?: number;
+    category?: string;
+    level?: string;
+    source?: string;
+    limit?: number;
+  }): { items: DiagnosticEventRecord[]; total: number } {
+    const limit = Math.max(1, Math.min(opts?.limit ?? 100, 1000));
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (typeof opts?.sinceMs === "number" && Number.isFinite(opts.sinceMs)) {
+      where.push("created_at >= ?");
+      params.push(Math.round(opts.sinceMs));
+    }
+    if (opts?.category && VALID_DIAGNOSTIC_CATEGORIES.has(opts.category)) {
+      where.push("category = ?");
+      params.push(opts.category);
+    }
+    if (opts?.level && VALID_DIAGNOSTIC_LEVELS.has(opts.level)) {
+      where.push("level = ?");
+      params.push(opts.level);
+    }
+    if (opts?.source && VALID_DIAGNOSTIC_SOURCES.has(opts.source)) {
+      where.push("source = ?");
+      params.push(opts.source);
+    }
+
+    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS c FROM diagnostics_events ${whereSql}`)
+      .get(...params) as { c: number } | undefined;
+
+    const rows = this.db
+      .prepare(
+        `SELECT id, category, level, name, status_code, duration_ms, ttft_ms, thread_id, engine_id, source, message, metadata_json, created_at
+         FROM diagnostics_events
+         ${whereSql}
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(...params, limit) as Array<{
+      id: number;
+      category: string;
+      level: string;
+      name: string;
+      status_code: number | null;
+      duration_ms: number | null;
+      ttft_ms: number | null;
+      thread_id: string | null;
+      engine_id: string | null;
+      source: string;
+      message: string;
+      metadata_json: string | null;
+      created_at: number;
+    }>;
+
+    return {
+      items: rows.map((r) => this.mapDiagnosticRow(r)),
+      total: Number(countRow?.c ?? 0),
+    };
+  }
+
+  listDiagnosticsSince(sinceMs: number, limit = 10_000): DiagnosticEventRecord[] {
+    const safeLimit = Math.max(1, Math.min(limit, 20_000));
+    const rows = this.db
+      .prepare(
+        `SELECT id, category, level, name, status_code, duration_ms, ttft_ms, thread_id, engine_id, source, message, metadata_json, created_at
+         FROM diagnostics_events
+         WHERE created_at >= ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(Math.round(sinceMs), safeLimit) as Array<{
+      id: number;
+      category: string;
+      level: string;
+      name: string;
+      status_code: number | null;
+      duration_ms: number | null;
+      ttft_ms: number | null;
+      thread_id: string | null;
+      engine_id: string | null;
+      source: string;
+      message: string;
+      metadata_json: string | null;
+      created_at: number;
+    }>;
+    return rows.map((r) => this.mapDiagnosticRow(r));
+  }
+
+  listRoutineRunsSince(sinceMs: number, limit = 2000): RoutineRunRecord[] {
+    const safeLimit = Math.max(1, Math.min(limit, 5000));
+    const rows = this.db
+      .prepare(
+        `SELECT id, routine_id, status, suppressed, summary, duration_ms, created_at
+         FROM routine_runs
+         WHERE created_at >= ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(Math.round(sinceMs), safeLimit) as Array<{
+      id: number;
+      routine_id: string;
+      status: string;
+      suppressed: number;
+      summary: string;
+      duration_ms: number;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      routineId: r.routine_id,
+      status: r.status === "silent" ? "silent" : r.status === "error" ? "error" : "ok",
+      suppressed: Boolean(r.suppressed),
+      summary: r.summary || "",
+      durationMs: Number(r.duration_ms || 0),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  getDiagnosticsUsageSnapshot(sinceMs: number): {
+    messagesTotal: number;
+    userMessages: number;
+    assistantMessages: number;
+    routineMessages: number;
+    threadsActive: number;
+    memoriesTotal: number;
+    activityTotal: number;
+    activityErrors: number;
+    connectorsEnabled: number;
+  } {
+    const cutoff = Math.round(sinceMs);
+    const msgRows = this.db
+      .prepare("SELECT role, COUNT(*) AS c FROM messages WHERE created_at >= ? GROUP BY role")
+      .all(cutoff) as Array<{ role: string; c: number }>;
+    let userMessages = 0;
+    let assistantMessages = 0;
+    let routineMessages = 0;
+    for (const r of msgRows) {
+      if (r.role === "user") userMessages = Number(r.c);
+      else if (r.role === "assistant") assistantMessages = Number(r.c);
+      else if (r.role === "routine") routineMessages = Number(r.c);
+    }
+    const threadsActive = Number(
+      (
+        this.db
+          .prepare("SELECT COUNT(*) AS c FROM threads WHERE updated_at >= ?")
+          .get(cutoff) as { c: number } | undefined
+      )?.c ?? 0
+    );
+    const memoriesTotal = Number(
+      (this.db.prepare("SELECT COUNT(*) AS c FROM memories").get() as { c: number } | undefined)?.c ?? 0
+    );
+    const activityTotal = Number(
+      (
+        this.db
+          .prepare("SELECT COUNT(*) AS c FROM activity_log WHERE created_at >= ?")
+          .get(cutoff) as { c: number } | undefined
+      )?.c ?? 0
+    );
+    const activityErrors = Number(
+      (
+        this.db
+          .prepare("SELECT COUNT(*) AS c FROM activity_log WHERE created_at >= ? AND status = 'error'")
+          .get(cutoff) as { c: number } | undefined
+      )?.c ?? 0
+    );
+    const connectorsEnabled = Number(
+      (
+        this.db
+          .prepare("SELECT COUNT(*) AS c FROM connectors WHERE enabled = 1")
+          .get() as { c: number } | undefined
+      )?.c ?? 0
+    );
+    return {
+      messagesTotal: userMessages + assistantMessages + routineMessages,
+      userMessages,
+      assistantMessages,
+      routineMessages,
+      threadsActive,
+      memoriesTotal,
+      activityTotal,
+      activityErrors,
+      connectorsEnabled,
+    };
   }
 
   close(): void {

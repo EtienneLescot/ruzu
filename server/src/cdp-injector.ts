@@ -867,10 +867,19 @@ const INSPECT_POST_LOGIN_FN = `function() {
 
   // 5. Still on password screen with error banner?
   if (passwordInput) {
-    const errEl = Array.from(document.querySelectorAll('[role="alert"], .error, .alert-danger, .flash-error, [aria-live="assertive"]'))
+    const BENIGN_HEADING_RE = /^(bienvenue|welcome|connexion|sign in|se connecter|vérification|verify|suivant|next|continuer|continue|create account|créer un compte)\b/i;
+    const ERROR_SIGNAL_RE = /incorrect|invalide|invalid|wrong|error|erreur|impossible|échec|try again|réessay|couldn['’]t|introuvable|expired|expiré|blocked|bloqué|required|requis|manquant|missing|denied|refus|ne correspond pas|doesn['’]t match|trop de tentatives|too many attempts/i;
+    const strictErrEl = Array.from(document.querySelectorAll('[role="alert"], .error, .alert-danger, .flash-error, [aria-invalid="true"]'))
       .filter(isVisible)
       .map(e => (e.innerText || '').trim())
-      .find(t => t.length > 0 && t.length < 220);
+      .find(t => t.length > 0 && t.length < 220 && !BENIGN_HEADING_RE.test(t));
+    const liveErrEl = !strictErrEl
+      ? Array.from(document.querySelectorAll('[aria-live="assertive"]'))
+          .filter(isVisible)
+          .map(e => (e.innerText || '').trim())
+          .find(t => t.length > 0 && t.length < 220 && !BENIGN_HEADING_RE.test(t) && ERROR_SIGNAL_RE.test(t))
+      : null;
+    const errEl = strictErrEl || liveErrEl;
     if (errEl || /incorrect|invalid|wrong password|mot de passe incorrect|identifiants invalides|échec/.test(lowerText)) {
       return { nextStep: 'error', href, promptHint: errEl || 'Identifiant ou mot de passe refusé par le site.' };
     }

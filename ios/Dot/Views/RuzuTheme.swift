@@ -1,25 +1,64 @@
 import SwiftUI
+import UIKit
 
 /// Ruzu Design System — Aligned 1:1 with https://rusuban.dev/site.css
 /// "Paper by day, Matsu by night, one vermilion seal on what waits for the owner."
 enum RuzuTheme {
-    // Matsu Dark (Pine Night)
-    static let shell = Color(red: 0.047, green: 0.078, blue: 0.055)       // #0C140E
-    static let bg = Color(red: 0.063, green: 0.102, blue: 0.071)          // #101A12
-    static let card = Color(red: 0.094, green: 0.141, blue: 0.106)        // #18241B
-    static let elevated = Color(red: 0.125, green: 0.180, blue: 0.137)    // #202E23
-    static let line = Color(red: 0.925, green: 0.941, blue: 0.894).opacity(0.09)
-    static let lineStrong = Color(red: 0.925, green: 0.941, blue: 0.894).opacity(0.16)
+    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        })
+    }
 
-    static let seal = Color(red: 0.722, green: 0.227, blue: 0.141)        // #B83A24 (Hanko Vermilion)
-    static let accent = Color(red: 0.949, green: 0.431, blue: 0.322)      // #F26E52 (Waiting for owner)
-    static let positive = Color(red: 0.659, green: 0.776, blue: 0.612)    // #A8C69C (Calm Sage)
+    static let shell = dynamic(
+        light: UIColor(red: 0.957, green: 0.953, blue: 0.937, alpha: 1),       // #F4F3EF
+        dark: UIColor(red: 0.047, green: 0.078, blue: 0.055, alpha: 1)         // #0C140E
+    )
+    static let bg = dynamic(
+        light: UIColor(red: 0.984, green: 0.984, blue: 0.980, alpha: 1),       // #FBFBFA
+        dark: UIColor(red: 0.063, green: 0.102, blue: 0.071, alpha: 1)         // #101A12
+    )
+    static let card = dynamic(
+        light: UIColor.white,                                                  // #FFFFFF
+        dark: UIColor(red: 0.094, green: 0.141, blue: 0.106, alpha: 1)         // #18241B
+    )
+    static let elevated = dynamic(
+        light: UIColor(red: 0.941, green: 0.937, blue: 0.918, alpha: 1),       // #F0EFEA
+        dark: UIColor(red: 0.125, green: 0.180, blue: 0.137, alpha: 1)         // #202E23
+    )
+    static let line = dynamic(
+        light: UIColor(red: 0.106, green: 0.102, blue: 0.094, alpha: 0.09),
+        dark: UIColor(red: 0.925, green: 0.941, blue: 0.894, alpha: 0.09)
+    )
+    static let lineStrong = dynamic(
+        light: UIColor(red: 0.106, green: 0.102, blue: 0.094, alpha: 0.16),
+        dark: UIColor(red: 0.925, green: 0.941, blue: 0.894, alpha: 0.16)
+    )
+
+    static let seal = Color(red: 0.722, green: 0.227, blue: 0.141)             // #B83A24 (Hanko Vermilion)
+    static let accent = dynamic(
+        light: UIColor(red: 0.761, green: 0.271, blue: 0.169, alpha: 1),       // #C2452B
+        dark: UIColor(red: 0.949, green: 0.431, blue: 0.322, alpha: 1)         // #F26E52
+    )
+    static let positive = dynamic(
+        light: UIColor(red: 0.122, green: 0.455, blue: 0.275, alpha: 1),       // #1F7446
+        dark: UIColor(red: 0.659, green: 0.776, blue: 0.612, alpha: 1)         // #A8C69C
+    )
     static let positiveTint = positive.opacity(0.14)
 
-    static let textHi = Color(red: 0.933, green: 0.941, blue: 0.902)      // #EEF0E6 (Warm Paper)
-    static let text = Color(red: 0.933, green: 0.941, blue: 0.902)
-    static let textMuted = Color(red: 0.675, green: 0.710, blue: 0.651)   // #ACB5A6
-    static let mascotPaper = Color(red: 0.961, green: 0.949, blue: 0.914) // #F5F2E9
+    static let textHi = dynamic(
+        light: UIColor(red: 0.094, green: 0.094, blue: 0.086, alpha: 1),       // #181816
+        dark: UIColor(red: 0.933, green: 0.941, blue: 0.902, alpha: 1)         // #EEF0E6
+    )
+    static let text = dynamic(
+        light: UIColor(red: 0.133, green: 0.129, blue: 0.118, alpha: 1),       // #22211E
+        dark: UIColor(red: 0.933, green: 0.941, blue: 0.902, alpha: 1)         // #EEF0E6
+    )
+    static let textMuted = dynamic(
+        light: UIColor(red: 0.365, green: 0.357, blue: 0.329, alpha: 1),       // #5D5B54
+        dark: UIColor(red: 0.675, green: 0.710, blue: 0.651, alpha: 1)         // #ACB5A6
+    )
+    static let mascotPaper = Color(red: 0.961, green: 0.949, blue: 0.914)      // #F5F2E9
     static let onInk = bg
 
     // Semantic aliases preserving view compatibility
@@ -39,9 +78,14 @@ struct RuzuMascot: View {
     var thinking: Bool = false
     var showSealBackground: Bool = true
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var bob = false
 
     var body: some View {
+        let isDark = colorScheme == .dark
+        let bodyColor = (showSealBackground || isDark) ? RuzuTheme.mascotPaper : RuzuTheme.seal
+        let faceColor = (showSealBackground || isDark) ? RuzuTheme.seal : RuzuTheme.mascotPaper
+
         Canvas { ctx, canvasSize in
             let w = canvasSize.width
             let h = canvasSize.height
@@ -70,24 +114,24 @@ struct RuzuMascot: View {
             body.addCurve(to: pt(258, 434), control1: pt(224, 485), control2: pt(235, 460))
             body.addCurve(to: pt(474, 250), control1: pt(312, 374), control2: pt(420, 292))
             body.closeSubpath()
-            ctx.fill(body, with: .color(RuzuTheme.mascotPaper))
+            ctx.fill(body, with: .color(bodyColor))
 
             // Eyes & highlights
             let leftEye = CGRect(x: ox + (379 - 36) * s, y: oy + (477 - 40) * s, width: 72 * s, height: 80 * s)
             let rightEye = CGRect(x: ox + (621 - 36) * s, y: oy + (477 - 40) * s, width: 72 * s, height: 80 * s)
-            ctx.fill(Path(ellipseIn: leftEye), with: .color(RuzuTheme.seal))
-            ctx.fill(Path(ellipseIn: rightEye), with: .color(RuzuTheme.seal))
+            ctx.fill(Path(ellipseIn: leftEye), with: .color(faceColor))
+            ctx.fill(Path(ellipseIn: rightEye), with: .color(faceColor))
 
             let leftHl = CGRect(x: ox + (371 - 11.5) * s, y: oy + (458 - 11.5) * s, width: 23 * s, height: 23 * s)
             let rightHl = CGRect(x: ox + (613 - 11.5) * s, y: oy + (458 - 11.5) * s, width: 23 * s, height: 23 * s)
-            ctx.fill(Path(ellipseIn: leftHl), with: .color(RuzuTheme.mascotPaper))
-            ctx.fill(Path(ellipseIn: rightHl), with: .color(RuzuTheme.mascotPaper))
+            ctx.fill(Path(ellipseIn: leftHl), with: .color(bodyColor))
+            ctx.fill(Path(ellipseIn: rightHl), with: .color(bodyColor))
 
             // Gentle smile
             var smile = Path()
             smile.move(to: pt(454, 522))
             smile.addCurve(to: pt(546, 522), control1: pt(472, 547), control2: pt(528, 547))
-            ctx.stroke(smile, with: .color(RuzuTheme.seal), style: StrokeStyle(lineWidth: 20 * s, lineCap: .round))
+            ctx.stroke(smile, with: .color(faceColor), style: StrokeStyle(lineWidth: 20 * s, lineCap: .round))
         }
         .frame(width: size, height: size)
         .offset(y: bob ? (thinking ? -3 : -1.5) : 0)

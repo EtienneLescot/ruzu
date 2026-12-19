@@ -429,6 +429,19 @@ export class RoutineScheduler {
         threadId,
         durationMs,
       });
+      try {
+        this.db.recordDiagnostic({
+          category: "routine",
+          level: "error",
+          name: isOnce ? "reminder_run" : routine.kind === "watcher" ? "watcher_run" : "routine_run",
+          durationMs,
+          threadId,
+          message: msg,
+          metadata: { routineId: id, routineName: routine.name, kind: routine.kind },
+        });
+      } catch {
+        // Non-fatal telemetry
+      }
       this.onActivity?.();
       this.onRoutinesChanged?.();
       return { found: true, silent: false, message: null, routine: updated, error: msg };
