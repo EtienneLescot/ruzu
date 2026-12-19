@@ -64,7 +64,8 @@ struct OnboardingView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                                 .foregroundStyle(RuzuTheme.textHi)
 
-                            if !urlInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("ruzu://") {
+                            if !urlInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("ruzu://")
+                                && PairingUriParser.parse(urlInput) == nil {
                                 SecureField("Jeton d'accès (optionnel sur Tailscale)", text: $tokenInput)
                                     .padding(12)
                                     .background(RuzuTheme.elevated)

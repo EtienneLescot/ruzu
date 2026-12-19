@@ -1,5 +1,8 @@
+import AVFoundation
 import PhotosUI
+import Speech
 import SwiftUI
+import UIKit
 
 struct ThreadView: View {
     @Bindable var viewModel: DotViewModel
@@ -7,6 +10,8 @@ struct ThreadView: View {
     @State private var speaker = VoiceSpeaker()
     @State private var draft = ""
     @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showVoicePermissionAlert = false
+    @State private var voicePermissionMessage = ""
 
     private let bg = RuzuTheme.bg
     private let surface = RuzuTheme.card
@@ -183,6 +188,27 @@ struct ThreadView: View {
             .sheet(isPresented: $viewModel.isSettingsOpen) {
                 SettingsSheet(viewModel: viewModel)
             }
+            .sheet(isPresented: $viewModel.isPermissionsOpen) {
+                PermissionsSheet(viewModel: viewModel)
+            }
+            .alert("Activer les notifications Ruzu ?", isPresented: $viewModel.showNotificationRationale) {
+                Button("Activer les notifications") {
+                    Task { await viewModel.acceptNotificationRationale() }
+                }
+                Button("Plus tard", role: .cancel) {
+                    viewModel.dismissNotificationRationale()
+                }
+            } message: {
+                Text("Reçois en temps réel les validations Sentinel (2FA, envoi d'emails), tes alertes de veille proactive et les demandes de prise de main du navigateur.")
+            }
+            .alert("Accès vocal requis", isPresented: $showVoicePermissionAlert) {
+                Button("Ouvrir les réglages iOS") {
+                    viewModel.permissions.openSystemSettings()
+                }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                Text(voicePermissionMessage)
+            }
             .alert("Information", isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
                 set: { if !$0 { viewModel.errorMessage = nil } }
@@ -190,6 +216,23 @@ struct ThreadView: View {
                 Button("OK", role: .cancel) { viewModel.errorMessage = nil }
             } message: {
                 Text(viewModel.errorMessage ?? "")
+            }
+            .onAppear {
+                consumePendingSharedText()
+            }
+            .onChange(of: viewModel.pendingSharedText) { _, _ in
+                consumePendingSharedText()
+            }
+            .onChange(of: speech.errorMessage) { _, err in
+                guard let err, !err.isEmpty else { return }
+                let lower = err.lowercased()
+                if lower.contains("refusée") || lower.contains("autorisation") {
+                    voicePermissionMessage = "\(err) Tu peux la réactiver dans les réglages iOS."
+                    showVoicePermissionAlert = true
+                } else {
+                    viewModel.errorMessage = err
+                }
+                speech.errorMessage = nil
             }
             .onChange(of: viewModel.lastSpokenTriggerMessage?.id) { _, _ in
                 guard viewModel.voiceAutoReadEnabled,
@@ -515,10 +558,7 @@ struct ThreadView: View {
                 }
 
                 Button {
-                    speaker.stop()
-                    speech.toggleRecording { text in
-                        draft = text
-                    }
+                    handleVoiceDictationTap()
                 } label: {
                     Image(systemName: speech.isRecording ? "mic.fill" : "mic")
                         .font(.title3)
@@ -584,6 +624,42 @@ struct ThreadView: View {
             .padding(.vertical, 8)
         }
         .background(surface.ignoresSafeArea(edges: .bottom))
+    }
+
+    private func consumePendingSharedText() {
+        guard let shared = viewModel.pendingSharedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !shared.isEmpty else {
+            return
+        }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft = shared
+        } else {
+            draft = "\(draft)\n\(shared)"
+        }
+        viewModel.pendingSharedText = nil
+    }
+
+    private func handleVoiceDictationTap() {
+        if speech.isRecording {
+            speech.stop()
+            return
+        }
+        if AVAudioApplication.shared.recordPermission == .denied {
+            voicePermissionMessage = "L'accès au microphone a été refusé. Active-le dans les réglages iOS pour dicter tes messages."
+            showVoicePermissionAlert = true
+            return
+        }
+        let speechStatus = SFSpeechRecognizer.authorizationStatus()
+        if speechStatus == .denied || speechStatus == .restricted {
+            voicePermissionMessage = "La reconnaissance vocale est désactivée pour Ruzu. Active-la dans les réglages iOS pour dicter tes messages."
+            showVoicePermissionAlert = true
+            return
+        }
+        speaker.stop()
+        speech.errorMessage = nil
+        speech.toggleRecording { text in
+            draft = text
+        }
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {

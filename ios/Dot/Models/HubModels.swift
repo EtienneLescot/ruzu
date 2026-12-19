@@ -3,10 +3,112 @@ import Foundation
 public struct PushStatus: Codable, Equatable, Sendable {
     public let apnsConfigured: Bool
     public let fcmConfigured: Bool
+    public let relayConfigured: Bool?
+    public let webPushConfigured: Bool?
+    public let registeredDevices: Int?
+    public let webSubscriptions: Int?
 
-    public init(apnsConfigured: Bool = false, fcmConfigured: Bool = false) {
+    enum CodingKeys: String, CodingKey {
+        case apnsConfigured
+        case fcmConfigured
+        case relayConfigured
+        case webPushConfigured
+        case registeredDevices
+        case webSubscriptions
+    }
+
+    public init(
+        apnsConfigured: Bool = false,
+        fcmConfigured: Bool = false,
+        relayConfigured: Bool? = nil,
+        webPushConfigured: Bool? = nil,
+        registeredDevices: Int? = nil,
+        webSubscriptions: Int? = nil
+    ) {
         self.apnsConfigured = apnsConfigured
         self.fcmConfigured = fcmConfigured
+        self.relayConfigured = relayConfigured
+        self.webPushConfigured = webPushConfigured
+        self.registeredDevices = registeredDevices
+        self.webSubscriptions = webSubscriptions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.apnsConfigured = try c.decodeIfPresent(Bool.self, forKey: .apnsConfigured) ?? false
+        self.fcmConfigured = try c.decodeIfPresent(Bool.self, forKey: .fcmConfigured) ?? false
+        self.relayConfigured = try c.decodeIfPresent(Bool.self, forKey: .relayConfigured)
+        self.webPushConfigured = try c.decodeIfPresent(Bool.self, forKey: .webPushConfigured)
+        self.registeredDevices = try c.decodeIfPresent(Int.self, forKey: .registeredDevices)
+        self.webSubscriptions = try c.decodeIfPresent(Int.self, forKey: .webSubscriptions)
+    }
+}
+
+public struct PushTestSentCounts: Codable, Equatable, Sendable {
+    public let fcm: Int
+    public let apns: Int
+    public let web: Int
+    public let telegram: Int
+    public let webhook: Int
+
+    enum CodingKeys: String, CodingKey {
+        case fcm, apns, web, telegram, webhook
+    }
+
+    public init(fcm: Int = 0, apns: Int = 0, web: Int = 0, telegram: Int = 0, webhook: Int = 0) {
+        self.fcm = fcm
+        self.apns = apns
+        self.web = web
+        self.telegram = telegram
+        self.webhook = webhook
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.fcm = try c.decodeIfPresent(Int.self, forKey: .fcm) ?? 0
+        self.apns = try c.decodeIfPresent(Int.self, forKey: .apns) ?? 0
+        self.web = try c.decodeIfPresent(Int.self, forKey: .web) ?? 0
+        self.telegram = try c.decodeIfPresent(Int.self, forKey: .telegram) ?? 0
+        self.webhook = try c.decodeIfPresent(Int.self, forKey: .webhook) ?? 0
+    }
+
+    public var total: Int { fcm + apns + web + telegram + webhook }
+}
+
+public struct PushTestResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let sent: PushTestSentCounts
+    public let relayConfigured: Bool
+    public let details: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, sent, relayConfigured, details
+    }
+
+    public init(
+        ok: Bool,
+        sent: PushTestSentCounts = PushTestSentCounts(),
+        relayConfigured: Bool = false,
+        details: String? = nil
+    ) {
+        self.ok = ok
+        self.sent = sent
+        self.relayConfigured = relayConfigured
+        self.details = details
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.sent = try c.decodeIfPresent(PushTestSentCounts.self, forKey: .sent) ?? PushTestSentCounts()
+        self.relayConfigured = try c.decodeIfPresent(Bool.self, forKey: .relayConfigured) ?? false
+        if let str = try? c.decodeIfPresent(String.self, forKey: .details) {
+            self.details = str
+        } else if let arr = try? c.decodeIfPresent([String].self, forKey: .details) {
+            self.details = arr.joined(separator: " · ")
+        } else {
+            self.details = nil
+        }
     }
 }
 
@@ -529,9 +631,16 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
     public let command: String
     public let installed: Bool
     public let description: String
+    public let installable: Bool
+    public let installing: Bool
+    public let packageName: String?
+    public let envKeyName: String?
+    public let hasCredentials: Bool
+    public let credentialHint: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, command, installed, description
+        case installable, installing, packageName, envKeyName, hasCredentials, credentialHint
     }
 
     public init(
@@ -539,13 +648,25 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
         name: String,
         command: String,
         installed: Bool,
-        description: String
+        description: String,
+        installable: Bool = false,
+        installing: Bool = false,
+        packageName: String? = nil,
+        envKeyName: String? = nil,
+        hasCredentials: Bool = false,
+        credentialHint: String? = nil
     ) {
         self.id = id
         self.name = name
         self.command = command
         self.installed = installed
         self.description = description
+        self.installable = installable
+        self.installing = installing
+        self.packageName = packageName
+        self.envKeyName = envKeyName
+        self.hasCredentials = hasCredentials
+        self.credentialHint = credentialHint
     }
 
     public init(from decoder: Decoder) throws {
@@ -555,6 +676,12 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
         self.command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
         self.installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? false
         self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.installable = try c.decodeIfPresent(Bool.self, forKey: .installable) ?? false
+        self.installing = try c.decodeIfPresent(Bool.self, forKey: .installing) ?? false
+        self.packageName = try c.decodeIfPresent(String.self, forKey: .packageName)
+        self.envKeyName = try c.decodeIfPresent(String.self, forKey: .envKeyName)
+        self.hasCredentials = try c.decodeIfPresent(Bool.self, forKey: .hasCredentials) ?? false
+        self.credentialHint = try c.decodeIfPresent(String.self, forKey: .credentialHint)
     }
 }
 
@@ -575,6 +702,404 @@ public struct SetActiveEngineResponse: Codable, Equatable, Sendable {
     public let ok: Bool
     public let active: String
     public let engines: [AcpEngineInfo]
+}
+
+public struct EngineCredentialsRequest: Encodable, Sendable {
+    public let apiKey: String
+
+    public init(apiKey: String) {
+        self.apiKey = apiKey
+    }
+}
+
+public struct EngineMutationResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let active: String?
+    public let engine: AcpEngineInfo?
+    public let engines: [AcpEngineInfo]?
+    public let credentialHint: String?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, active, engine, engines, credentialHint, error
+    }
+
+    public init(
+        ok: Bool,
+        active: String? = nil,
+        engine: AcpEngineInfo? = nil,
+        engines: [AcpEngineInfo]? = nil,
+        credentialHint: String? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.active = active
+        self.engine = engine
+        self.engines = engines
+        self.credentialHint = credentialHint
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.active = try c.decodeIfPresent(String.self, forKey: .active)
+        self.engine = try c.decodeIfPresent(AcpEngineInfo.self, forKey: .engine)
+        self.engines = try c.decodeIfPresent([AcpEngineInfo].self, forKey: .engines)
+        self.credentialHint = try c.decodeIfPresent(String.self, forKey: .credentialHint)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+// MARK: - Omnichannel External Channels (Telegram, Webhook / WhatsApp)
+
+public struct ExternalChannelView: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let displayName: String
+    public var enabled: Bool
+    public var forwardWatchers: Bool
+    public var forwardSentinel: Bool
+    public let botUsername: String?
+    public let pairedChatsCount: Int
+    public let paired: Bool
+    public let pairedChatLabel: String?
+    public var pairingCode: String?
+    public var pairingExpiresAt: Int64?
+    public let webhookUrl: String?
+    public let inboundPath: String?
+    public let lastActivityAt: Int64?
+    public let lastError: String?
+    public let createdAt: Int64
+    public let updatedAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, displayName, enabled
+        case forwardWatchers, forwardSentinel
+        case botUsername, pairedChatsCount, paired, pairedChatLabel
+        case pairingCode, pairingExpiresAt
+        case webhookUrl, inboundPath
+        case lastActivityAt, lastError
+        case createdAt, updatedAt
+        case config
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case display_name
+        case forward_watchers
+        case forward_sentinel
+        case ownerPaired
+        case ownerChatId
+        case pairedChatId
+        case last_activity_at
+        case last_error
+        case created_at
+        case updated_at
+    }
+
+    private struct ConfigFallback: Decodable, Sendable {
+        let botUsername: String?
+        let webhookUrl: String?
+        let inboundPath: String?
+        let pairedChatsCount: Int?
+        let paired: Bool?
+        let ownerPaired: Bool?
+        let pairedChatLabel: String?
+        let ownerChatId: String?
+        let pairingCode: String?
+        let pairingExpiresAt: Int64?
+
+        enum CodingKeys: String, CodingKey {
+            case botUsername, webhookUrl, inboundPath
+            case pairedChatsCount, paired, ownerPaired, pairedChatLabel, ownerChatId
+            case pairingCode, pairingExpiresAt
+        }
+    }
+
+    public init(
+        id: String,
+        kind: String,
+        displayName: String,
+        enabled: Bool = true,
+        forwardWatchers: Bool = true,
+        forwardSentinel: Bool = true,
+        botUsername: String? = nil,
+        pairedChatsCount: Int = 0,
+        paired: Bool? = nil,
+        pairedChatLabel: String? = nil,
+        pairingCode: String? = nil,
+        pairingExpiresAt: Int64? = nil,
+        webhookUrl: String? = nil,
+        inboundPath: String? = nil,
+        lastActivityAt: Int64? = nil,
+        lastError: String? = nil,
+        createdAt: Int64 = 0,
+        updatedAt: Int64 = 0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.displayName = displayName
+        self.enabled = enabled
+        self.forwardWatchers = forwardWatchers
+        self.forwardSentinel = forwardSentinel
+        self.botUsername = botUsername
+        self.pairedChatsCount = pairedChatsCount
+        self.paired = paired ?? (pairedChatsCount > 0)
+        self.pairedChatLabel = pairedChatLabel
+        self.pairingCode = pairingCode
+        self.pairingExpiresAt = pairingExpiresAt
+        self.webhookUrl = webhookUrl
+        self.inboundPath = inboundPath
+        self.lastActivityAt = lastActivityAt
+        self.lastError = lastError
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fb = try decoder.container(keyedBy: FallbackKeys.self)
+        let cfg = try? c.decodeIfPresent(ConfigFallback.self, forKey: .config)
+
+        self.id = try c.decode(String.self, forKey: .id)
+        self.kind = try c.decode(String.self, forKey: .kind)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+            ?? fb.decodeIfPresent(String.self, forKey: .display_name)
+            ?? self.kind.capitalized
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.forwardWatchers = try c.decodeIfPresent(Bool.self, forKey: .forwardWatchers)
+            ?? fb.decodeIfPresent(Bool.self, forKey: .forward_watchers)
+            ?? true
+        self.forwardSentinel = try c.decodeIfPresent(Bool.self, forKey: .forwardSentinel)
+            ?? fb.decodeIfPresent(Bool.self, forKey: .forward_sentinel)
+            ?? true
+        self.botUsername = try c.decodeIfPresent(String.self, forKey: .botUsername) ?? cfg?.botUsername
+        let count = try c.decodeIfPresent(Int.self, forKey: .pairedChatsCount)
+            ?? cfg?.pairedChatsCount
+            ?? 0
+        let topPaired = try c.decodeIfPresent(Bool.self, forKey: .paired)
+            ?? fb.decodeIfPresent(Bool.self, forKey: .ownerPaired)
+            ?? cfg?.paired
+            ?? cfg?.ownerPaired
+        let chatLabel = try c.decodeIfPresent(String.self, forKey: .pairedChatLabel)
+            ?? cfg?.pairedChatLabel
+            ?? fb.decodeIfPresent(String.self, forKey: .ownerChatId)
+            ?? fb.decodeIfPresent(String.self, forKey: .pairedChatId)
+            ?? cfg?.ownerChatId
+        self.pairedChatLabel = chatLabel
+        self.pairedChatsCount = count > 0 ? count : ((topPaired == true || (chatLabel != nil && !(chatLabel?.isEmpty ?? true))) ? 1 : 0)
+        self.paired = self.pairedChatsCount > 0 || (topPaired ?? false)
+        self.pairingCode = try c.decodeIfPresent(String.self, forKey: .pairingCode) ?? cfg?.pairingCode
+        self.pairingExpiresAt = try c.decodeIfPresent(Int64.self, forKey: .pairingExpiresAt) ?? cfg?.pairingExpiresAt
+        self.webhookUrl = try c.decodeIfPresent(String.self, forKey: .webhookUrl) ?? cfg?.webhookUrl
+        self.inboundPath = try c.decodeIfPresent(String.self, forKey: .inboundPath) ?? cfg?.inboundPath
+        self.lastActivityAt = try c.decodeIfPresent(Int64.self, forKey: .lastActivityAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .last_activity_at)
+        self.lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+            ?? fb.decodeIfPresent(String.self, forKey: .last_error)
+        self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .created_at)
+            ?? 0
+        self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt)
+            ?? fb.decodeIfPresent(Int64.self, forKey: .updated_at)
+            ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(displayName, forKey: .displayName)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(forwardWatchers, forKey: .forwardWatchers)
+        try c.encode(forwardSentinel, forKey: .forwardSentinel)
+        try c.encodeIfPresent(botUsername, forKey: .botUsername)
+        try c.encode(pairedChatsCount, forKey: .pairedChatsCount)
+        try c.encode(paired, forKey: .paired)
+        try c.encodeIfPresent(pairedChatLabel, forKey: .pairedChatLabel)
+        try c.encodeIfPresent(pairingCode, forKey: .pairingCode)
+        try c.encodeIfPresent(pairingExpiresAt, forKey: .pairingExpiresAt)
+        try c.encodeIfPresent(webhookUrl, forKey: .webhookUrl)
+        try c.encodeIfPresent(inboundPath, forKey: .inboundPath)
+        try c.encodeIfPresent(lastActivityAt, forKey: .lastActivityAt)
+        try c.encodeIfPresent(lastError, forKey: .lastError)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+    }
+}
+
+public struct ChannelsListResponse: Codable, Equatable, Sendable {
+    public let channels: [ExternalChannelView]
+
+    enum CodingKeys: String, CodingKey {
+        case channels
+    }
+
+    public init(channels: [ExternalChannelView]) {
+        self.channels = channels
+    }
+}
+
+public struct TelegramSetupRequest: Encodable, Sendable {
+    public let botToken: String
+    public var displayName: String?
+    public var forwardWatchers: Bool?
+    public var forwardSentinel: Bool?
+
+    public init(
+        botToken: String,
+        displayName: String? = nil,
+        forwardWatchers: Bool? = true,
+        forwardSentinel: Bool? = true
+    ) {
+        self.botToken = botToken
+        self.displayName = displayName
+        self.forwardWatchers = forwardWatchers
+        self.forwardSentinel = forwardSentinel
+    }
+}
+
+public struct TelegramSetupResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let channel: ExternalChannelView?
+    public let pairingCode: String?
+    public let pairingExpiresAt: Int64?
+    public let channels: [ExternalChannelView]?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, channel, pairingCode, pairingExpiresAt, channels, error
+    }
+
+    public init(
+        ok: Bool,
+        channel: ExternalChannelView? = nil,
+        pairingCode: String? = nil,
+        pairingExpiresAt: Int64? = nil,
+        channels: [ExternalChannelView]? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.channel = channel
+        self.pairingCode = pairingCode
+        self.pairingExpiresAt = pairingExpiresAt
+        self.channels = channels
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.channel = try c.decodeIfPresent(ExternalChannelView.self, forKey: .channel)
+        self.pairingCode = try c.decodeIfPresent(String.self, forKey: .pairingCode)
+        self.pairingExpiresAt = try c.decodeIfPresent(Int64.self, forKey: .pairingExpiresAt)
+        self.channels = try c.decodeIfPresent([ExternalChannelView].self, forKey: .channels)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+public struct WebhookSetupRequest: Encodable, Sendable {
+    public let displayName: String
+    public let webhookUrl: String
+    public var secret: String?
+    public var forwardWatchers: Bool?
+    public var forwardSentinel: Bool?
+
+    public init(
+        displayName: String,
+        webhookUrl: String,
+        secret: String? = nil,
+        forwardWatchers: Bool? = true,
+        forwardSentinel: Bool? = true
+    ) {
+        self.displayName = displayName
+        self.webhookUrl = webhookUrl
+        self.secret = secret
+        self.forwardWatchers = forwardWatchers
+        self.forwardSentinel = forwardSentinel
+    }
+}
+
+public struct WebhookSetupResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let channel: ExternalChannelView?
+    public let signingSecret: String?
+    public let inboundPath: String?
+    public let channels: [ExternalChannelView]?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, channel, signingSecret, inboundPath, channels, error
+    }
+
+    public init(
+        ok: Bool,
+        channel: ExternalChannelView? = nil,
+        signingSecret: String? = nil,
+        inboundPath: String? = nil,
+        channels: [ExternalChannelView]? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.channel = channel
+        self.signingSecret = signingSecret
+        self.inboundPath = inboundPath
+        self.channels = channels
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.channel = try c.decodeIfPresent(ExternalChannelView.self, forKey: .channel)
+        self.signingSecret = try c.decodeIfPresent(String.self, forKey: .signingSecret)
+        self.inboundPath = try c.decodeIfPresent(String.self, forKey: .inboundPath)
+        self.channels = try c.decodeIfPresent([ExternalChannelView].self, forKey: .channels)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+public struct ChannelPatchRequest: Encodable, Sendable {
+    public var enabled: Bool?
+    public var forwardWatchers: Bool?
+    public var forwardSentinel: Bool?
+
+    public init(enabled: Bool? = nil, forwardWatchers: Bool? = nil, forwardSentinel: Bool? = nil) {
+        self.enabled = enabled
+        self.forwardWatchers = forwardWatchers
+        self.forwardSentinel = forwardSentinel
+    }
+}
+
+public struct ChannelMutationResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let channel: ExternalChannelView?
+    public let channels: [ExternalChannelView]?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, channel, channels, error
+    }
+
+    public init(
+        ok: Bool,
+        channel: ExternalChannelView? = nil,
+        channels: [ExternalChannelView]? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.channel = channel
+        self.channels = channels
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.channel = try c.decodeIfPresent(ExternalChannelView.self, forKey: .channel)
+        self.channels = try c.decodeIfPresent([ExternalChannelView].self, forKey: .channels)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
 }
 
 public struct MemoryRecord: Codable, Equatable, Identifiable, Sendable {
@@ -654,6 +1179,7 @@ public enum WsEvent: Equatable, Sendable {
     case threadsUpdated(threads: [ThreadRecord])
     case artifactsUpdated(artifacts: [ArtifactRecord])
     case enginesUpdated(active: String, engines: [AcpEngineInfo])
+    case channelsUpdated(channels: [ExternalChannelView])
     case threadReset(threadId: String)
     case unknown(String)
 
@@ -767,6 +1293,9 @@ public enum WsEvent: Equatable, Sendable {
             guard let engines = decodeField("engines", as: [AcpEngineInfo].self) else { return .unknown(type) }
             let active = (dict["active"] as? String) ?? "agy"
             return .enginesUpdated(active: active, engines: engines)
+        case "channels:updated":
+            guard let channels = decodeField("channels", as: [ExternalChannelView].self) else { return .unknown(type) }
+            return .channelsUpdated(channels: channels)
         case "thread:reset":
             return .threadReset(threadId: eventThreadId)
         default:

@@ -1,9 +1,11 @@
 package com.agydots.dot.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,9 +21,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +41,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.AcpEngineInfo
 import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubConfig
+import com.agydots.dot.permissions.PermissionsSnapshot
+import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
@@ -57,15 +67,44 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.RuzuAccentSoft
+import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
 
 private val FALLBACK_ENGINES = listOf(
     AcpEngineInfo("agy", "AGY (Antigravity)", "agy", installed = true, description = "Moteur par défaut"),
-    AcpEngineInfo("claude", "Claude Code", "claude", installed = false, description = "Agent Anthropic ACP"),
-    AcpEngineInfo("codex", "Codex CLI", "codex", installed = false, description = "Agent OpenAI ACP"),
-    AcpEngineInfo("opencode", "OpenCode", "opencode", installed = false, description = "Agent open-source ACP")
+    AcpEngineInfo(
+        id = "claude",
+        name = "Claude Code",
+        command = "claude",
+        installed = false,
+        description = "Agent Anthropic ACP",
+        installable = true,
+        packageName = "@zed-industries/claude-code-acp",
+        envKeyName = "ANTHROPIC_API_KEY"
+    ),
+    AcpEngineInfo(
+        id = "codex",
+        name = "Codex CLI",
+        command = "codex",
+        installed = false,
+        description = "Agent OpenAI ACP",
+        installable = true,
+        packageName = "@zed-industries/codex-acp",
+        envKeyName = "OPENAI_API_KEY"
+    ),
+    AcpEngineInfo(
+        id = "opencode",
+        name = "OpenCode",
+        command = "opencode",
+        installed = false,
+        description = "Agent open-source ACP",
+        installable = true,
+        packageName = "opencode-ai",
+        envKeyName = "OPENROUTER_API_KEY"
+    )
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,8 +116,16 @@ fun SettingsSheet(
     engines: List<AcpEngineInfo>,
     activeEngineId: String,
     isSwitchingEngine: Boolean,
+    installingEngineId: String?,
+    isSavingEngineCredentials: Boolean,
     engineStatusMessage: String?,
+    permissionsSnapshot: PermissionsSnapshot?,
+    focusEngines: Boolean = false,
+    onOpenPermissions: () -> Unit,
     onSelectEngine: (String) -> Unit,
+    onInstallEngine: (String) -> Unit,
+    onSaveEngineCredentials: (engineId: String, apiKey: String) -> Unit,
+    onDeleteEngineCredentials: (engineId: String) -> Unit,
     onDismiss: () -> Unit,
     onTest: (serverUrl: String, authToken: String) -> Unit,
     onSave: (serverUrl: String, authToken: String) -> Unit,
@@ -115,13 +162,84 @@ fun SettingsSheet(
                 color = RuzuTextHi
             )
 
-            // ---- Multi-ACP Agent Engine Selector ----
+            // ---- Native Permissions & App Links Entry Card ----
+            val activePerms = permissionsSnapshot?.activeCount ?: 0
+            val totalPerms = permissionsSnapshot?.totalTracked ?: 5
+            val allPermsActive = permissionsSnapshot != null && activePerms >= totalPerms
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (allPermsActive) DotEmerald.copy(alpha = 0.45f) else DotBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenPermissions)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = if (allPermsActive) DotEmerald else DotAmber,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Autorisations & Liens natifs",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Text(
+                            "Notifications E2EE, micro, biométrie, ruzu.me & test push",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = if (allPermsActive) RuzuPositiveTint else RuzuAccentSoft,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            "$activePerms/$totalPerms actives",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (allPermsActive) DotEmerald else DotAmber,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = DotBorder)
+
+            // ---- Multi-ACP Agent Engine Selector + Installer & API Keys ----
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = DotEmerald,
+                        tint = if (focusEngines) DotAmber else DotEmerald,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -132,7 +250,7 @@ fun SettingsSheet(
                         color = RuzuTextHi,
                         modifier = Modifier.weight(1f)
                     )
-                    if (isSwitchingEngine) {
+                    if (isSwitchingEngine || isSavingEngineCredentials) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
@@ -141,114 +259,25 @@ fun SettingsSheet(
                     }
                 }
                 Text(
-                    "Choisis le moteur d'intelligence exécuté sur ta VM. Tes connecteurs, mémoire et Sentinel restent partagés.",
+                    "Installe et configure Claude Code, Codex ou OpenCode sur ta VM. Clés API chiffrées en AES-256-GCM.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DotTextMuted
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     effectiveEngines.forEach { engine ->
-                        val isActive = engine.id == activeEngineId
-                        val isSelectable = engine.installed || engine.id == "agy"
-                        val canTap = !isSwitchingEngine && isSelectable && !isActive
-                        Surface(
-                            color = DotSurfaceVariant,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                width = if (isActive) 1.5.dp else 1.dp,
-                                color = if (isActive) DotEmerald else DotBorder
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = canTap) { onSelectEngine(engine.id) }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = engine.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isSelectable || isActive) RuzuTextHi else DotTextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (engine.description.isNotBlank()) {
-                                        Text(
-                                            text = engine.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = DotTextMuted,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                when {
-                                    isActive -> {
-                                        Surface(
-                                            color = RuzuPositiveTint,
-                                            shape = RoundedCornerShape(999.dp),
-                                            border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.5f))
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.CheckCircle,
-                                                    contentDescription = null,
-                                                    tint = DotEmerald,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    "Actif",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = DotEmerald
-                                                )
-                                            }
-                                        }
-                                    }
-                                    isSelectable -> {
-                                        Surface(
-                                            color = DotSurface,
-                                            shape = RoundedCornerShape(999.dp),
-                                            border = BorderStroke(1.dp, DotBorder)
-                                        ) {
-                                            Text(
-                                                if (engine.installed) "Installé" else "Par défaut",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Medium,
-                                                color = RuzuTextHi,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                    else -> {
-                                        Surface(
-                                            color = DotSurface,
-                                            shape = RoundedCornerShape(999.dp)
-                                        ) {
-                                            Text(
-                                                "Non installé",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = DotTextMuted,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        EngineOptionCard(
+                            engine = engine,
+                            isActive = engine.id == activeEngineId,
+                            isSwitching = isSwitchingEngine,
+                            isInstalling = engine.installing || installingEngineId == engine.id,
+                            isAnyInstalling = installingEngineId != null,
+                            isSavingCredentials = isSavingEngineCredentials,
+                            onSelect = { onSelectEngine(engine.id) },
+                            onInstall = { onInstallEngine(engine.id) },
+                            onSaveCredentials = { key -> onSaveEngineCredentials(engine.id, key) },
+                            onDeleteCredentials = { onDeleteEngineCredentials(engine.id) }
+                        )
                     }
                 }
 
@@ -302,7 +331,7 @@ fun SettingsSheet(
             )
 
             if (health != null) {
-                val pushActive = health.push.fcmConfigured || health.push.apnsConfigured
+                val pushActive = health.push.fcmConfigured || health.push.apnsConfigured || health.push.relayConfigured
                 Surface(
                     color = DotSurfaceVariant,
                     shape = RoundedCornerShape(12.dp),
@@ -321,10 +350,10 @@ fun SettingsSheet(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (pushActive) {
-                                "Notifications push temps réel actives"
-                            } else {
-                                "Notifications push : actives dès que l'app est ouverte"
+                            text = when {
+                                health.push.relayConfigured -> "Push temps réel E2EE actif (relais push.ruzu.me)"
+                                pushActive -> "Notifications push temps réel actives"
+                                else -> "Notifications push : actives dès que l'app est ouverte"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (pushActive) DotEmerald else DotTextMuted
@@ -394,6 +423,305 @@ fun SettingsSheet(
             }
 
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun EngineOptionCard(
+    engine: AcpEngineInfo,
+    isActive: Boolean,
+    isSwitching: Boolean,
+    isInstalling: Boolean,
+    isAnyInstalling: Boolean,
+    isSavingCredentials: Boolean,
+    onSelect: () -> Unit,
+    onInstall: () -> Unit,
+    onSaveCredentials: (String) -> Unit,
+    onDeleteCredentials: () -> Unit
+) {
+    var showApiKeyForm by remember(engine.id) { mutableStateOf(false) }
+    var apiKeyInput by remember(engine.id) { mutableStateOf("") }
+
+    val isSelectable = engine.installed || engine.id == "agy"
+    val canTap = !isSwitching && !isInstalling && isSelectable && !isActive
+    val supportsApiKey = engine.envKeyName != null || engine.id != "agy"
+
+    Surface(
+        color = DotSurfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = if (isActive) 1.5.dp else 1.dp,
+            color = if (isActive) DotEmerald else DotBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = canTap, onClick = onSelect)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = engine.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isSelectable || isActive) RuzuTextHi else DotTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (engine.hasCredentials) {
+                            Surface(
+                                color = RuzuPositiveTint,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = engine.credentialHint?.let { "Clé · $it" } ?: "Clé API ✓",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DotEmerald,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (engine.description.isNotBlank()) {
+                        Text(
+                            text = engine.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                when {
+                    isActive -> {
+                        Surface(
+                            color = RuzuPositiveTint,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = DotEmerald,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "Actif",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DotEmerald
+                                )
+                            }
+                        }
+                    }
+                    isInstalling -> {
+                        Surface(
+                            color = RuzuAccentSoft,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = DotAmber
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    "Installation…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DotAmber
+                                )
+                            }
+                        }
+                    }
+                    isSelectable -> {
+                        Surface(
+                            color = DotSurface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, DotBorder)
+                        ) {
+                            Text(
+                                if (engine.installed) "Installé" else "Par défaut",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = RuzuTextHi,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            color = DotSurface,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                "Non installé",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DotTextMuted,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            val showInstallButton = !engine.installed && engine.installable
+            if (showInstallButton || supportsApiKey) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (showInstallButton) {
+                        Button(
+                            onClick = onInstall,
+                            enabled = !isAnyInstalling && !isInstalling,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DotEmerald,
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurface,
+                                disabledContentColor = DotTextMuted
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isInstalling) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = DotTextMuted
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Installation…", style = MaterialTheme.typography.labelMedium)
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text("Installer", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    if (supportsApiKey) {
+                        OutlinedButton(
+                            onClick = { showApiKeyForm = !showApiKeyForm },
+                            enabled = !isSavingCredentials,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                            border = BorderStroke(
+                                1.dp,
+                                if (engine.hasCredentials) DotEmerald.copy(alpha = 0.55f) else DotBorder
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = if (showInstallButton) Modifier.weight(1f) else Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = if (engine.hasCredentials) DotEmerald else DotTextMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (engine.hasCredentials) "Clé API · Modifier" else "Clé API",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showApiKeyForm) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text(engine.envKeyName ?: "Clé API") },
+                        placeholder = { Text("Colle ta clé API (chiffrée sur ta VM)", color = DotTextMuted) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
+                                if (apiKeyInput.isNotBlank()) {
+                                    onSaveCredentials(apiKeyInput.trim())
+                                    apiKeyInput = ""
+                                    showApiKeyForm = false
+                                }
+                            },
+                            enabled = apiKeyInput.isNotBlank() && !isSavingCredentials,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RuzuTextHi,
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurface,
+                                disabledContentColor = DotTextMuted
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Enregistrer la clé", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (engine.hasCredentials) {
+                            TextButton(
+                                onClick = {
+                                    onDeleteCredentials()
+                                    showApiKeyForm = false
+                                },
+                                enabled = !isSavingCredentials
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Supprimer la clé",
+                                    tint = DotError,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Purger", color = DotError, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

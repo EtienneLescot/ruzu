@@ -3,7 +3,6 @@ package com.agydots.dot
 import android.Manifest
 import android.content.ClipData
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +14,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -22,10 +27,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.agydots.dot.data.DeepLinkRouter
+import com.agydots.dot.data.RuzuDestination
 import com.agydots.dot.notifications.DotNotifications
+import com.agydots.dot.permissions.PermissionsManager
 import com.agydots.dot.ui.DotViewModel
 import com.agydots.dot.ui.VoiceSpeaker
 import com.agydots.dot.ui.screens.ExtensionsSheet
@@ -33,11 +44,19 @@ import com.agydots.dot.ui.screens.LiveBrowserDialog
 import com.agydots.dot.ui.screens.MemoryActivitySheet
 import com.agydots.dot.ui.screens.MobileWebLoginDialog
 import com.agydots.dot.ui.screens.OnboardingScreen
+import com.agydots.dot.ui.screens.PermissionsSheet
 import com.agydots.dot.ui.screens.RoutinesSheet
 import com.agydots.dot.ui.screens.SettingsSheet
 import com.agydots.dot.ui.screens.ThreadScreen
 import com.agydots.dot.ui.screens.ThreadsSheet
 import com.agydots.dot.ui.screens.VaultApprovalDialog
+import com.agydots.dot.ui.theme.DotEmerald
+import com.agydots.dot.ui.theme.DotSurface
+import com.agydots.dot.ui.theme.DotText
+import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.RuzuOnInk
+import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.ui.theme.RuzuTheme
 import com.agydots.dot.vault.BiometricHelper
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -48,10 +67,6 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
     private val viewModel: DotViewModel by viewModels()
     private lateinit var voiceSpeaker: VoiceSpeaker
-
-    private val notificationPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* optional permission */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,7 +82,28 @@ class MainActivity : FragmentActivity() {
                 val state by viewModel.uiState.collectAsState()
                 val speakingMessageId by voiceSpeaker.speakingMessageId.collectAsState()
                 val scope = rememberCoroutineScope()
+                val lifecycleOwner = LocalLifecycleOwner.current
                 var draftText by remember { mutableStateOf("") }
+                var permissionsSnapshot by remember {
+                    mutableStateOf(PermissionsManager.inspect(this@MainActivity, this@MainActivity))
+                }
+                var showNotificationRationale by remember { mutableStateOf(false) }
+                var showMicRationale by remember { mutableStateOf(false) }
+                var launchVoiceAfterMicGrant by remember { mutableStateOf(false) }
+
+                fun refreshPermissionsSnapshot() {
+                    permissionsSnapshot = PermissionsManager.inspect(this@MainActivity, this@MainActivity)
+                }
+
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            refreshPermissionsSnapshot()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
 
                 val imagePicker = rememberLauncherForActivityResult(
                     ActivityResultContracts.PickVisualMedia()
@@ -85,6 +121,54 @@ class MainActivity : FragmentActivity() {
                             draftText = if (draftText.isBlank()) spoken else "$draftText $spoken"
                         }
                     }
+                }
+
+                fun startVoiceRecognition() {
+                    voiceSpeaker.stop()
+                    val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Parle à Ruzu…")
+                    }
+                    runCatching { voiceLauncher.launch(speechIntent) }
+                }
+
+                val notificationPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    refreshPermissionsSnapshot()
+                    if (granted) {
+                        viewModel.refreshPushRegistration()
+                    }
+                }
+
+                val micPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    refreshPermissionsSnapshot()
+                    val shouldLaunchVoice = launchVoiceAfterMicGrant
+                    launchVoiceAfterMicGrant = false
+                    if (granted && shouldLaunchVoice) {
+                        startVoiceRecognition()
+                    }
+                }
+
+                fun requestNotificationsPermission() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        PermissionsManager.markNotificationRequested(this@MainActivity)
+                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        PermissionsManager.openNotificationSettings(this@MainActivity)
+                    }
+                }
+
+                fun requestMicrophonePermission(launchVoiceOnGrant: Boolean) {
+                    launchVoiceAfterMicGrant = launchVoiceOnGrant
+                    PermissionsManager.markMicrophoneRequested(this@MainActivity)
+                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
 
                 LaunchedEffect(state.pendingSharedText) {
@@ -122,9 +206,14 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                // Contextual pre-permission rationale dialog ONLY once after pairing a real VM (never Onboarding or Demo)
                 LaunchedEffect(state.config.isConfigured, state.config.isDemoMode) {
-                    if (state.config.isConfigured && !state.config.isDemoMode) {
-                        maybeRequestNotificationsPermission()
+                    refreshPermissionsSnapshot()
+                    if (state.config.isConfigured &&
+                        !state.config.isDemoMode &&
+                        PermissionsManager.shouldShowNotificationPrePrompt(this@MainActivity)
+                    ) {
+                        showNotificationRationale = true
                     }
                 }
 
@@ -160,16 +249,12 @@ class MainActivity : FragmentActivity() {
                             )
                         },
                         onVoiceInput = {
-                            voiceSpeaker.stop()
-                            val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(
-                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                )
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Parle à Ruzu…")
+                            refreshPermissionsSnapshot()
+                            if (PermissionsManager.isMicrophoneGranted(this@MainActivity)) {
+                                startVoiceRecognition()
+                            } else {
+                                showMicRationale = true
                             }
-                            runCatching { voiceLauncher.launch(speechIntent) }
                         },
                         onToggleAutoRead = {
                             if (state.autoReadAloud) {
@@ -188,9 +273,109 @@ class MainActivity : FragmentActivity() {
                         onOpenExtensions = { viewModel.setExtensionsOpen(true) },
                         onOpenMemoryActivity = { viewModel.setMemoryActivityOpen(true) },
                         onOpenRoutines = { viewModel.setRoutinesOpen(true) },
-                        onOpenSettings = { viewModel.setSettingsOpen(true) },
+                        onOpenSettings = {
+                            refreshPermissionsSnapshot()
+                            viewModel.setSettingsOpen(true)
+                        },
                         onExitDemoToConnect = viewModel::exitToOnboarding,
                         onClearError = viewModel::clearError
+                    )
+                }
+
+                if (showNotificationRationale) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            PermissionsManager.markNotificationPrePromptShown(this@MainActivity)
+                            showNotificationRationale = false
+                        },
+                        containerColor = DotSurface,
+                        titleContentColor = RuzuTextHi,
+                        textContentColor = DotTextMuted,
+                        title = {
+                            KeepDarkSystemBars()
+                            Text("Activer les notifications Ruzu", fontWeight = FontWeight.SemiBold)
+                        },
+                        text = {
+                            Text(
+                                "Reçois en temps réel les alertes de veille emails, les validations Sentinel (envoi d'email, 2FA) et tes briefs — chiffrés de bout en bout entre ta VM et ce téléphone."
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showNotificationRationale = false
+                                    requestNotificationsPermission()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DotEmerald,
+                                    contentColor = RuzuOnInk
+                                )
+                            ) {
+                                Text("Activer les notifications", fontWeight = FontWeight.SemiBold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    PermissionsManager.markNotificationPrePromptShown(this@MainActivity)
+                                    showNotificationRationale = false
+                                }
+                            ) {
+                                Text("Plus tard", color = DotText)
+                            }
+                        }
+                    )
+                }
+
+                if (showMicRationale) {
+                    val micPermanentlyDenied = PermissionsManager.isMicrophonePermanentlyDenied(
+                        this@MainActivity,
+                        this@MainActivity
+                    )
+                    AlertDialog(
+                        onDismissRequest = { showMicRationale = false },
+                        containerColor = DotSurface,
+                        titleContentColor = RuzuTextHi,
+                        textContentColor = DotTextMuted,
+                        title = {
+                            KeepDarkSystemBars()
+                            Text("Dictée vocale Ruzu", fontWeight = FontWeight.SemiBold)
+                        },
+                        text = {
+                            Text(
+                                if (micPermanentlyDenied) {
+                                    "L'accès au microphone a été refusé dans Android. Ouvre les réglages de l'application pour autoriser la dictée vocale."
+                                } else {
+                                    "Autorise le microphone pour dicter tes demandes à voix haute directement dans le fil Ruzu."
+                                }
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showMicRationale = false
+                                    if (micPermanentlyDenied) {
+                                        PermissionsManager.openAppDetailsSettings(this@MainActivity)
+                                    } else {
+                                        requestMicrophonePermission(launchVoiceOnGrant = true)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DotEmerald,
+                                    contentColor = RuzuOnInk
+                                )
+                            ) {
+                                Text(
+                                    if (micPermanentlyDenied) "Ouvrir Réglages" else "Autoriser le micro",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showMicRationale = false }) {
+                                Text("Annuler", color = DotText)
+                            }
+                        }
                     )
                 }
 
@@ -246,11 +431,19 @@ class MainActivity : FragmentActivity() {
                         emailPresets = state.emailPresets,
                         remoteMcpPresets = state.remoteMcpPresets,
                         isBusyConnector = state.isBusyConnector,
+                        externalChannels = state.externalChannels,
+                        isBusyChannel = state.isBusyChannel,
+                        lastCreatedWebhookSecret = state.lastCreatedWebhookSecret,
                         gpmConfig = state.gpmConfig,
                         isActivatingGpm = state.isConnectingGoogle,
                         connectedSites = state.connectedSites,
                         statusMessage = state.extensionStatusMessage,
                         onDismiss = { viewModel.setExtensionsOpen(false) },
+                        onSetupTelegram = viewModel::setupTelegramChannel,
+                        onRegenerateTelegramPairingCode = viewModel::regenerateTelegramPairingCode,
+                        onSetupWebhook = viewModel::setupWebhookChannel,
+                        onUpdateChannel = viewModel::updateChannel,
+                        onDeleteChannel = viewModel::deleteChannel,
                         onStartGoogleOAuth = viewModel::startGoogleConnector,
                         onConfigureEmailImap = viewModel::configureEmailImap,
                         onAddRemoteMcp = viewModel::addRemoteMcpConnector,
@@ -341,6 +534,7 @@ class MainActivity : FragmentActivity() {
                         activityLog = state.activityLog,
                         artifacts = state.artifacts,
                         downloadingArtifactId = state.downloadingArtifactId,
+                        initialTab = state.memoryInitialTab,
                         onDismiss = { viewModel.setMemoryActivityOpen(false) },
                         onAddMemory = viewModel::addMemory,
                         onDeleteMemory = viewModel::deleteMemory,
@@ -370,8 +564,20 @@ class MainActivity : FragmentActivity() {
                         engines = state.engines,
                         activeEngineId = state.activeEngineId,
                         isSwitchingEngine = state.isSwitchingEngine,
+                        installingEngineId = state.installingEngineId,
+                        isSavingEngineCredentials = state.isSavingEngineCredentials,
                         engineStatusMessage = state.engineStatusMessage,
+                        permissionsSnapshot = permissionsSnapshot,
+                        focusEngines = state.settingsFocusEngines,
+                        onOpenPermissions = {
+                            refreshPermissionsSnapshot()
+                            viewModel.setSettingsOpen(false)
+                            viewModel.setPermissionsOpen(true)
+                        },
                         onSelectEngine = viewModel::selectEngine,
+                        onInstallEngine = viewModel::installEngine,
+                        onSaveEngineCredentials = viewModel::saveEngineCredentials,
+                        onDeleteEngineCredentials = viewModel::deleteEngineCredentials,
                         onDismiss = { viewModel.setSettingsOpen(false) },
                         onTest = viewModel::testConnection,
                         onSave = viewModel::saveSettings,
@@ -388,6 +594,22 @@ class MainActivity : FragmentActivity() {
                             viewModel.setSettingsOpen(false)
                             viewModel.openGoogleSignInInLiveBrowser()
                         }
+                    )
+                }
+
+                if (state.isPermissionsOpen) {
+                    PermissionsSheet(
+                        snapshot = permissionsSnapshot,
+                        isSendingTestPush = state.isSendingTestPush,
+                        pushTestStatus = state.pushTestStatus,
+                        onDismiss = { viewModel.setPermissionsOpen(false) },
+                        onRequestNotifications = ::requestNotificationsPermission,
+                        onOpenNotificationSettings = { PermissionsManager.openNotificationSettings(this@MainActivity) },
+                        onRequestMicrophone = { requestMicrophonePermission(launchVoiceOnGrant = false) },
+                        onOpenAppDetailsSettings = { PermissionsManager.openAppDetailsSettings(this@MainActivity) },
+                        onOpenBiometricSettings = { PermissionsManager.openBiometricSettings(this@MainActivity) },
+                        onOpenAppLinksSettings = { PermissionsManager.openAppLinksSettings(this@MainActivity) },
+                        onSendTestPush = viewModel::sendTestPush
                     )
                 }
             }
@@ -414,11 +636,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND) {
+        if (intent == null) return
+
+        if (intent.action == Intent.ACTION_SEND) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
             val combinedText = when {
@@ -438,18 +663,42 @@ class MainActivity : FragmentActivity() {
                 return
             }
         }
-        val data = intent?.data
-        val dataUri = intent?.dataString
-        if (data != null && data.scheme.equals("ruzu", ignoreCase = true) && data.host.equals("oauth-callback", ignoreCase = true)) {
-            viewModel.handleOAuthCallbackUri(data)
+
+        val notificationDeepLink = intent.getStringExtra(DotNotifications.EXTRA_DEEP_LINK)?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: intent.getStringExtra("deepLink")?.trim()?.takeIf { it.isNotEmpty() }
+        if (notificationDeepLink != null) {
+            DeepLinkRouter.parse(notificationDeepLink)?.let { dest ->
+                viewModel.handleDeepLink(dest)
+                return
+            }
+        }
+
+        val dataUri = intent.dataString?.trim()
+        if (!dataUri.isNullOrBlank()) {
+            val destination = DeepLinkRouter.parse(dataUri)
+            if (destination != null) {
+                viewModel.handleDeepLink(destination)
+                return
+            }
+        }
+
+        val fcmApprovalId = intent.getStringExtra("approvalId")?.trim()
+        if (!fcmApprovalId.isNullOrBlank()) {
+            viewModel.handleDeepLink(RuzuDestination.Approval(fcmApprovalId))
             return
         }
-        if (!dataUri.isNullOrBlank() && dataUri.startsWith("ruzu://", ignoreCase = true)) {
-            viewModel.pairFromQrPayload(dataUri)
+
+        val fcmThreadId = intent.getStringExtra("threadId")?.trim()
+        if (!fcmThreadId.isNullOrBlank()) {
+            viewModel.handleDeepLink(RuzuDestination.Thread(fcmThreadId))
             return
         }
-        if (intent?.getBooleanExtra(DotNotifications.EXTRA_OPEN_BROWSER, false) == true) {
-            viewModel.setLiveBrowserOpen(true)
+
+        if (intent.getBooleanExtra(DotNotifications.EXTRA_OPEN_BROWSER, false) ||
+            intent.getStringExtra("type") == "takeover"
+        ) {
+            viewModel.handleDeepLink(RuzuDestination.LiveBrowser)
         }
     }
 
@@ -470,17 +719,5 @@ class MainActivity : FragmentActivity() {
                 val msg = err.localizedMessage ?: "Scanner QR indisponible — utilise « Entrer l'URL de ma VM »."
                 viewModel.pairFromQrPayload("invalid:$msg")
             }
-    }
-
-    private fun maybeRequestNotificationsPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
     }
 }

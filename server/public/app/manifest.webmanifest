@@ -1,0 +1,21 @@
+{
+  "name": "Ruzu",
+  "short_name": "Ruzu",
+  "description": "Compagnon Web Souverain · Assistant autonome sur ta VM personnelle",
+  "id": "/app/",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101A12",
+  "theme_color": "#101A12",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "/app/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

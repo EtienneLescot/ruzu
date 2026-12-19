@@ -1,0 +1,29 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "TEAMID.me.ruzu.app"
+        ],
+        "components": [
+          {
+            "/": "/pair",
+            "comment": "Ruzu VM QR pairing"
+          },
+          {
+            "/": "/open/*",
+            "comment": "Ruzu deep links (threads, approvals, browser, routines, settings, permissions)"
+          },
+          {
+            "/": "/oauth-callback",
+            "comment": "Ruzu OAuth callback"
+          },
+          {
+            "/": "/share",
+            "comment": "Ruzu share sheet"
+          }
+        ]
+      }
+    ]
+  }
+}

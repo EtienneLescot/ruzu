@@ -1,18 +1,42 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http2 from "node:http2";
-import type { HubDatabase } from "./db.js";
+import { assertPublicHttpUrl } from "./connectors/web-fetch.js";
+import type { HubDatabase, PushTokenRecord, WebPushSubscriptionRecord } from "./db.js";
+
+export type PushChannel = "sentinel" | "watchers" | "routines";
 
 export interface PushStatus {
   apnsConfigured: boolean;
   fcmConfigured: boolean;
-  relayConfigured?: boolean;
+  relayConfigured: boolean;
+  webPushConfigured: boolean;
+  registeredDevices?: number;
+  webSubscriptions?: number;
 }
 
 export interface PushPayload {
   title: string;
   body: string;
+  type?: string;
+  channel?: PushChannel;
+  deepLink?: string;
+  threadId?: string;
+  approvalId?: string;
   data?: Record<string, unknown>;
+}
+
+export interface PushDeliverySummary {
+  fcm: number;
+  apns: number;
+  web: number;
+  details: string[];
+}
+
+export interface SendPushOptions {
+  fetchImpl?: typeof fetch;
+  assertEndpointUrl?: (rawUrl: string) => Promise<URL>;
+  relayUrlOverride?: string | null;
 }
 
 interface ApnsConfig {
@@ -30,9 +54,20 @@ interface ServiceAccountJson {
   token_uri?: string;
 }
 
-function base64UrlEncode(input: Buffer | string): string {
-  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : input;
+export interface VapidKeyMaterial {
+  publicKey: string;
+  privateKey: crypto.KeyObject;
+}
+
+function base64UrlEncode(input: Buffer | Uint8Array | string): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
   return buf.toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+export function base64UrlDecode(input: string): Buffer {
+  const normalized = input.trim().replace(/-/g, "+").replace(/_/g, "/");
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  return Buffer.from(normalized + "=".repeat(padLen), "base64");
 }
 
 function readSecretInput(inlineValue: string | undefined, filePath: string | undefined): string | null {
@@ -90,6 +125,9 @@ export function sealPushPayload(
   payload: PushPayload
 ): { ivB64: string; ciphertextB64: string } {
   const key = Buffer.from(pushE2eKeyB64, "base64");
+  if (key.length !== 32) {
+    throw new Error("pushE2eKey must be 32 bytes (AES-256)");
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
@@ -100,14 +138,198 @@ export function sealPushPayload(
   };
 }
 
-export function getPushStatus(): PushStatus {
+export function getPushStatus(db?: HubDatabase): PushStatus {
   const relayConfigured = getPushRelayUrl() !== null;
-  return {
+  const status: PushStatus = {
     apnsConfigured: loadApnsConfig() !== null,
     fcmConfigured: loadFcmConfig() !== null,
-    ...(relayConfigured ? { relayConfigured: true } : {}),
+    relayConfigured,
+    webPushConfigured: true,
   };
+  if (db) {
+    status.registeredDevices = db.listPushTokenRecords().length;
+    status.webSubscriptions = db.listWebPushSubscriptions().length;
+  }
+  return status;
 }
+
+// ---- Sovereign Web Push (VAPID P-256 RFC 8292 + Message Encryption RFC 8291 aes128gcm) ----
+
+export async function assertSafeWebPushEndpoint(rawUrl: string): Promise<URL> {
+  const parsed = await assertPublicHttpUrl(rawUrl);
+  if (parsed.protocol !== "https:") {
+    throw new Error("Web Push endpoint must use https://.");
+  }
+  return parsed;
+}
+
+export function validateWebPushKeys(p256dh: string, auth: string): {
+  uaPublicBytes: Buffer;
+  authSecret: Buffer;
+} {
+  const uaPublicBytes = base64UrlDecode(p256dh);
+  if (uaPublicBytes.length !== 65 || uaPublicBytes[0] !== 0x04) {
+    throw new Error("Invalid Web Push p256dh public key (expected 65-byte uncompressed P-256 point).");
+  }
+  const authSecret = base64UrlDecode(auth);
+  if (authSecret.length !== 16) {
+    throw new Error("Invalid Web Push auth secret (expected 16 bytes).");
+  }
+  return { uaPublicBytes, authSecret };
+}
+
+export function getOrCreateVapidKeys(db: HubDatabase): VapidKeyMaterial {
+  const storedPub = db.getMeta("vapid_public_key");
+  const storedPriv = db.getMeta("vapid_private_jwk");
+  if (storedPub && storedPriv) {
+    try {
+      const jwk = JSON.parse(storedPriv) as crypto.JsonWebKey;
+      const privateKey = crypto.createPrivateKey({ key: jwk, format: "jwk" });
+      const pubBytes = base64UrlDecode(storedPub);
+      if (pubBytes.length === 65 && pubBytes[0] === 0x04) {
+        return { publicKey: storedPub, privateKey };
+      }
+    } catch {
+      // Fall through to regenerate clean keypair
+    }
+  }
+
+  const { privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const jwk = privateKey.export({ format: "jwk" }) as crypto.JsonWebKey;
+  if (!jwk.x || !jwk.y || !jwk.d) {
+    throw new Error("Failed to export generated VAPID P-256 JWK.");
+  }
+  const xBytes = base64UrlDecode(jwk.x);
+  const yBytes = base64UrlDecode(jwk.y);
+  const rawUncompressed = Buffer.concat([Buffer.from([0x04]), xBytes, yBytes]);
+  const publicKey = base64UrlEncode(rawUncompressed);
+
+  db.setMeta("vapid_public_key", publicKey);
+  db.setMeta("vapid_private_jwk", JSON.stringify(jwk));
+  return { publicKey, privateKey };
+}
+
+export function createVapidJwt(
+  privateKey: crypto.KeyObject,
+  audienceOrigin: string,
+  subject = process.env.RUZU_VAPID_SUBJECT?.trim() || "mailto:push@ruzu.me",
+  nowSec?: number
+): string {
+  const iat = nowSec ?? Math.floor(Date.now() / 1000);
+  const exp = iat + 12 * 3600;
+  const header = base64UrlEncode(JSON.stringify({ typ: "JWT", alg: "ES256" }));
+  const claims = base64UrlEncode(JSON.stringify({ aud: audienceOrigin, exp, sub: subject }));
+  const signingInput = `${header}.${claims}`;
+  const signature = crypto.sign("sha256", Buffer.from(signingInput, "utf8"), {
+    key: privateKey,
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${signingInput}.${base64UrlEncode(signature)}`;
+}
+
+/**
+ * RFC 8291 + RFC 8188 `aes128gcm` Web Push content encryption using only Node built-in `node:crypto`.
+ */
+export function encryptWebPushPayload(
+  subscription: { p256dh: string; auth: string },
+  plaintext: Buffer | string
+): Buffer {
+  const { uaPublicBytes, authSecret } = validateWebPushKeys(subscription.p256dh, subscription.auth);
+  const plaintextBuf = typeof plaintext === "string" ? Buffer.from(plaintext, "utf8") : plaintext;
+
+  // Ephemeral application server ECDH P-256 keypair
+  const ecdh = crypto.createECDH("prime256v1");
+  ecdh.generateKeys();
+  const asPublicBytes = ecdh.getPublicKey(); // 65-byte uncompressed point
+  const ecdhSecret = ecdh.computeSecret(uaPublicBytes);
+
+  const salt = crypto.randomBytes(16);
+
+  // RFC 8291 §3.3: IKM = HKDF(salt=auth_secret, ikm=ecdh_secret, info="WebPush: info\0" || ua_public || as_public, 32)
+  const keyInfo = Buffer.concat([
+    Buffer.from("WebPush: info\0", "utf8"),
+    uaPublicBytes,
+    asPublicBytes,
+  ]);
+  const ikm = Buffer.from(crypto.hkdfSync("sha256", ecdhSecret, authSecret, keyInfo, 32));
+
+  // RFC 8291 §3.4 & RFC 8188 §2.2/2.3: CEK (16 bytes) and NONCE (12 bytes)
+  const cek = Buffer.from(
+    crypto.hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0", "utf8"), 16)
+  );
+  const nonce = Buffer.from(
+    crypto.hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0", "utf8"), 12)
+  );
+
+  // RFC 8188 §2: final record delimiter 0x02 appended to plaintext
+  const paddedPlaintext = Buffer.concat([plaintextBuf, Buffer.from([0x02])]);
+  const cipher = crypto.createCipheriv("aes-128-gcm", cek, nonce);
+  const ciphertext = Buffer.concat([cipher.update(paddedPlaintext), cipher.final(), cipher.getAuthTag()]);
+
+  // RFC 8188 §2.1 header: salt (16) || rs (4 BE) || idlen (1) || keyid (65)
+  const recordSize = Math.max(4096, paddedPlaintext.length + 16);
+  const rsBuf = Buffer.alloc(4);
+  rsBuf.writeUInt32BE(recordSize, 0);
+
+  return Buffer.concat([
+    salt,
+    rsBuf,
+    Buffer.from([asPublicBytes.length]),
+    asPublicBytes,
+    ciphertext,
+  ]);
+}
+
+async function sendWebPushToSubscription(
+  db: HubDatabase,
+  vapid: VapidKeyMaterial,
+  sub: WebPushSubscriptionRecord,
+  payloadJson: string,
+  channel: PushChannel,
+  opts?: SendPushOptions
+): Promise<{ ok: boolean; status: number; reason?: string }> {
+  const assertFn = opts?.assertEndpointUrl ?? assertSafeWebPushEndpoint;
+  const fetchFn = opts?.fetchImpl ?? fetch;
+  let endpointUrl: URL;
+  try {
+    endpointUrl = await assertFn(sub.endpoint);
+  } catch (err) {
+    return { ok: false, status: 0, reason: err instanceof Error ? err.message : "invalid_endpoint" };
+  }
+
+  const encryptedBody = encryptWebPushPayload({ p256dh: sub.p256dh, auth: sub.auth }, payloadJson);
+  const jwt = createVapidJwt(vapid.privateKey, endpointUrl.origin);
+  const urgency = channel === "sentinel" || channel === "watchers" ? "high" : "normal";
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetchFn(endpointUrl.toString(), {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: `vapid t=${jwt}, k=${vapid.publicKey}`,
+        "Content-Type": "application/octet-stream",
+        "Content-Encoding": "aes128gcm",
+        TTL: "86400",
+        Urgency: urgency,
+      },
+      body: new Uint8Array(encryptedBody),
+      signal: controller.signal,
+    });
+    if (res.status === 404 || res.status === 410) {
+      db.deleteWebPushSubscription(sub.endpoint);
+      return { ok: false, status: res.status, reason: "subscription_expired_removed" };
+    }
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, status: 0, reason: err instanceof Error ? err.message : "fetch_error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---- APNs & FCM Direct + Zero-Knowledge Relay ----
 
 let cachedApnsJwt: { token: string; keyId: string; issuedAtSec: number } | null = null;
 
@@ -161,7 +383,10 @@ export function createGoogleServiceAccountJwt(
 
 let cachedFcmAccessToken: { accessToken: string; expiresAtMs: number; projectId: string } | null = null;
 
-async function getFcmAccessToken(sa: ServiceAccountJson): Promise<string | null> {
+async function getFcmAccessToken(
+  sa: ServiceAccountJson,
+  fetchFn: typeof fetch = fetch
+): Promise<string | null> {
   const nowMs = Date.now();
   if (
     cachedFcmAccessToken &&
@@ -177,7 +402,7 @@ async function getFcmAccessToken(sa: ServiceAccountJson): Promise<string | null>
     assertion,
   });
 
-  const res = await fetch(sa.token_uri || "https://oauth2.googleapis.com/token", {
+  const res = await fetchFn(sa.token_uri || "https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
@@ -195,13 +420,46 @@ async function getFcmAccessToken(sa: ServiceAccountJson): Promise<string | null>
   return json.access_token;
 }
 
+function resolveEffectiveType(payload: PushPayload): string {
+  if (payload.type && payload.type.trim()) return payload.type.trim();
+  if (typeof payload.data?.type === "string" && payload.data.type.trim()) {
+    return payload.data.type.trim();
+  }
+  return "alert";
+}
+
+function resolveEffectiveChannel(payload: PushPayload, effectiveType: string): PushChannel {
+  if (payload.channel === "sentinel" || payload.channel === "watchers" || payload.channel === "routines") {
+    return payload.channel;
+  }
+  if (effectiveType === "vault_approval" || effectiveType === "takeover") return "sentinel";
+  if (effectiveType === "watcher") return "watchers";
+  return "routines";
+}
+
+function resolveAndroidChannelId(channel: PushChannel): string {
+  if (channel === "sentinel") return "ruzu_sentinel";
+  if (channel === "watchers") return "ruzu_watchers";
+  return "ruzu_routines";
+}
+
+function resolveApnsCategory(channel: PushChannel, effectiveType: string): string | undefined {
+  if (effectiveType === "takeover") return "RUZU_TAKEOVER";
+  if (channel === "sentinel" || effectiveType === "vault_approval") return "RUZU_SENTINEL";
+  if (channel === "watchers" || effectiveType === "watcher") return "RUZU_WATCHER";
+  return undefined;
+}
+
 async function sendApnsToDevice(
   cfg: ApnsConfig,
   deviceToken: string,
-  payload: PushPayload
+  payload: PushPayload,
+  effectiveType: string,
+  channel: PushChannel
 ): Promise<{ status: number; reason?: string }> {
   const authority = cfg.useSandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
   const jwt = getCachedApnsJwt(cfg);
+  const category = resolveApnsCategory(channel, effectiveType);
   const apnsBody = JSON.stringify({
     aps: {
       alert: {
@@ -209,8 +467,14 @@ async function sendApnsToDevice(
         body: payload.body.slice(0, 180),
       },
       sound: "default",
+      ...(category ? { category } : {}),
     },
     ...(payload.data ?? {}),
+    type: effectiveType,
+    channel,
+    ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
+    ...(payload.threadId ? { threadId: payload.threadId } : {}),
+    ...(payload.approvalId ? { approvalId: payload.approvalId } : {}),
   });
 
   return await new Promise((resolve) => {
@@ -259,13 +523,23 @@ async function sendApnsToDevice(
   });
 }
 
-function stringifyFcmData(data: Record<string, unknown> | undefined): Record<string, string> {
+function stringifyFcmData(
+  payload: PushPayload,
+  effectiveType: string,
+  channel: PushChannel
+): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!data) return out;
-  for (const [k, v] of Object.entries(data)) {
-    if (v === undefined || v === null) continue;
-    out[k] = typeof v === "string" ? v : JSON.stringify(v);
+  if (payload.data) {
+    for (const [k, v] of Object.entries(payload.data)) {
+      if (v === undefined || v === null) continue;
+      out[k] = typeof v === "string" ? v : JSON.stringify(v);
+    }
   }
+  out.type = effectiveType;
+  out.channel = channel;
+  if (payload.deepLink) out.deepLink = payload.deepLink;
+  if (payload.threadId) out.threadId = payload.threadId;
+  if (payload.approvalId) out.approvalId = payload.approvalId;
   return out;
 }
 
@@ -273,9 +547,12 @@ async function sendFcmToDevice(
   sa: ServiceAccountJson,
   accessToken: string,
   deviceToken: string,
-  payload: PushPayload
-): Promise<void> {
-  const res = await fetch(
+  payload: PushPayload,
+  effectiveType: string,
+  channel: PushChannel,
+  fetchFn: typeof fetch = fetch
+): Promise<boolean> {
+  const res = await fetchFn(
     `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`,
     {
       method: "POST",
@@ -292,8 +569,11 @@ async function sendFcmToDevice(
           },
           android: {
             priority: "HIGH",
+            notification: {
+              channel_id: resolveAndroidChannelId(channel),
+            },
           },
-          data: stringifyFcmData(payload.data),
+          data: stringifyFcmData(payload, effectiveType, channel),
         },
       }),
     }
@@ -303,99 +583,222 @@ async function sendFcmToDevice(
     if (res.status === 404 || text.includes("UNREGISTERED")) {
       throw new Error("UNREGISTERED");
     }
+    return false;
+  }
+  return true;
+}
+
+function buildRelayRequestBody(
+  platform: "ios" | "android",
+  record: PushTokenRecord,
+  payload: PushPayload,
+  effectiveType: string,
+  channel: PushChannel
+): { body: Record<string, unknown>; encrypted: boolean } {
+  const cleanPayload: PushPayload = {
+    title: payload.title,
+    body: payload.body.slice(0, 240),
+    type: effectiveType,
+    channel,
+    ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
+    ...(payload.threadId ? { threadId: payload.threadId } : {}),
+    ...(payload.approvalId ? { approvalId: payload.approvalId } : {}),
+  };
+
+  if (record.push_e2e_key) {
+    try {
+      const { ivB64, ciphertextB64 } = sealPushPayload(record.push_e2e_key, cleanPayload);
+      return {
+        encrypted: true,
+        body: {
+          platform,
+          devicePushToken: record.token,
+          ivB64,
+          ciphertextB64,
+          channel,
+          type: effectiveType,
+        },
+      };
+    } catch {
+      // Fall back to plaintext only if stored key was somehow malformed
+    }
+  }
+
+  return {
+    encrypted: false,
+    body: {
+      platform,
+      devicePushToken: record.token,
+      title: cleanPayload.title,
+      body: cleanPayload.body.slice(0, 180),
+      type: effectiveType,
+      channel,
+      ...(cleanPayload.deepLink ? { deepLink: cleanPayload.deepLink } : {}),
+      ...(cleanPayload.threadId ? { threadId: cleanPayload.threadId } : {}),
+      ...(cleanPayload.approvalId ? { approvalId: cleanPayload.approvalId } : {}),
+    },
+  };
+}
+
+async function sendViaRelay(
+  db: HubDatabase,
+  relayUrl: string,
+  platform: "ios" | "android",
+  record: PushTokenRecord,
+  payload: PushPayload,
+  effectiveType: string,
+  channel: PushChannel,
+  fetchFn: typeof fetch
+): Promise<{ ok: boolean; encrypted: boolean; status: number }> {
+  const { body, encrypted } = buildRelayRequestBody(platform, record, payload, effectiveType, channel);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetchFn(`${relayUrl}/v1/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      if (txt.includes("UNREGISTERED") || txt.includes("BadDeviceToken") || txt.includes("Unregistered")) {
+        db.deletePushToken(record.token);
+      }
+      return { ok: false, encrypted, status: res.status };
+    }
+    return { ok: true, encrypted, status: res.status };
+  } catch {
+    return { ok: false, encrypted, status: 0 };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-export async function sendPushNotification(db: HubDatabase, payload: PushPayload): Promise<void> {
+export async function sendPushNotification(
+  db: HubDatabase,
+  payload: PushPayload,
+  opts?: SendPushOptions
+): Promise<PushDeliverySummary> {
+  const summary: PushDeliverySummary = { fcm: 0, apns: 0, web: 0, details: [] };
   const records = db.listPushTokenRecords();
-  if (records.length === 0) return;
+  const webSubs = db.listWebPushSubscriptions();
+  if (records.length === 0 && webSubs.length === 0) {
+    return summary;
+  }
 
-  const iosTokens = records.filter((r) => r.platform === "ios").map((r) => r.token);
-  const androidTokens = records.filter((r) => r.platform === "android").map((r) => r.token);
-  const relayUrl = getPushRelayUrl();
+  const fetchFn = opts?.fetchImpl ?? fetch;
+  const effectiveType = resolveEffectiveType(payload);
+  const channel = resolveEffectiveChannel(payload, effectiveType);
+  const iosRecords = records.filter((r) => r.platform === "ios");
+  const androidRecords = records.filter((r) => r.platform === "android");
+  const relayUrl = opts?.relayUrlOverride !== undefined ? opts.relayUrlOverride : getPushRelayUrl();
 
-  if (iosTokens.length > 0) {
+  if (iosRecords.length > 0) {
     const apnsCfg = loadApnsConfig();
     if (apnsCfg) {
       await Promise.all(
-        iosTokens.map(async (token) => {
+        iosRecords.map(async (rec) => {
           try {
-            const res = await sendApnsToDevice(apnsCfg, token, payload);
-            if (
+            const res = await sendApnsToDevice(apnsCfg, rec.token, payload, effectiveType, channel);
+            if (res.status >= 200 && res.status < 300) {
+              summary.apns += 1;
+            } else if (
               res.status === 410 ||
               (res.status === 400 && (res.reason === "BadDeviceToken" || res.reason === "Unregistered"))
             ) {
-              db.deletePushToken(token);
+              db.deletePushToken(rec.token);
             }
           } catch {
             // Best-effort APNs delivery
           }
         })
       );
+      summary.details.push(`apns(direct): ${summary.apns}/${iosRecords.length}`);
     } else if (relayUrl) {
+      let e2eeCount = 0;
       await Promise.all(
-        iosTokens.map(async (token) => {
-          try {
-            await fetch(`${relayUrl}/v1/send`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                platform: "ios",
-                devicePushToken: token,
-                title: payload.title,
-                body: payload.body,
-                type: typeof payload.data?.type === "string" ? payload.data.type : "alert",
-              }),
-            });
-          } catch {
-            // Best-effort relay delivery
+        iosRecords.map(async (rec) => {
+          const r = await sendViaRelay(db, relayUrl, "ios", rec, payload, effectiveType, channel, fetchFn);
+          if (r.ok) {
+            summary.apns += 1;
+            if (r.encrypted) e2eeCount += 1;
           }
         })
       );
+      summary.details.push(`apns(relay): ${summary.apns}/${iosRecords.length} (e2ee=${e2eeCount})`);
+    } else {
+      summary.details.push(`apns: skipped (${iosRecords.length} device(s), no APNs/relay configured)`);
     }
   }
 
-  if (androidTokens.length > 0) {
+  if (androidRecords.length > 0) {
     const fcmCfg = loadFcmConfig();
     if (fcmCfg) {
       try {
-        const accessToken = await getFcmAccessToken(fcmCfg);
+        const accessToken = await getFcmAccessToken(fcmCfg, fetchFn);
         if (accessToken) {
           await Promise.all(
-            androidTokens.map(async (token) => {
+            androidRecords.map(async (rec) => {
               try {
-                await sendFcmToDevice(fcmCfg, accessToken, token, payload);
+                const ok = await sendFcmToDevice(
+                  fcmCfg,
+                  accessToken,
+                  rec.token,
+                  payload,
+                  effectiveType,
+                  channel,
+                  fetchFn
+                );
+                if (ok) summary.fcm += 1;
               } catch (err) {
                 if (err instanceof Error && err.message === "UNREGISTERED") {
-                  db.deletePushToken(token);
+                  db.deletePushToken(rec.token);
                 }
               }
             })
           );
+          summary.details.push(`fcm(direct): ${summary.fcm}/${androidRecords.length}`);
         }
       } catch {
-        // Best-effort FCM delivery
+        summary.details.push("fcm(direct): token_error");
       }
     } else if (relayUrl) {
+      let e2eeCount = 0;
       await Promise.all(
-        androidTokens.map(async (token) => {
-          try {
-            await fetch(`${relayUrl}/v1/send`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                platform: "android",
-                devicePushToken: token,
-                title: payload.title,
-                body: payload.body,
-                type: typeof payload.data?.type === "string" ? payload.data.type : "alert",
-              }),
-            });
-          } catch {
-            // Best-effort relay delivery
+        androidRecords.map(async (rec) => {
+          const r = await sendViaRelay(db, relayUrl, "android", rec, payload, effectiveType, channel, fetchFn);
+          if (r.ok) {
+            summary.fcm += 1;
+            if (r.encrypted) e2eeCount += 1;
           }
         })
       );
+      summary.details.push(`fcm(relay): ${summary.fcm}/${androidRecords.length} (e2ee=${e2eeCount})`);
+    } else {
+      summary.details.push(`fcm: skipped (${androidRecords.length} device(s), no FCM/relay configured)`);
     }
   }
+
+  if (webSubs.length > 0) {
+    const vapid = getOrCreateVapidKeys(db);
+    const webPayloadJson = JSON.stringify({
+      title: payload.title,
+      body: payload.body.slice(0, 240),
+      type: effectiveType,
+      channel,
+      ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
+      ...(payload.threadId ? { threadId: payload.threadId } : {}),
+      ...(payload.approvalId ? { approvalId: payload.approvalId } : {}),
+    });
+    await Promise.all(
+      webSubs.map(async (sub) => {
+        const r = await sendWebPushToSubscription(db, vapid, sub, webPayloadJson, channel, opts);
+        if (r.ok) summary.web += 1;
+      })
+    );
+    summary.details.push(`web(vapid): ${summary.web}/${webSubs.length}`);
+  }
+
+  return summary;
 }

@@ -72,6 +72,9 @@ struct MemoryActivitySheet: View {
             .onAppear {
                 selectedTab = viewModel.memoryActivityInitialTab
             }
+            .onChange(of: viewModel.memoryActivityInitialTab) { _, nextTab in
+                selectedTab = nextTab
+            }
             .task {
                 await viewModel.refreshMemories()
                 await viewModel.refreshActivity()

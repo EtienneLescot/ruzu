@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +99,7 @@ fun MemoryActivitySheet(
     activityLog: List<ActivityLogRecord>,
     artifacts: List<ArtifactRecord>,
     downloadingArtifactId: String?,
+    initialTab: Int = 0,
     onDismiss: () -> Unit,
     onAddMemory: (content: String, category: String) -> Unit,
     onDeleteMemory: (id: String) -> Unit,
@@ -105,7 +107,10 @@ fun MemoryActivitySheet(
     onDeleteArtifact: (id: String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    LaunchedEffect(initialTab) {
+        selectedTab = initialTab.coerceIn(0, 2)
+    }
     var newMemoryText by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf("preference") }
 

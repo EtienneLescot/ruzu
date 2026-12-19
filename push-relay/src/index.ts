@@ -24,7 +24,28 @@ interface RelaySendRequest {
   title?: string;
   body?: string;
   type?: string;
+  channel?: "sentinel" | "watchers" | "routines";
+  deepLink?: string;
+  threadId?: string;
+  approvalId?: string;
   sandbox?: boolean;
+}
+
+function resolveAndroidChannelId(channel?: string, type?: string): string {
+  if (channel === "sentinel" || type === "vault_approval" || type === "takeover") {
+    return "ruzu_sentinel";
+  }
+  if (channel === "watchers" || type === "watcher") {
+    return "ruzu_watchers";
+  }
+  return "ruzu_routines";
+}
+
+function resolveApnsCategory(channel?: string, type?: string): string | undefined {
+  if (type === "takeover") return "RUZU_TAKEOVER";
+  if (channel === "sentinel" || type === "vault_approval") return "RUZU_SENTINEL";
+  if (channel === "watchers" || type === "watcher") return "RUZU_WATCHER";
+  return undefined;
 }
 
 interface GoogleServiceAccount {
@@ -162,14 +183,18 @@ export default {
       }
       const jwt = await createApnsJwt(env);
       const host = body.sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
+      const category = resolveApnsCategory(body.channel, body.type);
       const apnsPayload = body.ciphertextB64
         ? {
             aps: {
               "mutable-content": 1,
               alert: { title: "Ruzu", body: "Nouvelle notification chiffrée" },
               sound: "default",
+              ...(category ? { category } : {}),
             },
             ruzu_enc: { iv: body.ivB64 || "", ct: body.ciphertextB64 },
+            ...(body.channel ? { channel: body.channel } : {}),
+            ...(body.type ? { type: body.type } : {}),
           }
         : {
             aps: {
@@ -178,8 +203,13 @@ export default {
                 body: (body.body || "Ruzu attend ton action").slice(0, 180),
               },
               sound: "default",
+              ...(category ? { category } : {}),
             },
             type: body.type || "alert",
+            ...(body.channel ? { channel: body.channel } : {}),
+            ...(body.deepLink ? { deepLink: body.deepLink } : {}),
+            ...(body.threadId ? { threadId: body.threadId } : {}),
+            ...(body.approvalId ? { approvalId: body.approvalId } : {}),
           };
 
       const apnsRes = await fetch(`${host}/3/device/${encodeURIComponent(token)}`, {
@@ -214,16 +244,29 @@ export default {
             encrypted: "1",
             iv: body.ivB64 || "",
             ct: body.ciphertextB64,
+            ...(body.channel ? { channel: body.channel } : {}),
+            ...(body.type ? { type: body.type } : {}),
           },
         }
       : {
           token,
-          android: { priority: "HIGH" },
+          android: {
+            priority: "HIGH",
+            notification: {
+              channel_id: resolveAndroidChannelId(body.channel, body.type),
+            },
+          },
           notification: {
             title: (body.title || "Ruzu").slice(0, 80),
             body: (body.body || "Ruzu attend ton action").slice(0, 180),
           },
-          data: { type: body.type || "alert" },
+          data: {
+            type: body.type || "alert",
+            ...(body.channel ? { channel: body.channel } : {}),
+            ...(body.deepLink ? { deepLink: body.deepLink } : {}),
+            ...(body.threadId ? { threadId: body.threadId } : {}),
+            ...(body.approvalId ? { approvalId: body.approvalId } : {}),
+          },
         };
 
     const fcmRes = await fetch(

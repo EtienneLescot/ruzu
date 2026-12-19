@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ExtensionsSheet: View {
     @Bindable var viewModel: DotViewModel
@@ -23,6 +24,20 @@ struct ExtensionsSheet: View {
     @State private var remoteMcpUrl = "https://mcp.notion.com/mcp"
     @State private var remoteMcpToken = ""
     @State private var remoteMcpAutonomy = "ask_before_write"
+
+    @State private var showTelegramForm = false
+    @State private var telegramBotToken = ""
+    @State private var telegramDisplayName = ""
+    @State private var telegramForwardWatchers = true
+    @State private var telegramForwardSentinel = true
+
+    @State private var showWebhookForm = false
+    @State private var webhookDisplayName = ""
+    @State private var webhookUrl = "https://"
+    @State private var webhookSecret = ""
+    @State private var webhookForwardWatchers = true
+    @State private var webhookForwardSentinel = true
+    @State private var copiedLabel: String?
 
     private var nativeConnectors: [ConnectorView] {
         viewModel.connectors.filter { $0.kind != "remote_mcp" }
@@ -177,6 +192,185 @@ struct ExtensionsSheet: View {
                     Text("Notion, GitHub, Linear, Slack, Zapier ou tout serveur MCP HTTPS. Les écritures sont protégées par Sentinel et chaque appel est journalisé.")
                 }
 
+                // MARK: - Omnichannel External Channels (Telegram, Webhook / WhatsApp)
+                Section {
+                    if let signingSecret = viewModel.lastWebhookSigningSecret, !signingSecret.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Label("Secret HMAC-SHA256 généré", systemImage: "key.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(RuzuTheme.jade)
+                                Spacer()
+                                Button {
+                                    viewModel.lastWebhookSigningSecret = nil
+                                    viewModel.lastWebhookInboundPath = nil
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Text(signingSecret)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(RuzuTheme.textHi)
+                                .textSelection(.enabled)
+                            if let inbound = viewModel.lastWebhookInboundPath, !inbound.isEmpty {
+                                Text("Endpoint entrant : \(inbound)")
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            Button {
+                                UIPasteboard.general.string = signingSecret
+                                copiedLabel = "Secret HMAC copié"
+                            } label: {
+                                Label("Copier le secret HMAC", systemImage: "doc.on.doc")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(RuzuTheme.jade)
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    if let copiedLabel {
+                        Text(copiedLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(RuzuTheme.jade)
+                    }
+
+                    ForEach(viewModel.channels) { channel in
+                        externalChannelRow(channel)
+                    }
+
+                    DisclosureGroup(
+                        viewModel.channels.contains(where: { $0.kind == "telegram" })
+                            ? "Reconfigurer le bot Telegram"
+                            : "+ Connecter un bot Telegram",
+                        isExpanded: $showTelegramForm
+                    ) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Crée un bot sur @BotFather puis colle son token. Aucun port ouvert requis (long-polling sortant + code Zero-Trust RUZU-XXXXXX).")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+
+                            SecureField("Token BotFather (ex: 123456:ABC…)", text: $telegramBotToken)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            TextField("Nom affiché (optionnel)", text: $telegramDisplayName)
+
+                            Toggle("Relayer la veille proactive", isOn: $telegramForwardWatchers)
+                                .font(.caption)
+                            Toggle("Relayer les validations Sentinel", isOn: $telegramForwardSentinel)
+                                .font(.caption)
+
+                            Button {
+                                let tokenToSave = telegramBotToken
+                                let nameToSave = telegramDisplayName
+                                let fwdWatch = telegramForwardWatchers
+                                let fwdSent = telegramForwardSentinel
+                                Task {
+                                    let ok = await viewModel.configureTelegramChannel(
+                                        botToken: tokenToSave,
+                                        displayName: nameToSave.isEmpty ? nil : nameToSave,
+                                        forwardWatchers: fwdWatch,
+                                        forwardSentinel: fwdSent
+                                    )
+                                    if ok {
+                                        telegramBotToken = ""
+                                        telegramDisplayName = ""
+                                        showTelegramForm = false
+                                    }
+                                }
+                            } label: {
+                                if viewModel.isBusyChannel {
+                                    ProgressView().frame(maxWidth: .infinity)
+                                } else {
+                                    Text("Connecter Telegram & Générer code")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(RuzuTheme.jade)
+                            .disabled(
+                                viewModel.isBusyChannel ||
+                                    telegramBotToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            )
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.subheadline)
+
+                    DisclosureGroup("+ Ajouter un Webhook / Bridge WhatsApp", isExpanded: $showWebhookForm) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Connecte n8n, Make, Zapier ou un bridge WhatsApp en HTTPS. Signé par HMAC-SHA256 et protégé anti-SSRF.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+
+                            TextField("Nom du canal (ex: WhatsApp / n8n)", text: $webhookDisplayName)
+                            TextField("URL Webhook HTTPS", text: $webhookUrl)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            SecureField("Secret HMAC (optionnel, généré auto)", text: $webhookSecret)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+
+                            Toggle("Relayer la veille proactive", isOn: $webhookForwardWatchers)
+                                .font(.caption)
+                            Toggle("Relayer les validations Sentinel", isOn: $webhookForwardSentinel)
+                                .font(.caption)
+
+                            Button {
+                                let nameToSave = webhookDisplayName
+                                let urlToSave = webhookUrl
+                                let secretToSave = webhookSecret
+                                let fwdWatch = webhookForwardWatchers
+                                let fwdSent = webhookForwardSentinel
+                                Task {
+                                    let ok = await viewModel.addWebhookChannel(
+                                        displayName: nameToSave,
+                                        webhookUrl: urlToSave,
+                                        secret: secretToSave.isEmpty ? nil : secretToSave,
+                                        forwardWatchers: fwdWatch,
+                                        forwardSentinel: fwdSent
+                                    )
+                                    if ok {
+                                        webhookDisplayName = ""
+                                        webhookUrl = "https://"
+                                        webhookSecret = ""
+                                        showWebhookForm = false
+                                    }
+                                }
+                            } label: {
+                                if viewModel.isBusyChannel {
+                                    ProgressView().frame(maxWidth: .infinity)
+                                } else {
+                                    Text("Connecter le Webhook")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(RuzuTheme.jade)
+                            .disabled(
+                                viewModel.isBusyChannel ||
+                                    webhookDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                    !isValidRemoteMcpUrl(webhookUrl)
+                            )
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.subheadline)
+                } header: {
+                    Text("Canaux externes (Telegram, Webhook / WhatsApp)")
+                } footer: {
+                    Text("Pilote Ruzu et reçois tes alertes Sentinel & veille proactive sur Telegram ou ton bridge WhatsApp/Webhook (appairage Zero-Trust + signatures HMAC-SHA256).")
+                }
+
                 // MARK: - Password Managers
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
@@ -257,6 +451,7 @@ struct ExtensionsSheet: View {
             .navigationTitle("Connecteurs & Coffres")
             .task {
                 await viewModel.refreshConnectors()
+                await viewModel.refreshChannels()
                 await viewModel.refreshGpmExtension()
                 await viewModel.refreshConnections()
             }
@@ -266,6 +461,149 @@ struct ExtensionsSheet: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func externalChannelRow(_ channel: ExternalChannelView) -> some View {
+        let isTelegram = channel.kind == "telegram"
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: isTelegram ? "paperplane.fill" : "arrow.triangle.branch")
+                    .foregroundStyle(channel.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(channel.displayName)
+                            .font(.headline)
+                            .lineLimit(1)
+                        if isTelegram {
+                            Text(channel.paired ? "Lié" : "À appairer")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(channel.paired ? RuzuTheme.positiveTint : RuzuTheme.amber.opacity(0.16))
+                                .foregroundStyle(channel.paired ? RuzuTheme.jade : RuzuTheme.amber)
+                                .clipShape(Capsule())
+                        }
+                    }
+
+                    if isTelegram {
+                        let handle = channel.botUsername.map { $0.hasPrefix("@") ? $0 : "@\($0)" } ?? "Bot Telegram"
+                        let ownerInfo: String = {
+                            if channel.paired {
+                                if let label = channel.pairedChatLabel, !label.isEmpty {
+                                    return "Propriétaire : \(label)"
+                                }
+                                let n = max(1, channel.pairedChatsCount)
+                                return "\(n) chat\(n > 1 ? "s" : "") lié\(n > 1 ? "s" : "")"
+                            }
+                            return "En attente de /pair sur Telegram"
+                        }()
+                        Text("\(handle) · \(ownerInfo)")
+                            .font(.caption)
+                            .foregroundStyle(channel.paired ? .green : .secondary)
+                    } else if let url = channel.webhookUrl, !url.isEmpty {
+                        Text(url)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                Toggle("", isOn: Binding(
+                    get: { channel.enabled },
+                    set: { val in Task { await viewModel.updateChannel(id: channel.id, enabled: val) } }
+                ))
+                .labelsHidden()
+            }
+
+            if isTelegram, let code = channel.pairingCode, !code.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Code d'appairage Zero-Trust (10 min)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textMuted)
+                    HStack {
+                        Text(code)
+                            .font(.system(.callout, design: .monospaced).weight(.bold))
+                            .foregroundStyle(RuzuTheme.jade)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button {
+                            UIPasteboard.general.string = "/pair \(code)"
+                            copiedLabel = "Commande /pair \(code) copiée"
+                        } label: {
+                            Label("Copier", systemImage: "doc.on.doc")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(RuzuTheme.jade)
+
+                        Button {
+                            Task { await viewModel.regenerateTelegramPairingCode() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(viewModel.isBusyChannel)
+                    }
+                    Text("Envoie `/pair \(code)` à ton bot sur Telegram. Les autres comptes sont ignorés.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(RuzuTheme.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else if isTelegram {
+                Button {
+                    Task { await viewModel.regenerateTelegramPairingCode() }
+                } label: {
+                    Label("Générer un nouveau code d'appairage", systemImage: "key.radiowaves.forward")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isBusyChannel)
+            }
+
+            if let err = channel.lastError, !err.isEmpty {
+                Text("Dernière erreur : \(err)")
+                    .font(.caption2)
+                    .foregroundStyle(Color.red)
+            }
+
+            VStack(spacing: 6) {
+                Toggle("Relayer la veille proactive", isOn: Binding(
+                    get: { channel.forwardWatchers },
+                    set: { val in Task { await viewModel.updateChannel(id: channel.id, forwardWatchers: val) } }
+                ))
+                .font(.caption)
+
+                Toggle("Relayer les validations Sentinel", isOn: Binding(
+                    get: { channel.forwardSentinel },
+                    set: { val in Task { await viewModel.updateChannel(id: channel.id, forwardSentinel: val) } }
+                ))
+                .font(.caption)
+            }
+
+            HStack {
+                if let inbound = channel.inboundPath, !inbound.isEmpty {
+                    Text(inbound)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button("Déconnecter", role: .destructive) {
+                    Task { await viewModel.deleteChannel(id: channel.id) }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder

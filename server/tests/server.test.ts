@@ -98,10 +98,24 @@ rl.on("line", (line) => {
     expect(healthRes.status).toBe(200);
     const healthJson = (await healthRes.json()) as {
       ok: boolean;
-      push: { apnsConfigured: boolean; fcmConfigured: boolean };
+      push: {
+        apnsConfigured: boolean;
+        fcmConfigured: boolean;
+        relayConfigured: boolean;
+        webPushConfigured: boolean;
+        registeredDevices: number;
+        webSubscriptions: number;
+      };
     };
     expect(healthJson.ok).toBe(true);
-    expect(healthJson.push).toEqual({ apnsConfigured: false, fcmConfigured: false });
+    expect(healthJson.push).toEqual({
+      apnsConfigured: false,
+      fcmConfigured: false,
+      relayConfigured: false,
+      webPushConfigured: true,
+      registeredDevices: 0,
+      webSubscriptions: 0,
+    });
 
     const ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
     const wsEvents: Array<Record<string, unknown>> = [];

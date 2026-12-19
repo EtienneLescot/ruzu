@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "me.ruzu.app",
+      "sha256_cert_fingerprints": [
+        "83:46:E7:DB:B9:5D:C8:30:EF:83:98:0F:EF:A2:C9:D3:8B:DF:45:D3:AA:32:E1:8C:8F:26:E8:86:FB:C3:6B:40"
+      ]
+    }
+  }
+]

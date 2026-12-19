@@ -17,22 +17,26 @@ struct DotApp: App {
             .preferredColorScheme(.dark)
             .tint(RuzuTheme.jade)
             .onOpenURL { url in
-                if url.scheme?.lowercased() == "ruzu" {
-                    if url.host?.lowercased() == "oauth-callback" {
-                        Task { await viewModel.handleOAuthCallbackUrl(url) }
-                    } else {
-                        Task { await viewModel.pairFromQrPayload(url.absoluteString) }
-                    }
-                }
+                routeIncomingUrl(url)
+            }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                guard let url = activity.webpageURL else { return }
+                routeIncomingUrl(url)
             }
             .onAppear {
                 appDelegate.onApnsToken = { token in
                     Task { await viewModel.registerApnsToken(token) }
                 }
-                appDelegate.onOpenLiveBrowser = {
-                    viewModel.isLiveBrowserOpen = true
+                appDelegate.onDeepLink = { url in
+                    routeIncomingUrl(url)
                 }
             }
         }
+    }
+
+    @MainActor
+    private func routeIncomingUrl(_ url: URL) {
+        guard let destination = DeepLinkRouter.parse(url) else { return }
+        Task { await viewModel.handleDeepLink(destination) }
     }
 }

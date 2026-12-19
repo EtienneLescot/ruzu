@@ -103,6 +103,7 @@ export class RoutineScheduler {
   private onceTicker: NodeJS.Timeout | null = null;
   private runningIds = new Set<string>();
   private readonly onceTickMs: number;
+  private readonly onExternalAlert?: (msg: ChatMessage, routine: RoutineRecord) => Promise<void> | void;
 
   constructor(
     private db: HubDatabase,
@@ -110,9 +111,13 @@ export class RoutineScheduler {
     private onRoutineMessage: (msg: ChatMessage, routine: RoutineRecord) => void,
     private onActivity?: () => void,
     private onRoutinesChanged?: () => void,
-    opts?: { onceTickMs?: number }
+    opts?: {
+      onceTickMs?: number;
+      onExternalAlert?: (msg: ChatMessage, routine: RoutineRecord) => Promise<void> | void;
+    }
   ) {
     this.onceTickMs = opts?.onceTickMs ?? 30_000;
+    this.onExternalAlert = opts?.onExternalAlert;
   }
 
   start(): void {
@@ -242,11 +247,42 @@ export class RoutineScheduler {
       this.onRoutinesChanged?.();
       this.onRoutineMessage(saved, updated);
 
+      const pushChannel = res.takeoverRequested
+        ? "sentinel"
+        : routine.kind === "watcher"
+          ? "watchers"
+          : "routines";
+      const pushType = res.takeoverRequested
+        ? "takeover"
+        : routine.kind === "watcher"
+          ? "watcher"
+          : "routine";
+      const deepLink = res.takeoverRequested
+        ? "ruzu://browser"
+        : routine.kind === "watcher" || threadId !== "main"
+          ? `ruzu://thread/${threadId}`
+          : "ruzu://routines";
+
       await sendPushNotification(this.db, {
         title: `Ruzu · ${routine.name}`,
         body: saved.text,
-        data: { routineId: routine.id, threadId, takeover: res.takeoverRequested },
+        type: pushType,
+        channel: pushChannel,
+        deepLink,
+        threadId,
+        data: {
+          type: pushType,
+          channel: pushChannel,
+          deepLink,
+          routineId: routine.id,
+          threadId,
+          takeover: res.takeoverRequested,
+        },
       });
+
+      if (this.onExternalAlert) {
+        await Promise.resolve(this.onExternalAlert(saved, updated)).catch(() => {});
+      }
 
       return { found: true, silent: false, message: saved, routine: updated };
     } catch (err) {

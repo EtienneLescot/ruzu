@@ -15,18 +15,102 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         val config = HubConfigStore(applicationContext).load()
-        if (config.serverUrl.isBlank()) return
+        if (config.serverUrl.isBlank() || config.isDemoMode) return
         serviceScope.launch {
             val api = HubApiClient().apply { this.config = config }
-            runCatching { api.registerPushToken(token) }
+            runCatching { api.registerPushToken(token, config.deviceId) }
         }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val title = message.notification?.title ?: message.data["title"] ?: "Ruzu"
-        val body = message.notification?.body ?: message.data["body"] ?: "Nouvelle mise à jour de Ruzu."
-        val openBrowser = message.data["type"] == "takeover"
-        DotNotifications.showAlert(applicationContext, title, body, openBrowser)
+        val data = message.data
+        val isEncrypted = data["encrypted"] == "1"
+
+        if (isEncrypted) {
+            val pushKey = HubConfigStore(applicationContext).load().pushE2eKey
+            val iv = data["iv"] ?: data["ivB64"]
+            val ct = data["ct"] ?: data["ciphertextB64"]
+            val decrypted = PushCrypto.decrypt(pushKey, iv, ct)
+
+            if (decrypted != null) {
+                val type = decrypted.resolvedType() ?: data["type"]
+                val channel = decrypted.resolvedChannel() ?: data["channel"]
+                val deepLink = deriveDeepLink(
+                    explicit = decrypted.resolvedDeepLink() ?: data["deepLink"],
+                    approvalId = decrypted.resolvedApprovalId() ?: data["approvalId"],
+                    threadId = decrypted.resolvedThreadId() ?: data["threadId"],
+                    type = type,
+                    channel = channel
+                )
+                DotNotifications.showAlert(
+                    context = applicationContext,
+                    title = decrypted.title.ifBlank { "Ruzu" },
+                    body = decrypted.body.ifBlank { "Nouvelle notification de Ruzu." },
+                    openBrowser = type == "takeover",
+                    channel = channel,
+                    deepLink = deepLink,
+                    type = type
+                )
+                return
+            }
+
+            // Graceful fallback if encrypted payload could not be decrypted (e.g., key rotated)
+            val fallbackType = data["type"]
+            val fallbackChannel = data["channel"]
+            DotNotifications.showAlert(
+                context = applicationContext,
+                title = "Ruzu",
+                body = "Nouvelle notification chiffrée — ouvre l'app pour la consulter.",
+                openBrowser = fallbackType == "takeover",
+                channel = fallbackChannel,
+                deepLink = deriveDeepLink(
+                    explicit = data["deepLink"],
+                    approvalId = data["approvalId"],
+                    threadId = data["threadId"],
+                    type = fallbackType,
+                    channel = fallbackChannel
+                ),
+                type = fallbackType
+            )
+            return
+        }
+
+        val title = message.notification?.title ?: data["title"] ?: "Ruzu"
+        val body = message.notification?.body ?: data["body"] ?: "Nouvelle mise à jour de Ruzu."
+        val type = data["type"]
+        val channel = data["channel"]
+        val deepLink = deriveDeepLink(
+            explicit = data["deepLink"],
+            approvalId = data["approvalId"],
+            threadId = data["threadId"],
+            type = type,
+            channel = channel
+        )
+
+        DotNotifications.showAlert(
+            context = applicationContext,
+            title = title,
+            body = body,
+            openBrowser = type == "takeover",
+            channel = channel,
+            deepLink = deepLink,
+            type = type
+        )
+    }
+
+    private fun deriveDeepLink(
+        explicit: String?,
+        approvalId: String?,
+        threadId: String?,
+        type: String?,
+        channel: String?
+    ): String? {
+        if (!explicit.isNullOrBlank()) return explicit.trim()
+        if (!approvalId.isNullOrBlank()) return "ruzu://approval/${approvalId.trim()}"
+        if (type == "takeover") return "ruzu://browser"
+        if (!threadId.isNullOrBlank()) return "ruzu://thread/${threadId.trim()}"
+        if (channel == "watchers") return "ruzu://routines"
+        return null
     }
 }

@@ -177,6 +177,100 @@ class HubModelsTest {
     }
 
     @Test
+    fun decodesV140ChannelsEnginesInstallerAndPushTestModels() {
+        val channelsRaw = """
+            {
+              "channels": [
+                {
+                  "id": "telegram",
+                  "kind": "telegram",
+                  "displayName": "Telegram · @ruzu_bot",
+                  "enabled": true,
+                  "connected": true,
+                  "botUsername": "ruzu_bot",
+                  "pairedChatsCount": 1,
+                  "pairingCode": "RUZU-84K2M9",
+                  "pairingExpiresAt": 1760000600000,
+                  "forwardWatchers": true,
+                  "forwardSentinel": true
+                },
+                {
+                  "id": "wh_1",
+                  "kind": "webhook",
+                  "displayName": "WhatsApp Bridge",
+                  "enabled": true,
+                  "webhookUrl": "https://hooks.example.com/ruzu",
+                  "inboundPath": "/api/channels/webhook/wh_1/inbound",
+                  "forwardWatchers": true,
+                  "forwardSentinel": false
+                }
+              ]
+            }
+        """.trimIndent()
+        val channels = hubJson.decodeFromString<ChannelsListResponse>(channelsRaw).channels
+        assertEquals(2, channels.size)
+        assertEquals("RUZU-84K2M9", channels[0].pairingCode)
+        assertEquals("ruzu_bot", channels[0].botUsername)
+        assertEquals(1, channels[0].pairedChatsCount)
+        assertTrue(channels[0].isOwnerPaired)
+        assertEquals("/api/channels/webhook/wh_1/inbound", channels[1].inboundPath)
+
+        val wsChannels = parseWsEvent("""{"type":"channels:updated","channels":[{"id":"telegram","kind":"telegram","displayName":"Telegram","enabled":true,"pairedChatsCount":2}]}""")
+        assertTrue(wsChannels is WsEvent.ChannelsUpdated)
+        assertEquals(2, (wsChannels as WsEvent.ChannelsUpdated).channels.first().pairedChatsCount)
+        assertTrue(wsChannels.channels.first().isOwnerPaired)
+
+        val enginesV14Raw = """
+            {
+              "ok": true,
+              "active": "claude",
+              "engines": [
+                {
+                  "id": "claude",
+                  "name": "Claude Code",
+                  "command": "claude-code-acp",
+                  "installed": true,
+                  "installable": true,
+                  "installing": false,
+                  "packageName": "@zed-industries/claude-code-acp",
+                  "envKeyName": "ANTHROPIC_API_KEY",
+                  "hasCredentials": true,
+                  "credentialHint": "sk-a…9f2b"
+                }
+              ]
+            }
+        """.trimIndent()
+        val enginesV14 = hubJson.decodeFromString<EnginesResponse>(enginesV14Raw)
+        assertEquals(1, enginesV14.engines.size)
+        assertTrue(enginesV14.engines[0].installable)
+        assertTrue(enginesV14.engines[0].hasCredentials)
+        assertEquals("sk-a…9f2b", enginesV14.engines[0].credentialHint)
+        assertEquals("ANTHROPIC_API_KEY", enginesV14.engines[0].envKeyName)
+
+        val pushTestRaw = """
+            {
+              "ok": true,
+              "sent": { "fcm": 1, "apns": 0, "web": 1, "telegram": 1, "webhook": 0 },
+              "relayConfigured": true,
+              "details": ["Relais push.ruzu.me actif", "1 abonné Web Push"]
+            }
+        """.trimIndent()
+        val pushTest = hubJson.decodeFromString<PushTestResponse>(pushTestRaw)
+        assertTrue(pushTest.ok)
+        assertEquals(3, pushTest.sent.total)
+        assertEquals(1, pushTest.sent.fcm)
+        assertEquals("Relais push.ruzu.me actif · 1 abonné Web Push", pushTest.detailsText())
+
+        val healthV14 = hubJson.decodeFromString<HealthResponse>(
+            """{"ok":true,"push":{"apnsConfigured":false,"fcmConfigured":false,"relayConfigured":true,"webPushConfigured":true,"registeredDevices":2,"webSubscriptions":1}}"""
+        )
+        assertTrue(healthV14.push.relayConfigured)
+        assertTrue(healthV14.push.webPushConfigured)
+        assertEquals(2, healthV14.push.registeredDevices)
+        assertEquals(1, healthV14.push.webSubscriptions)
+    }
+
+    @Test
     fun derivesUrlsCorrectly() {
         assertEquals(
             "wss://my-vm.tail12345.ts.net:8444/ws",

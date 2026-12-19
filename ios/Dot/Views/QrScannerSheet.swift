@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 struct QrScannerSheet: View {
     let onCodeScanned: (String) -> Void
@@ -21,6 +22,21 @@ struct QrScannerSheet: View {
                             .foregroundStyle(RuzuTheme.textMuted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
+
+                        if AVCaptureDevice.authorizationStatus(for: .video) == .denied {
+                            Button {
+                                if let settingsUrl = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(settingsUrl, options: [:], completionHandler: nil)
+                                }
+                            } label: {
+                                Label("Ouvrir les réglages iOS", systemImage: "gearshape.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(RuzuTheme.onInk)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(RuzuTheme.jade)
+                            .padding(.top, 4)
+                        }
                     }
                 } else {
                     QrCameraRepresentable(

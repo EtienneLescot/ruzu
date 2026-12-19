@@ -36,6 +36,31 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ruzu" android:host="pair" />
                 <data android:scheme="ruzu" android:host="oauth-callback" />
+                <data android:scheme="ruzu" android:host="thread" />
+                <data android:scheme="ruzu" android:host="approval" />
+                <data android:scheme="ruzu" android:host="browser" />
+                <data android:scheme="ruzu" android:host="takeover" />
+                <data android:scheme="ruzu" android:host="routines" />
+                <data android:scheme="ruzu" android:host="watchers" />
+                <data android:scheme="ruzu" android:host="extensions" />
+                <data android:scheme="ruzu" android:host="connectors" />
+                <data android:scheme="ruzu" android:host="channels" />
+                <data android:scheme="ruzu" android:host="memory" />
+                <data android:scheme="ruzu" android:host="activity" />
+                <data android:scheme="ruzu" android:host="artifacts" />
+                <data android:scheme="ruzu" android:host="settings" />
+                <data android:scheme="ruzu" android:host="engines" />
+                <data android:scheme="ruzu" android:host="permissions" />
+                <data android:scheme="ruzu" android:host="share" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="ruzu.me" android:pathPrefix="/pair" />
+                <data android:scheme="https" android:host="ruzu.me" android:pathPrefix="/open" />
+                <data android:scheme="https" android:host="ruzu.me" android:pathPrefix="/oauth-callback" />
+                <data android:scheme="https" android:host="ruzu.me" android:pathPrefix="/share" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

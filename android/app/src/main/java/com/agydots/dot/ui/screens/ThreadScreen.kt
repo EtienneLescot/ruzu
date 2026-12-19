@@ -537,6 +537,7 @@ private fun AssistantMessageCard(
     onOpenArtifact: (ArtifactRecord) -> Unit,
     onOpenLiveBrowser: () -> Unit
 ) {
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var copied by remember(msg.id) { mutableStateOf(false) }

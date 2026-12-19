@@ -3,6 +3,7 @@ import Observation
 import PhotosUI
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @MainActor
 @Observable
@@ -32,8 +33,13 @@ public final class DotViewModel {
     public var connectors: [ConnectorView] = []
     public var emailPresets: [EmailPreset] = []
     public var remoteMcpPresets: [RemoteMcpPreset] = []
+    public var channels: [ExternalChannelView] = []
     public var isBusyConnector = false
+    public var isBusyChannel = false
     public var isBusyEngine = false
+    public var installingEngineId: String?
+    public var lastWebhookSigningSecret: String?
+    public var lastWebhookInboundPath: String?
     public var isDownloadingArtifactId: String?
     public var isSending = false
     public var isLiveBrowserOpen = false
@@ -44,6 +50,12 @@ public final class DotViewModel {
     public var memoryActivityInitialTab = 0
     public var isRoutinesOpen = false
     public var isSettingsOpen = false
+    public var isPermissionsOpen = false
+    public var focusEnginesInSettings = false
+    public var showNotificationRationale = false
+    public var pushTestStatus: String?
+    public var isTestingPush = false
+    public var pendingSharedText: String?
     public var voiceAutoReadEnabled = false
     public var lastSpokenTriggerMessage: ChatMessage?
     public var activeVaultApproval: VaultApprovalRequest?
@@ -62,7 +74,10 @@ public final class DotViewModel {
 
     private let store = KeychainStore()
     private var demoMessagesByThread: [String: [ChatMessage]] = [:]
+    private var pendingDestination: RuzuDestination?
+    private var latestApnsToken: String?
     public let client: HubClient
+    public let permissions = PermissionsManager()
 
     public var activeThread: ThreadRecord? {
         threads.first(where: { $0.id == activeThreadId })
@@ -85,6 +100,7 @@ public final class DotViewModel {
                     await self?.refreshThreads()
                     await self?.refreshGpmExtension()
                     await self?.refreshConnectors()
+                    await self?.refreshChannels()
                     await self?.refreshArtifacts()
                     await self?.refreshEngines()
                 }
@@ -113,6 +129,7 @@ public final class DotViewModel {
         await refreshGpmExtension()
         await refreshConnections()
         await refreshConnectors()
+        await refreshChannels()
         await refreshMemories()
         await refreshActivity()
         await refreshArtifacts()
@@ -453,6 +470,540 @@ public final class DotViewModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func installEngine(id: String) async {
+        installingEngineId = id
+        defer { installingEngineId = nil }
+
+        if config.isDemoMode {
+            try? await Task.sleep(for: .milliseconds(500))
+            engines = engines.map { eng in
+                guard eng.id == id else { return eng }
+                return AcpEngineInfo(
+                    id: eng.id,
+                    name: eng.name,
+                    command: eng.command,
+                    installed: true,
+                    description: eng.description,
+                    installable: eng.installable,
+                    installing: false,
+                    packageName: eng.packageName,
+                    envKeyName: eng.envKeyName,
+                    hasCredentials: eng.hasCredentials,
+                    credentialHint: eng.credentialHint
+                )
+            }
+            let name = engines.first(where: { $0.id == id })?.name ?? id
+            settingsTestStatus = "Moteur \(name) installé sur ta VM (mode démo)."
+            return
+        }
+
+        isBusyEngine = true
+        defer { isBusyEngine = false }
+        settingsTestStatus = "Installation du moteur \(id) sur ta VM…"
+        do {
+            let resp = try await client.installEngine(id: id)
+            if let list = resp.engines { engines = list }
+            else { await refreshEngines() }
+            let name = engines.first(where: { $0.id == id })?.name ?? id
+            settingsTestStatus = resp.ok
+                ? "Moteur \(name) installé et prêt."
+                : (resp.error ?? "Échec de l'installation de \(name).")
+        } catch {
+            settingsTestStatus = "Échec : \(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    public func saveEngineCredentials(id: String, apiKey: String) async -> Bool {
+        let clean = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            settingsTestStatus = "Clé API requise."
+            return false
+        }
+
+        if config.isDemoMode {
+            let hint = Self.maskSecretHint(clean)
+            engines = engines.map { eng in
+                guard eng.id == id else { return eng }
+                return AcpEngineInfo(
+                    id: eng.id,
+                    name: eng.name,
+                    command: eng.command,
+                    installed: eng.installed,
+                    description: eng.description,
+                    installable: eng.installable,
+                    installing: eng.installing,
+                    packageName: eng.packageName,
+                    envKeyName: eng.envKeyName,
+                    hasCredentials: true,
+                    credentialHint: hint
+                )
+            }
+            settingsTestStatus = "Clé API enregistrée et chiffrée (mode démo · \(hint))."
+            return true
+        }
+
+        isBusyEngine = true
+        defer { isBusyEngine = false }
+        do {
+            let resp = try await client.saveEngineCredentials(id: id, apiKey: clean)
+            if let list = resp.engines { engines = list }
+            else { await refreshEngines() }
+            let hint = resp.credentialHint ?? engines.first(where: { $0.id == id })?.credentialHint ?? "enregistrée"
+            settingsTestStatus = "Clé API enregistrée et chiffrée sur ta VM (\(hint))."
+            return true
+        } catch {
+            settingsTestStatus = "Échec : \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func deleteEngineCredentials(id: String) async {
+        if config.isDemoMode {
+            engines = engines.map { eng in
+                guard eng.id == id else { return eng }
+                return AcpEngineInfo(
+                    id: eng.id,
+                    name: eng.name,
+                    command: eng.command,
+                    installed: eng.installed,
+                    description: eng.description,
+                    installable: eng.installable,
+                    installing: eng.installing,
+                    packageName: eng.packageName,
+                    envKeyName: eng.envKeyName,
+                    hasCredentials: false,
+                    credentialHint: nil
+                )
+            }
+            settingsTestStatus = "Clé API supprimée (mode démo)."
+            return
+        }
+
+        isBusyEngine = true
+        defer { isBusyEngine = false }
+        do {
+            let resp = try await client.deleteEngineCredentials(id: id)
+            if let list = resp.engines { engines = list }
+            else { await refreshEngines() }
+            settingsTestStatus = "Clé API supprimée de ta VM."
+        } catch {
+            settingsTestStatus = "Échec : \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Omnichannel External Channels
+
+    public func refreshChannels() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let list = try? await client.getChannels() {
+            channels = list
+        }
+    }
+
+    @discardableResult
+    public func configureTelegramChannel(
+        botToken: String,
+        displayName: String? = nil,
+        forwardWatchers: Bool = true,
+        forwardSentinel: Bool = true
+    ) async -> Bool {
+        let cleanToken = botToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else {
+            extensionStatusMessage = "Token BotFather Telegram requis."
+            return false
+        }
+
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let code = Self.generateDemoPairingCode()
+            let ch = ExternalChannelView(
+                id: "demo_telegram",
+                kind: "telegram",
+                displayName: (cleanName?.isEmpty == false) ? cleanName! : "Telegram · @ruzu_demo_bot",
+                enabled: true,
+                forwardWatchers: forwardWatchers,
+                forwardSentinel: forwardSentinel,
+                botUsername: "@ruzu_demo_bot",
+                paired: false,
+                pairedChatLabel: nil,
+                pairingCode: code,
+                pairingExpiresAt: now + 600_000,
+                createdAt: now,
+                updatedAt: now
+            )
+            channels.removeAll { $0.kind == "telegram" }
+            channels.insert(ch, at: 0)
+            extensionStatusMessage = "Bot Telegram configuré (démo) · Envoie /pair \(code) à ton bot."
+            return true
+        }
+
+        isBusyChannel = true
+        extensionStatusMessage = "Vérification du bot Telegram sur ta VM…"
+        defer { isBusyChannel = false }
+        do {
+            let req = TelegramSetupRequest(
+                botToken: cleanToken,
+                displayName: (cleanName?.isEmpty ?? true) ? nil : cleanName,
+                forwardWatchers: forwardWatchers,
+                forwardSentinel: forwardSentinel
+            )
+            let resp = try await client.configureTelegramChannel(req)
+            if let list = resp.channels {
+                channels = list
+            } else {
+                await refreshChannels()
+            }
+            if let code = resp.pairingCode, !code.isEmpty {
+                extensionStatusMessage = "Bot Telegram connecté · Envoie /pair \(code) sur Telegram pour lier ton compte."
+            } else {
+                extensionStatusMessage = "Bot Telegram connecté sur ta VM."
+            }
+            return true
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func regenerateTelegramPairingCode() async {
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let newCode = Self.generateDemoPairingCode()
+            channels = channels.map { ch in
+                guard ch.kind == "telegram" else { return ch }
+                var copy = ch
+                copy.pairingCode = newCode
+                copy.pairingExpiresAt = now + 600_000
+                return copy
+            }
+            extensionStatusMessage = "Nouveau code d'appairage Telegram : \(newCode)"
+            return
+        }
+
+        isBusyChannel = true
+        defer { isBusyChannel = false }
+        do {
+            let resp = try await client.regenerateTelegramPairingCode()
+            if let list = resp.channels { channels = list }
+            else { await refreshChannels() }
+            if let code = resp.pairingCode, !code.isEmpty {
+                extensionStatusMessage = "Nouveau code Zero-Trust généré : \(code) (valable 10 min)."
+            }
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    public func addWebhookChannel(
+        displayName: String,
+        webhookUrl: String,
+        secret: String? = nil,
+        forwardWatchers: Bool = true,
+        forwardSentinel: Bool = true
+    ) async -> Bool {
+        let cleanName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUrl = webhookUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSecret = secret?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, !cleanUrl.isEmpty else {
+            extensionStatusMessage = "Nom et URL HTTPS du webhook requis."
+            return false
+        }
+
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let id = "demo_wh_\(now)"
+            let generatedSecret = (cleanSecret?.isEmpty == false) ? cleanSecret! : "whsec_demo_\(String(now).suffix(8))"
+            let inbound = "/api/channels/webhook/\(id)/inbound"
+            let ch = ExternalChannelView(
+                id: id,
+                kind: "webhook",
+                displayName: cleanName,
+                enabled: true,
+                forwardWatchers: forwardWatchers,
+                forwardSentinel: forwardSentinel,
+                webhookUrl: cleanUrl,
+                inboundPath: inbound,
+                createdAt: now,
+                updatedAt: now
+            )
+            channels.append(ch)
+            lastWebhookSigningSecret = generatedSecret
+            lastWebhookInboundPath = inbound
+            extensionStatusMessage = "Webhook « \(cleanName) » ajouté (mode démo · signé HMAC-SHA256)."
+            return true
+        }
+
+        isBusyChannel = true
+        extensionStatusMessage = "Configuration du canal Webhook sur ta VM…"
+        defer { isBusyChannel = false }
+        do {
+            let req = WebhookSetupRequest(
+                displayName: cleanName,
+                webhookUrl: cleanUrl,
+                secret: (cleanSecret?.isEmpty ?? true) ? nil : cleanSecret,
+                forwardWatchers: forwardWatchers,
+                forwardSentinel: forwardSentinel
+            )
+            let resp = try await client.addWebhookChannel(req)
+            if let list = resp.channels { channels = list }
+            else { await refreshChannels() }
+            lastWebhookSigningSecret = resp.signingSecret
+            lastWebhookInboundPath = resp.inboundPath
+            extensionStatusMessage = "Webhook « \(cleanName) » connecté et protégé par HMAC-SHA256."
+            return true
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func updateChannel(
+        id: String,
+        enabled: Bool? = nil,
+        forwardWatchers: Bool? = nil,
+        forwardSentinel: Bool? = nil
+    ) async {
+        if config.isDemoMode {
+            channels = channels.map { ch in
+                guard ch.id == id else { return ch }
+                var copy = ch
+                if let enabled { copy.enabled = enabled }
+                if let forwardWatchers { copy.forwardWatchers = forwardWatchers }
+                if let forwardSentinel { copy.forwardSentinel = forwardSentinel }
+                return copy
+            }
+            return
+        }
+        do {
+            let resp = try await client.updateChannel(
+                id: id,
+                enabled: enabled,
+                forwardWatchers: forwardWatchers,
+                forwardSentinel: forwardSentinel
+            )
+            if let list = resp.channels { channels = list }
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func deleteChannel(id: String) async {
+        if config.isDemoMode {
+            channels.removeAll { $0.id == id }
+            extensionStatusMessage = "Canal supprimé (démo)."
+            return
+        }
+        do {
+            let resp = try await client.deleteChannel(id: id)
+            if let list = resp.channels { channels = list }
+            else { channels.removeAll { $0.id == id } }
+            extensionStatusMessage = "Canal déconnecté et secrets purgés."
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Deep Links, Universal Links & Notifications
+
+    public func handleDeepLink(_ destination: RuzuDestination) async {
+        switch destination {
+        case let .pair(rawUri):
+            await pairFromQrPayload(rawUri)
+            return
+        case let .oauthCallback(url):
+            await handleOAuthCallbackUrl(url)
+            return
+        default:
+            break
+        }
+
+        guard config.isConfigured || config.isDemoMode else {
+            pendingDestination = destination
+            return
+        }
+
+        closeAllSheets()
+        switch destination {
+        case .pair, .oauthCallback:
+            break
+        case let .thread(id):
+            await selectThread(id: id)
+        case let .approval(id):
+            await openApprovalById(id)
+        case .liveBrowser:
+            isLiveBrowserOpen = true
+        case .routines:
+            isRoutinesOpen = true
+        case .extensions:
+            isExtensionsOpen = true
+        case let .memory(tabIndex):
+            memoryActivityInitialTab = max(0, min(2, tabIndex))
+            isMemoryActivityOpen = true
+        case let .settings(focusEngines):
+            focusEnginesInSettings = focusEngines
+            isSettingsOpen = true
+        case .permissions:
+            isPermissionsOpen = true
+        case let .share(text):
+            pendingSharedText = text
+        }
+    }
+
+    private func closeAllSheets() {
+        isThreadsOpen = false
+        isLiveBrowserOpen = false
+        isExtensionsOpen = false
+        isMemoryActivityOpen = false
+        isRoutinesOpen = false
+        isSettingsOpen = false
+        isPermissionsOpen = false
+        isQrScannerOpen = false
+        focusEnginesInSettings = false
+    }
+
+    private func openApprovalById(_ id: String) async {
+        if activeVaultApproval?.id == id { return }
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            activeVaultApproval = VaultApprovalRequest(
+                id: id,
+                kind: "choice",
+                domain: "sentinel",
+                tabUrl: "",
+                title: "Validation · Envoi d'email",
+                reason: "Ruzu attend ta validation Sentinel :",
+                promptHint: "Ruzu souhaite envoyer cet email via Gmail :",
+                matchCode: nil,
+                digits: nil,
+                choices: [
+                    VaultChoiceOption(id: "approve", label: "Envoyer l'email", description: "Envoi immédiat via API Gmail", secondary: false),
+                    VaultChoiceOption(id: "draft", label: "Enregistrer en brouillon", description: "Aucun envoi — tu pourras relire avant", secondary: false)
+                ],
+                previewFields: [
+                    VaultPreviewField(label: "À", value: "alex@exemple.fr"),
+                    VaultPreviewField(label: "Objet", value: "Point projet de demain")
+                ],
+                secondaryLabel: nil,
+                allowCancel: true,
+                suggestedEmail: nil,
+                gpmEnabled: false,
+                hubPublicKeySpkiB64: "",
+                hubPublicKeyRawB64: "",
+                createdAt: now,
+                expiresAt: now + 300_000
+            )
+            approvalStep = "choice"
+            approvalPromptHint = "Ruzu souhaite envoyer cet email via Gmail :"
+            return
+        }
+
+        if let list = try? await client.getPendingVaultApprovals() {
+            let target = list.first(where: { $0.id == id }) ?? list.first
+            if let approval = target {
+                let step = stepForApprovalKind(approval.kind)
+                activeVaultApproval = approval
+                approvalStep = step
+                approvalPromptHint = approval.promptHint ?? (step != "credentials" ? approval.reason : nil)
+                if step == "2fa_push" {
+                    Task { await pollPushApproval(id: approval.id) }
+                }
+            }
+        }
+    }
+
+    private func flushPendingDestinationIfNeeded() async {
+        guard let dest = pendingDestination else { return }
+        pendingDestination = nil
+        await handleDeepLink(dest)
+    }
+
+    private func maybePromptNotificationsAfterPairing() async {
+        guard config.isConfigured && !config.isDemoMode else { return }
+        guard !store.hasShownNotificationRationale() else { return }
+        await permissions.refreshAll()
+        if permissions.notifications == .notDetermined {
+            showNotificationRationale = true
+        }
+    }
+
+    public func acceptNotificationRationale() async {
+        showNotificationRationale = false
+        store.setShownNotificationRationale(true)
+        _ = await permissions.requestNotifications()
+    }
+
+    public func dismissNotificationRationale() {
+        showNotificationRationale = false
+        store.setShownNotificationRationale(true)
+    }
+
+    public func sendTestPush() async {
+        isTestingPush = true
+        pushTestStatus = nil
+        defer { isTestingPush = false }
+
+        if config.isDemoMode {
+            await permissions.refreshAll()
+            guard permissions.notifications.isActive else {
+                pushTestStatus = "Active d'abord les notifications iOS ci-dessus pour recevoir le test."
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "Ruzu · Test de notification"
+            content.body = "Les notifications temps réel fonctionnent !"
+            content.sound = .default
+            content.categoryIdentifier = RuzuNotificationCategory.watcher
+            content.userInfo = [
+                "type": "test",
+                "deepLink": "ruzu://permissions"
+            ]
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+            let req = UNNotificationRequest(identifier: "ruzu-test-\(UUID().uuidString)", content: content, trigger: trigger)
+            do {
+                try await UNUserNotificationCenter.current().add(req)
+                pushTestStatus = "Notification test locale programmée (mode démo) !"
+            } catch {
+                pushTestStatus = "Échec du test local : \(error.localizedDescription)"
+            }
+            return
+        }
+
+        do {
+            let resp = try await client.sendTestPush()
+            if resp.sent.total > 0 {
+                var parts: [String] = []
+                if resp.sent.apns > 0 { parts.append("APNs: \(resp.sent.apns)") }
+                if resp.sent.fcm > 0 { parts.append("FCM: \(resp.sent.fcm)") }
+                if resp.sent.web > 0 { parts.append("Web: \(resp.sent.web)") }
+                if resp.sent.telegram > 0 { parts.append("Telegram: \(resp.sent.telegram)") }
+                if resp.sent.webhook > 0 { parts.append("Webhook: \(resp.sent.webhook)") }
+                pushTestStatus = "Notification test envoyée (\(parts.joined(separator: " · ")))."
+            } else if let details = resp.details, !details.isEmpty {
+                pushTestStatus = details
+            } else {
+                pushTestStatus = "Requête transmise · vérifie que les notifications sont activées sur cet appareil."
+            }
+        } catch {
+            pushTestStatus = "Échec du test push : \(error.localizedDescription)"
+        }
+    }
+
+    private static func maskSecretHint(_ secret: String) -> String {
+        if secret.count <= 8 {
+            return String(secret.prefix(2)) + "…**"
+        }
+        return "\(secret.prefix(4))…\(secret.suffix(4))"
+    }
+
+    private static func generateDemoPairingCode() -> String {
+        let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        let suffix = (0..<6).map { _ in chars.randomElement() ?? "X" }
+        return "RUZU-\(String(suffix))"
     }
 
     public func startGoogleConnector(clientId: String? = nil, clientSecret: String? = nil) async {
@@ -1103,7 +1654,7 @@ public final class DotViewModel {
 
     public func saveSettings(serverUrl: String, authToken: String) {
         let trimmed = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.lowercased().hasPrefix("ruzu://") {
+        if PairingUriParser.parse(trimmed) != nil {
             Task { await pairFromQrPayload(trimmed) }
             return
         }
@@ -1116,7 +1667,13 @@ public final class DotViewModel {
         onboardingStatus = nil
         client.startWebSocket()
         client.restartWebSocket()
-        Task { await refreshAll() }
+        Task {
+            await refreshAll()
+            if let token = latestApnsToken {
+                await registerApnsToken(token)
+            }
+            await flushPendingDestinationIfNeeded()
+        }
     }
 
     public func pairFromQrPayload(_ rawPayload: String) async {
@@ -1149,6 +1706,11 @@ public final class DotViewModel {
             client.startWebSocket()
             client.restartWebSocket()
             await refreshAll()
+            if let token = latestApnsToken {
+                await registerApnsToken(token)
+            }
+            await flushPendingDestinationIfNeeded()
+            await maybePromptNotificationsAfterPairing()
         } catch {
             isPairing = false
             onboardingStatus = "Échec du couplage : \(error.localizedDescription)"
@@ -1161,7 +1723,7 @@ public final class DotViewModel {
             onboardingStatus = "URL de ta VM requise."
             return
         }
-        if trimmed.lowercased().hasPrefix("ruzu://") {
+        if PairingUriParser.parse(trimmed) != nil {
             await pairFromQrPayload(trimmed)
             return
         }
@@ -1186,6 +1748,11 @@ public final class DotViewModel {
             client.startWebSocket()
             client.restartWebSocket()
             await refreshAll()
+            if let token = latestApnsToken {
+                await registerApnsToken(token)
+            }
+            await flushPendingDestinationIfNeeded()
+            await maybePromptNotificationsAfterPairing()
         } catch {
             isPairing = false
             onboardingStatus = "Échec : \(error.localizedDescription)"
@@ -1200,6 +1767,7 @@ public final class DotViewModel {
         config = loaded
         client.config = loaded
         applyDemoSeed()
+        Task { await flushPendingDestinationIfNeeded() }
     }
 
     public func exitToOnboarding() {
@@ -1215,11 +1783,16 @@ public final class DotViewModel {
         artifacts = []
         routinePresets = []
         remoteMcpPresets = []
+        channels = []
         engines = []
         activeEngineId = "agy"
         lastSpokenTriggerMessage = nil
         activeVaultApproval = nil
         isSettingsOpen = false
+        isPermissionsOpen = false
+        pushTestStatus = nil
+        lastWebhookSigningSecret = nil
+        lastWebhookInboundPath = nil
         onboardingStatus = nil
     }
 
@@ -1228,7 +1801,22 @@ public final class DotViewModel {
         wsState = .connected
         activeThreadId = "main"
         lastSpokenTriggerMessage = nil
-        health = HealthResponse(ok: true, serverName: "Ruzu Démo", acpReady: true, browserReady: true, authMode: "demo", sessionId: nil, push: PushStatus(apnsConfigured: true, fcmConfigured: true))
+        health = HealthResponse(
+            ok: true,
+            serverName: "Ruzu Démo",
+            acpReady: true,
+            browserReady: true,
+            authMode: "demo",
+            sessionId: nil,
+            push: PushStatus(
+                apnsConfigured: true,
+                fcmConfigured: true,
+                relayConfigured: true,
+                webPushConfigured: true,
+                registeredDevices: 1,
+                webSubscriptions: 1
+            )
+        )
         gpmConfig = GpmExtensionConfig(enabled: true, googleConnected: true, passwordsSyncEnabled: true, accountHint: "demo@ruzu.me")
         connectedSites = [
             ConnectedSiteRecord(domain: "google.com", lastUrl: "https://accounts.google.com", connectedAt: now - 3_600_000),
@@ -1299,7 +1887,7 @@ public final class DotViewModel {
                 id: 1,
                 threadId: "main",
                 role: "assistant",
-                text: "Bienvenue dans la démo **Ruzu v1.3** (`ruzu.me`).\n\nExplore le sélecteur de **Fils & Objectifs** en haut, la **Veille proactive** (1 tap), les **Serveurs MCP distants**, tes **Fichiers** et la **Lecture vocale** sur chaque réponse.",
+                text: "Bienvenue dans la démo **Ruzu v1.4** (`ruzu.me`).\n\nExplore les **Canaux externes** (Telegram & Webhook), l'**Installateur multi-ACP** (Claude, Codex, OpenCode), les **Autorisations & Liens natifs** et la **Veille proactive**.",
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
@@ -1335,7 +1923,7 @@ public final class DotViewModel {
                 goalSummary: "",
                 pinned: true,
                 messageCount: mainMessages.count,
-                lastMessagePreview: "Bienvenue dans la démo Ruzu v1.3…",
+                lastMessagePreview: "Bienvenue dans la démo Ruzu v1.4…",
                 createdAt: now - 86_400_000,
                 updatedAt: now - 300_000
             ),
@@ -1452,10 +2040,88 @@ public final class DotViewModel {
 
         activeEngineId = "agy"
         engines = [
-            AcpEngineInfo(id: "agy", name: "AGY", command: "agy", installed: true, description: "Moteur Antigravity par défaut (optimisé Ruzu)"),
-            AcpEngineInfo(id: "claude", name: "Claude Code", command: "claude", installed: true, description: "Agent Anthropic Claude via ACP"),
-            AcpEngineInfo(id: "codex", name: "Codex", command: "codex", installed: false, description: "Agent OpenAI Codex CLI via ACP"),
-            AcpEngineInfo(id: "opencode", name: "OpenCode", command: "opencode", installed: false, description: "Agent open-source multi-modèles via ACP")
+            AcpEngineInfo(
+                id: "agy",
+                name: "AGY (Antigravity)",
+                command: "agy",
+                installed: true,
+                description: "Moteur Antigravity par défaut (optimisé Ruzu)",
+                installable: false,
+                installing: false,
+                packageName: nil,
+                envKeyName: nil,
+                hasCredentials: true,
+                credentialHint: nil
+            ),
+            AcpEngineInfo(
+                id: "claude",
+                name: "Claude Code",
+                command: "claude-code-acp",
+                installed: true,
+                description: "Agent Anthropic Claude via ACP",
+                installable: true,
+                installing: false,
+                packageName: "@zed-industries/claude-code-acp",
+                envKeyName: "ANTHROPIC_API_KEY",
+                hasCredentials: true,
+                credentialHint: "sk-a…9f2b"
+            ),
+            AcpEngineInfo(
+                id: "codex",
+                name: "OpenAI Codex",
+                command: "codex-acp",
+                installed: false,
+                description: "Agent OpenAI Codex CLI via ACP",
+                installable: true,
+                installing: false,
+                packageName: "@zed-industries/codex-acp",
+                envKeyName: "OPENAI_API_KEY",
+                hasCredentials: false,
+                credentialHint: nil
+            ),
+            AcpEngineInfo(
+                id: "opencode",
+                name: "OpenCode",
+                command: "opencode",
+                installed: false,
+                description: "Agent open-source multi-modèles via ACP",
+                installable: true,
+                installing: false,
+                packageName: "opencode-ai",
+                envKeyName: "OPENROUTER_API_KEY",
+                hasCredentials: false,
+                credentialHint: nil
+            )
+        ]
+
+        channels = [
+            ExternalChannelView(
+                id: "demo_telegram",
+                kind: "telegram",
+                displayName: "Telegram · @ruzu_demo_bot",
+                enabled: true,
+                forwardWatchers: true,
+                forwardSentinel: true,
+                botUsername: "@ruzu_demo_bot",
+                paired: false,
+                pairedChatLabel: nil,
+                pairingCode: "RUZU-84K2M9",
+                pairingExpiresAt: now + 600_000,
+                createdAt: now - 3_600_000,
+                updatedAt: now - 600_000
+            ),
+            ExternalChannelView(
+                id: "demo_webhook",
+                kind: "webhook",
+                displayName: "Bridge WhatsApp / n8n",
+                enabled: true,
+                forwardWatchers: true,
+                forwardSentinel: false,
+                webhookUrl: "https://hooks.exemple.fr/ruzu-whatsapp",
+                inboundPath: "/api/channels/webhook/demo_webhook/inbound",
+                createdAt: now - 7_200_000,
+                updatedAt: now - 1_200_000
+            )
         ]
 
         memories = [
@@ -1779,7 +2445,9 @@ public final class DotViewModel {
     }
 
     public func registerApnsToken(_ token: String) async {
-        try? await client.registerPushToken(token)
+        latestApnsToken = token
+        guard config.isConfigured && !config.isDemoMode else { return }
+        try? await client.registerPushToken(token, deviceId: config.deviceId)
     }
 
     private func handle(_ event: WsEvent) {
@@ -1885,6 +2553,8 @@ public final class DotViewModel {
         case let .enginesUpdated(active, list):
             activeEngineId = active
             engines = list
+        case let .channelsUpdated(list):
+            channels = list
         case let .threadReset(threadId):
             if threadId == activeThreadId {
                 messages = []

@@ -7,7 +7,10 @@ import com.agydots.dot.vault.VaultApprovalRequest
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -23,8 +26,41 @@ val hubJson = Json {
 @Serializable
 data class PushStatus(
     val apnsConfigured: Boolean = false,
-    val fcmConfigured: Boolean = false
+    val fcmConfigured: Boolean = false,
+    val relayConfigured: Boolean = false,
+    val webPushConfigured: Boolean = false,
+    val registeredDevices: Int = 0,
+    val webSubscriptions: Int = 0
 )
+
+@Serializable
+data class PushTestSentCounts(
+    val fcm: Int = 0,
+    val apns: Int = 0,
+    val web: Int = 0,
+    val telegram: Int = 0,
+    val webhook: Int = 0
+) {
+    val total: Int
+        get() = fcm + apns + web + telegram + webhook
+}
+
+@Serializable
+data class PushTestResponse(
+    val ok: Boolean = true,
+    val sent: PushTestSentCounts = PushTestSentCounts(),
+    val relayConfigured: Boolean = false,
+    val details: JsonElement? = null,
+    val error: String? = null
+) {
+    fun detailsText(): String? = when (details) {
+        is JsonPrimitive -> details.contentOrNull?.takeIf { it.isNotBlank() }
+        is JsonArray -> details.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
+            .joinToString(" · ")
+            .takeIf { it.isNotBlank() }
+        else -> null
+    }
+}
 
 @Serializable
 data class HealthResponse(
@@ -256,14 +292,23 @@ data class AcpEngineInfo(
     val name: String,
     val command: String = "",
     val installed: Boolean = false,
-    val description: String = ""
+    val description: String = "",
+    val installable: Boolean = false,
+    val installing: Boolean = false,
+    val packageName: String? = null,
+    val envKeyName: String? = null,
+    val hasCredentials: Boolean = false,
+    val credentialHint: String? = null
 )
 
 @Serializable
 data class EnginesResponse(
     val ok: Boolean = true,
     val active: String = "agy",
-    val engines: List<AcpEngineInfo> = emptyList()
+    val engines: List<AcpEngineInfo> = emptyList(),
+    val engine: AcpEngineInfo? = null,
+    val message: String? = null,
+    val error: String? = null
 )
 
 @Serializable
@@ -272,9 +317,99 @@ data class SetActiveEngineRequest(
 )
 
 @Serializable
+data class EngineCredentialsRequest(
+    val apiKey: String
+)
+
+@Serializable
 data class PushTokenRequest(
     val token: String,
-    val platform: String = "android"
+    val platform: String = "android",
+    val deviceId: String? = null
+)
+
+@Serializable
+data class ExternalChannelView(
+    val id: String,
+    val kind: String,
+    val displayName: String,
+    val enabled: Boolean = true,
+    val connected: Boolean = false,
+    val botUsername: String? = null,
+    val pairedChatsCount: Int = 0,
+    val ownerLinked: Boolean = false,
+    val ownerLabel: String? = null,
+    val pairingCode: String? = null,
+    val pairingExpiresAt: Long? = null,
+    val webhookUrl: String? = null,
+    val inboundPath: String? = null,
+    val hasSecret: Boolean = false,
+    val forwardWatchers: Boolean = true,
+    val forwardSentinel: Boolean = true,
+    val lastActivityAt: Long? = null,
+    val lastError: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+) {
+    val isOwnerPaired: Boolean
+        get() = ownerLinked || pairedChatsCount > 0
+}
+
+@Serializable
+data class ChannelsListResponse(
+    val channels: List<ExternalChannelView> = emptyList()
+)
+
+@Serializable
+data class TelegramSetupRequest(
+    val botToken: String,
+    val displayName: String? = null,
+    val forwardWatchers: Boolean = true,
+    val forwardSentinel: Boolean = true
+)
+
+@Serializable
+data class TelegramSetupResponse(
+    val ok: Boolean = true,
+    val channel: ExternalChannelView? = null,
+    val pairingCode: String? = null,
+    val pairingExpiresAt: Long? = null,
+    val channels: List<ExternalChannelView> = emptyList(),
+    val error: String? = null
+)
+
+@Serializable
+data class WebhookSetupRequest(
+    val displayName: String,
+    val webhookUrl: String,
+    val secret: String? = null,
+    val forwardWatchers: Boolean = true,
+    val forwardSentinel: Boolean = true
+)
+
+@Serializable
+data class WebhookSetupResponse(
+    val ok: Boolean = true,
+    val channel: ExternalChannelView? = null,
+    val signingSecret: String? = null,
+    val inboundPath: String? = null,
+    val channels: List<ExternalChannelView> = emptyList(),
+    val error: String? = null
+)
+
+@Serializable
+data class ChannelPatchRequest(
+    val enabled: Boolean? = null,
+    val forwardWatchers: Boolean? = null,
+    val forwardSentinel: Boolean? = null
+)
+
+@Serializable
+data class ChannelMutationResponse(
+    val ok: Boolean = true,
+    val channel: ExternalChannelView? = null,
+    val channels: List<ExternalChannelView> = emptyList(),
+    val error: String? = null
 )
 
 @Serializable
@@ -335,6 +470,7 @@ sealed interface WsEvent {
     data class GpmExtensionUpdated(val gpm: GpmExtensionConfig) : WsEvent
     data class ConnectionsUpdated(val sites: List<ConnectedSiteRecord>) : WsEvent
     data class ConnectorsUpdated(val connectors: List<ConnectorView>) : WsEvent
+    data class ChannelsUpdated(val channels: List<ExternalChannelView>) : WsEvent
     data class MemoriesUpdated(val memories: List<MemoryRecord>) : WsEvent
     data class RoutinesUpdated(val routines: List<RoutineRecord>) : WsEvent
     data class ActivityUpdated(val items: List<ActivityLogRecord>) : WsEvent
@@ -409,6 +545,9 @@ fun parseWsEvent(raw: String): WsEvent {
         )
         "connectors:updated" -> WsEvent.ConnectorsUpdated(
             connectors = hubJson.decodeFromJsonElement<List<ConnectorView>>(obj.getValue("connectors"))
+        )
+        "channels:updated" -> WsEvent.ChannelsUpdated(
+            channels = hubJson.decodeFromJsonElement<List<ExternalChannelView>>(obj.getValue("channels"))
         )
         "memories:updated" -> WsEvent.MemoriesUpdated(
             memories = hubJson.decodeFromJsonElement<List<MemoryRecord>>(obj.getValue("memories"))

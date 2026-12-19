@@ -37,12 +37,17 @@ public enum PairingUriParser {
     public static func parse(_ raw: String) -> ParsedPairingUri? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let comps = URLComponents(string: trimmed),
-              comps.scheme?.lowercased() == "ruzu" else {
+              let scheme = comps.scheme?.lowercased() else {
             return nil
         }
         let host = (comps.host ?? "").lowercased()
-        let path = comps.path.lowercased()
-        guard host == "pair" || path == "/pair" else { return nil }
+        let path = comps.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+
+        let isCustomPair = (scheme == "ruzu") && (host == "pair" || (host.isEmpty && path == "pair"))
+        let isUniversalPair = (scheme == "https") &&
+            (host == "ruzu.me" || host == "www.ruzu.me") &&
+            (path == "pair" || path == "open/pair")
+        guard isCustomPair || isUniversalPair else { return nil }
 
         let items = comps.queryItems ?? []
         let rawUrl = items.first(where: { $0.name == "u" || $0.name == "url" })?.value?
@@ -83,6 +88,7 @@ public final class KeychainStore: @unchecked Sendable {
     private let configuredKey = "ruzu_is_configured"
     private let demoModeKey = "ruzu_is_demo_mode"
     private let deviceIdKey = "ruzu_device_id"
+    private let notifRationaleKey = "ruzu_notif_rationale_shown"
 
     public init() {}
 
@@ -135,6 +141,14 @@ public final class KeychainStore: @unchecked Sendable {
     public func clearToOnboarding() {
         UserDefaults.standard.set(false, forKey: configuredKey)
         UserDefaults.standard.set(false, forKey: demoModeKey)
+    }
+
+    public func hasShownNotificationRationale() -> Bool {
+        UserDefaults.standard.bool(forKey: notifRationaleKey)
+    }
+
+    public func setShownNotificationRationale(_ shown: Bool) {
+        UserDefaults.standard.set(shown, forKey: notifRationaleKey)
     }
 
     private func writeKeychainValue(_ value: String, account: String) {

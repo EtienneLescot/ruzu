@@ -90,7 +90,34 @@ export interface RoutineRecord {
 export interface PushTokenRecord {
   token: string;
   platform: string | null;
+  device_id: string | null;
+  push_e2e_key: string | null;
   updated_at: number;
+}
+
+export interface WebPushSubscriptionRecord {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ExternalChannelKind = "telegram" | "webhook";
+
+export interface StoredExternalChannelRecord {
+  id: string;
+  kind: ExternalChannelKind;
+  displayName: string;
+  enabled: boolean;
+  configJson: string;
+  secretsEnc: string | null;
+  forwardWatchers: boolean;
+  forwardSentinel: boolean;
+  lastActivityAt: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface GpmExtensionConfig {
@@ -246,6 +273,31 @@ export class HubDatabase {
       CREATE TABLE IF NOT EXISTS push_tokens (
         token TEXT PRIMARY KEY,
         platform TEXT,
+        device_id TEXT,
+        push_e2e_key TEXT,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS web_push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS external_channels (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        secrets_enc TEXT,
+        forward_watchers INTEGER NOT NULL DEFAULT 1,
+        forward_sentinel INTEGER NOT NULL DEFAULT 1,
+        last_activity_at INTEGER,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
 
@@ -342,6 +394,8 @@ export class HubDatabase {
     this.ensureColumn("routines", "state_json", "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn("routines", "thread_id", "TEXT NOT NULL DEFAULT 'main'");
     this.ensureColumn("messages", "artifacts_json", "TEXT");
+    this.ensureColumn("push_tokens", "device_id", "TEXT");
+    this.ensureColumn("push_tokens", "push_e2e_key", "TEXT");
 
     // Seed default main thread
     const now = Date.now();
@@ -619,6 +673,19 @@ export class HubDatabase {
       .run(id, title, kind, goalSummary, pinned, now, now);
 
     return this.getThread(id)!;
+  }
+
+  ensureChannelThread(id: string, title: string): ThreadRecord {
+    const cleanId = id.trim().slice(0, 64) || "main";
+    const cleanTitle = title.trim().slice(0, 120) || "Canal externe";
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO threads (id, title, kind, status, goal_summary, pinned, created_at, updated_at)
+         VALUES (?, ?, 'chat', 'active', '', 0, ?, ?)`
+      )
+      .run(cleanId, cleanTitle, now, now);
+    return this.getThread(cleanId)!;
   }
 
   updateThread(
@@ -1057,14 +1124,22 @@ export class HubDatabase {
     return Number(res.changes) > 0;
   }
 
-  upsertPushToken(token: string, platform?: string): void {
+  upsertPushToken(
+    token: string,
+    platform?: string,
+    opts?: { deviceId?: string | null; pushE2eKey?: string | null }
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO push_tokens (token, platform, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, updated_at = excluded.updated_at`
+        `INSERT INTO push_tokens (token, platform, device_id, push_e2e_key, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(token) DO UPDATE SET
+           platform = COALESCE(excluded.platform, push_tokens.platform),
+           device_id = COALESCE(excluded.device_id, push_tokens.device_id),
+           push_e2e_key = COALESCE(excluded.push_e2e_key, push_tokens.push_e2e_key),
+           updated_at = excluded.updated_at`
       )
-      .run(token, platform ?? null, Date.now());
+      .run(token, platform ?? null, opts?.deviceId ?? null, opts?.pushE2eKey ?? null, Date.now());
   }
 
   deletePushToken(token: string): void {
@@ -1073,13 +1148,77 @@ export class HubDatabase {
 
   listPushTokenRecords(): PushTokenRecord[] {
     return this.db
-      .prepare("SELECT token, platform, updated_at FROM push_tokens ORDER BY updated_at DESC")
+      .prepare(
+        "SELECT token, platform, device_id, push_e2e_key, updated_at FROM push_tokens ORDER BY updated_at DESC"
+      )
       .all() as unknown as PushTokenRecord[];
   }
 
   listPushTokens(): string[] {
     const rows = this.db.prepare("SELECT token FROM push_tokens").all() as Array<{ token: string }>;
     return rows.map((r) => r.token);
+  }
+
+  upsertWebPushSubscription(input: {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+  }): WebPushSubscriptionRecord {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO web_push_subscriptions (endpoint, p256dh, auth, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET
+           p256dh = excluded.p256dh,
+           auth = excluded.auth,
+           updated_at = excluded.updated_at`
+      )
+      .run(input.endpoint, input.p256dh, input.auth, now, now);
+    const row = this.db
+      .prepare(
+        "SELECT endpoint, p256dh, auth, created_at, updated_at FROM web_push_subscriptions WHERE endpoint = ?"
+      )
+      .get(input.endpoint) as {
+      endpoint: string;
+      p256dh: string;
+      auth: string;
+      created_at: number;
+      updated_at: number;
+    };
+    return {
+      endpoint: row.endpoint,
+      p256dh: row.p256dh,
+      auth: row.auth,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  deleteWebPushSubscription(endpoint: string): boolean {
+    const res = this.db.prepare("DELETE FROM web_push_subscriptions WHERE endpoint = ?").run(endpoint);
+    return Number(res.changes) > 0;
+  }
+
+  listWebPushSubscriptions(): WebPushSubscriptionRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT endpoint, p256dh, auth, created_at, updated_at FROM web_push_subscriptions ORDER BY updated_at DESC"
+      )
+      .all() as Array<{
+      endpoint: string;
+      p256dh: string;
+      auth: string;
+      created_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      endpoint: r.endpoint,
+      p256dh: r.p256dh,
+      auth: r.auth,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
   }
 
   listVaultSites(): VaultSiteRecord[] {
@@ -1397,10 +1536,211 @@ export class HubDatabase {
     }));
   }
 
+  getPairedDevicePushKey(deviceId: string): string | null {
+    const clean = deviceId.trim();
+    if (!clean) return null;
+    const row = this.db
+      .prepare("SELECT push_e2e_key FROM paired_devices WHERE id = ? AND revoked_at IS NULL")
+      .get(clean) as { push_e2e_key: string | null } | undefined;
+    return row?.push_e2e_key ?? null;
+  }
+
   revokePairedDevice(id: string): boolean {
     const res = this.db
       .prepare("UPDATE paired_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
       .run(Date.now(), id);
+    if (Number(res.changes) > 0) {
+      this.db.prepare("DELETE FROM push_tokens WHERE device_id = ?").run(id);
+      return true;
+    }
+    return false;
+  }
+
+  // ---- Omnichannel External Bridges ----
+
+  private mapExternalChannelRow(r: {
+    id: string;
+    kind: string;
+    display_name: string;
+    enabled: number;
+    config_json: string;
+    secrets_enc: string | null;
+    forward_watchers: number;
+    forward_sentinel: number;
+    last_activity_at: number | null;
+    last_error: string | null;
+    created_at: number;
+    updated_at: number;
+  }): StoredExternalChannelRecord {
+    return {
+      id: r.id,
+      kind: (r.kind === "telegram" ? "telegram" : "webhook") as ExternalChannelKind,
+      displayName: r.display_name,
+      enabled: r.enabled === 1,
+      configJson: r.config_json,
+      secretsEnc: r.secrets_enc,
+      forwardWatchers: r.forward_watchers === 1,
+      forwardSentinel: r.forward_sentinel === 1,
+      lastActivityAt: r.last_activity_at,
+      lastError: r.last_error,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  listExternalChannels(): StoredExternalChannelRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, kind, display_name, enabled, config_json, secrets_enc,
+                forward_watchers, forward_sentinel, last_activity_at, last_error,
+                created_at, updated_at
+         FROM external_channels
+         ORDER BY CASE WHEN kind = 'telegram' THEN 0 ELSE 1 END, created_at DESC`
+      )
+      .all() as Array<{
+      id: string;
+      kind: string;
+      display_name: string;
+      enabled: number;
+      config_json: string;
+      secrets_enc: string | null;
+      forward_watchers: number;
+      forward_sentinel: number;
+      last_activity_at: number | null;
+      last_error: string | null;
+      created_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => this.mapExternalChannelRow(r));
+  }
+
+  getExternalChannel(id: string): StoredExternalChannelRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, kind, display_name, enabled, config_json, secrets_enc,
+                forward_watchers, forward_sentinel, last_activity_at, last_error,
+                created_at, updated_at
+         FROM external_channels WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          kind: string;
+          display_name: string;
+          enabled: number;
+          config_json: string;
+          secrets_enc: string | null;
+          forward_watchers: number;
+          forward_sentinel: number;
+          last_activity_at: number | null;
+          last_error: string | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return row ? this.mapExternalChannelRow(row) : null;
+  }
+
+  upsertExternalChannel(input: {
+    id: string;
+    kind: ExternalChannelKind;
+    displayName: string;
+    enabled?: boolean;
+    configJson?: string;
+    secretsEnc?: string | null;
+    forwardWatchers?: boolean;
+    forwardSentinel?: boolean;
+    lastActivityAt?: number | null;
+    lastError?: string | null;
+  }): StoredExternalChannelRecord {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO external_channels
+           (id, kind, display_name, enabled, config_json, secrets_enc,
+            forward_watchers, forward_sentinel, last_activity_at, last_error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           kind = excluded.kind,
+           display_name = excluded.display_name,
+           enabled = excluded.enabled,
+           config_json = excluded.config_json,
+           secrets_enc = excluded.secrets_enc,
+           forward_watchers = excluded.forward_watchers,
+           forward_sentinel = excluded.forward_sentinel,
+           last_activity_at = COALESCE(excluded.last_activity_at, external_channels.last_activity_at),
+           last_error = excluded.last_error,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        input.id,
+        input.kind,
+        input.displayName.trim().slice(0, 80) || input.kind,
+        input.enabled === false ? 0 : 1,
+        input.configJson ?? "{}",
+        input.secretsEnc ?? null,
+        input.forwardWatchers === false ? 0 : 1,
+        input.forwardSentinel === false ? 0 : 1,
+        input.lastActivityAt ?? null,
+        input.lastError ?? null,
+        now,
+        now
+      );
+    return this.getExternalChannel(input.id)!;
+  }
+
+  updateExternalChannel(
+    id: string,
+    patch: Partial<{
+      displayName: string;
+      enabled: boolean;
+      configJson: string;
+      secretsEnc: string | null;
+      forwardWatchers: boolean;
+      forwardSentinel: boolean;
+      lastActivityAt: number | null;
+      lastError: string | null;
+    }>
+  ): StoredExternalChannelRecord | null {
+    const existing = this.getExternalChannel(id);
+    if (!existing) return null;
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE external_channels
+         SET display_name = ?, enabled = ?, config_json = ?, secrets_enc = ?,
+             forward_watchers = ?, forward_sentinel = ?, last_activity_at = ?, last_error = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        patch.displayName !== undefined ? patch.displayName.trim().slice(0, 80) : existing.displayName,
+        patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled ? 1 : 0,
+        patch.configJson !== undefined ? patch.configJson : existing.configJson,
+        patch.secretsEnc !== undefined ? patch.secretsEnc : existing.secretsEnc,
+        patch.forwardWatchers !== undefined
+          ? patch.forwardWatchers
+            ? 1
+            : 0
+          : existing.forwardWatchers
+            ? 1
+            : 0,
+        patch.forwardSentinel !== undefined
+          ? patch.forwardSentinel
+            ? 1
+            : 0
+          : existing.forwardSentinel
+            ? 1
+            : 0,
+        patch.lastActivityAt !== undefined ? patch.lastActivityAt : existing.lastActivityAt,
+        patch.lastError !== undefined ? patch.lastError : existing.lastError,
+        now,
+        id
+      );
+    return this.getExternalChannel(id)!;
+  }
+
+  deleteExternalChannel(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM external_channels WHERE id = ?").run(id);
     return Number(res.changes) > 0;
   }
 

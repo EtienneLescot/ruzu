@@ -86,6 +86,7 @@ services:
       AGY_DOTS_AUTH_MODE: ${AGY_DOTS_AUTH_MODE:-tailnet}
       AGY_DOTS_TOKEN: ${AGY_DOTS_TOKEN:-}
       RUZU_PUBLIC_URL: ${RUZU_PUBLIC_URL:-}
+      RUZU_PUSH_RELAY_URL: ${RUZU_PUSH_RELAY_URL:-https://push.ruzu.me}
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
       APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-me.ruzu.app}

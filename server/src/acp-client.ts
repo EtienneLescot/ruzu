@@ -67,6 +67,7 @@ export class AcpClient {
   private activeSessionId: string | null = null;
   private runtimeCommand?: string;
   private runtimeArgs?: string[];
+  private runtimeExtraEnv?: Record<string, string | undefined>;
   private initialized = false;
   private initPromise: Promise<void> | null = null;
   private turnQueue: Promise<void> = Promise.resolve();
@@ -84,6 +85,7 @@ export class AcpClient {
       systemPromptPath?: string;
       command?: string;
       args?: string[];
+      extraEnv?: Record<string, string | undefined>;
       requestTimeoutMs?: number;
     }
   ) {}
@@ -110,9 +112,14 @@ export class AcpClient {
     return this.opts.args || ["acp", "--sandbox", "--dangerously-skip-permissions"];
   }
 
-  async configureEngine(command: string, args: string[]): Promise<void> {
+  async configureEngine(
+    command: string,
+    args: string[],
+    extraEnv?: Record<string, string | undefined>
+  ): Promise<void> {
     this.runtimeCommand = command;
     this.runtimeArgs = args;
+    this.runtimeExtraEnv = extraEnv ? { ...extraEnv } : {};
     const prevProc = this.proc;
     this.resetProcessState("engine switched");
     if (prevProc && !prevProc.killed) {
@@ -295,10 +302,19 @@ export class AcpClient {
 
     const doInit = async (): Promise<void> => {
       fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
+      const extraEnv = this.runtimeExtraEnv ?? this.opts.extraEnv ?? {};
+      const childEnv: NodeJS.ProcessEnv = { ...process.env };
+      for (const [k, v] of Object.entries(extraEnv)) {
+        if (v === undefined) {
+          delete childEnv[k];
+        } else {
+          childEnv[k] = v;
+        }
+      }
       const spawned = spawn(this.command, this.args, {
         cwd: this.opts.workspaceDir,
         stdio: ["pipe", "pipe", "pipe"],
-        env: process.env,
+        env: childEnv,
       });
       this.proc = spawned;
 

@@ -155,6 +155,8 @@
         const pushParts = [];
         if (h.push?.apnsConfigured) pushParts.push("APNs");
         if (h.push?.fcmConfigured) pushParts.push("FCM");
+        if (h.push?.relayConfigured) pushParts.push("Relais E2EE");
+        if (h.push?.webPushConfigured) pushParts.push("Web Push");
         setPill("dot-push", "txt-push", pushParts.length ? "ok" : "warn", pushParts.length ? "Push : " + pushParts.join(" + ") : "Push : local WebSocket");
       } catch {
         setPill("dot-acp", "txt-acp", "err", "VM hors ligne");

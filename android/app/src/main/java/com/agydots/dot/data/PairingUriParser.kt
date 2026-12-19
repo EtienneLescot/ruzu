@@ -11,14 +11,18 @@ data class ParsedPairingUri(
 object PairingUriParser {
     fun parse(raw: String): ParsedPairingUri? {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("ruzu://", ignoreCase = true)) return null
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("ruzu", ignoreCase = true)) return null
-        val host = uri.host.orEmpty()
-        val path = uri.path.orEmpty()
-        if (!host.equals("pair", ignoreCase = true) && !path.equals("/pair", ignoreCase = true)) {
-            return null
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        val path = uri.path.orEmpty().trimEnd('/')
+
+        val isValidPairingRoute = when (scheme) {
+            "ruzu" -> host == "pair" || path.equals("/pair", ignoreCase = true)
+            "https" -> (host == "ruzu.me" || host == "www.ruzu.me") &&
+                (path.equals("/pair", ignoreCase = true) || path.equals("/open/pair", ignoreCase = true))
+            else -> false
         }
+        if (!isValidPairingRoute) return null
 
         val query = uri.rawQuery.orEmpty()
         if (query.isBlank()) return null
@@ -27,8 +31,8 @@ object PairingUriParser {
         query.split("&").forEach { part ->
             val idx = part.indexOf('=')
             if (idx > 0) {
-                val k = URLDecoder.decode(part.substring(0, idx), "UTF-8").trim()
-                val v = URLDecoder.decode(part.substring(idx + 1), "UTF-8").trim()
+                val k = runCatching { URLDecoder.decode(part.substring(0, idx), "UTF-8").trim() }.getOrDefault("")
+                val v = runCatching { URLDecoder.decode(part.substring(idx + 1), "UTF-8").trim() }.getOrDefault("")
                 if (k.isNotEmpty()) params[k] = v
             }
         }
@@ -51,7 +55,9 @@ object PairingUriParser {
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host?.lowercase() ?: return false
         if (host.isBlank()) return false
-        if (scheme == "https") return true
+        if (scheme == "https") {
+            return host == "localhost" || host.contains('.')
+        }
         // Allow plain HTTP strictly on local/private test addresses
         if (scheme == "http") {
             return host == "localhost" ||

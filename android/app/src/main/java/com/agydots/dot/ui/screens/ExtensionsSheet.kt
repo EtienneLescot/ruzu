@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,13 +26,16 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Webhook
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,12 +62,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.agydots.dot.data.ExternalChannelView
 import com.agydots.dot.data.HubApiClient
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBorder
@@ -75,6 +82,7 @@ import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
 import com.agydots.dot.ui.theme.RuzuAccent
+import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
@@ -103,11 +111,19 @@ fun ExtensionsSheet(
     emailPresets: List<EmailPreset>,
     remoteMcpPresets: List<RemoteMcpPreset>,
     isBusyConnector: Boolean,
+    externalChannels: List<ExternalChannelView>,
+    isBusyChannel: Boolean,
+    lastCreatedWebhookSecret: String?,
     gpmConfig: GpmExtensionConfig,
     isActivatingGpm: Boolean,
     connectedSites: List<ConnectedSiteRecord>,
     statusMessage: String?,
     onDismiss: () -> Unit,
+    onSetupTelegram: (botToken: String, displayName: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
+    onRegenerateTelegramPairingCode: () -> Unit,
+    onSetupWebhook: (displayName: String, webhookUrl: String, secret: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
+    onUpdateChannel: (id: String, enabled: Boolean?, forwardWatchers: Boolean?, forwardSentinel: Boolean?) -> Unit,
+    onDeleteChannel: (id: String) -> Unit,
     onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
     onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
     onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
@@ -187,6 +203,20 @@ fun ExtensionsSheet(
             val effectiveMcpPresets = remember(remoteMcpPresets) {
                 remoteMcpPresets.ifEmpty { FALLBACK_REMOTE_MCP_PRESETS }
             }
+
+            // ---- Omnichannel External Channels (Telegram, Webhook / WhatsApp) ----
+            ExternalChannelsSection(
+                channels = externalChannels,
+                isBusy = isBusyChannel,
+                lastCreatedWebhookSecret = lastCreatedWebhookSecret,
+                onSetupTelegram = onSetupTelegram,
+                onRegenerateTelegramPairingCode = onRegenerateTelegramPairingCode,
+                onSetupWebhook = onSetupWebhook,
+                onUpdateChannel = onUpdateChannel,
+                onDeleteChannel = onDeleteChannel
+            )
+
+            HorizontalDivider(color = DotBorder)
 
             // ---- Native Agent-Agnostic API Connectors ----
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1296,6 +1326,688 @@ private fun AutonomySelectorRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExternalChannelsSection(
+    channels: List<ExternalChannelView>,
+    isBusy: Boolean,
+    lastCreatedWebhookSecret: String?,
+    onSetupTelegram: (botToken: String, displayName: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
+    onRegenerateTelegramPairingCode: () -> Unit,
+    onSetupWebhook: (displayName: String, webhookUrl: String, secret: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
+    onUpdateChannel: (id: String, enabled: Boolean?, forwardWatchers: Boolean?, forwardSentinel: Boolean?) -> Unit,
+    onDeleteChannel: (id: String) -> Unit
+) {
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var showTelegramForm by rememberSaveable { mutableStateOf(false) }
+    var telegramToken by remember { mutableStateOf("") }
+    var telegramName by rememberSaveable { mutableStateOf("") }
+    var telegramWatchers by rememberSaveable { mutableStateOf(true) }
+    var telegramSentinel by rememberSaveable { mutableStateOf(true) }
+
+    var showWebhookForm by rememberSaveable { mutableStateOf(false) }
+    var webhookName by rememberSaveable { mutableStateOf("Pont WhatsApp") }
+    var webhookUrl by rememberSaveable { mutableStateOf("") }
+    var webhookSecret by remember { mutableStateOf("") }
+    var webhookWatchers by rememberSaveable { mutableStateOf(true) }
+    var webhookSentinel by rememberSaveable { mutableStateOf(true) }
+
+    var copiedTag by remember { mutableStateOf<String?>(null) }
+
+    val hasTelegram = remember(channels) { channels.any { it.kind == "telegram" } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "Canaux externes (Telegram, Webhook / WhatsApp)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = RuzuTextHi
+            )
+            Text(
+                "Pilote Ruzu depuis Telegram ou un pont WhatsApp / Webhook · appairage Zero-Trust et signatures HMAC.",
+                style = MaterialTheme.typography.labelSmall,
+                color = DotTextMuted
+            )
+        }
+
+        if (!lastCreatedWebhookSecret.isNullOrBlank()) {
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "Secret HMAC-SHA256 généré (à conserver)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DotEmerald
+                        )
+                        Text(
+                            lastCreatedWebhookSecret,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = RuzuTextHi,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(lastCreatedWebhookSecret))
+                            copiedTag = "secret"
+                        }
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = "Copier le secret",
+                            tint = DotEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (copiedTag == "secret") "Copié ✓" else "Copier",
+                            color = DotEmerald,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+        }
+
+        if (channels.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                channels.forEach { channel ->
+                    if (channel.kind == "telegram") {
+                        TelegramChannelCard(
+                            channel = channel,
+                            isBusy = isBusy,
+                            copied = copiedTag == channel.id,
+                            onCopyCode = { code ->
+                                clipboard.setText(AnnotatedString("/pair $code"))
+                                copiedTag = channel.id
+                            },
+                            onRegenerateCode = onRegenerateTelegramPairingCode,
+                            onToggleEnabled = { onUpdateChannel(channel.id, it, null, null) },
+                            onToggleWatchers = { onUpdateChannel(channel.id, null, it, null) },
+                            onToggleSentinel = { onUpdateChannel(channel.id, null, null, it) },
+                            onDisconnect = { onDeleteChannel(channel.id) }
+                        )
+                    } else {
+                        WebhookChannelCard(
+                            channel = channel,
+                            isBusy = isBusy,
+                            onToggleEnabled = { onUpdateChannel(channel.id, it, null, null) },
+                            onToggleWatchers = { onUpdateChannel(channel.id, null, it, null) },
+                            onToggleSentinel = { onUpdateChannel(channel.id, null, null, it) },
+                            onDisconnect = { onDeleteChannel(channel.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(
+                onClick = {
+                    showTelegramForm = !showTelegramForm
+                    if (showTelegramForm) showWebhookForm = false
+                },
+                enabled = !isBusy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                border = BorderStroke(1.dp, DotBorder),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    if (showTelegramForm) Icons.Rounded.ExpandLess else Icons.Rounded.Forum,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    if (hasTelegram) "Changer Telegram" else "Bot Telegram",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    showWebhookForm = !showWebhookForm
+                    if (showWebhookForm) showTelegramForm = false
+                },
+                enabled = !isBusy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                border = BorderStroke(1.dp, DotBorder),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    if (showWebhookForm) Icons.Rounded.ExpandLess else Icons.Rounded.Webhook,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "Webhook / WhatsApp",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = showTelegramForm) {
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Connecter un bot Telegram (@BotFather)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RuzuTextHi
+                    )
+                    Text(
+                        "Fonctionne en long-polling sortant (derrière NAT/pare-feu). Un code Zero-Trust RUZU-XXXXXX protège l'accès.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DotTextMuted
+                    )
+                    OutlinedTextField(
+                        value = telegramToken,
+                        onValueChange = { telegramToken = it },
+                        label = { Text("Jeton Bot Telegram (@BotFather)") },
+                        placeholder = { Text("123456789:AAH…", color = DotTextMuted) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = telegramName,
+                        onValueChange = { telegramName = it },
+                        label = { Text("Nom affiché (optionnel)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ChannelForwardTogglesRow(
+                        forwardWatchers = telegramWatchers,
+                        forwardSentinel = telegramSentinel,
+                        onToggleWatchers = { telegramWatchers = it },
+                        onToggleSentinel = { telegramSentinel = it }
+                    )
+                    Button(
+                        onClick = {
+                            if (telegramToken.isNotBlank()) {
+                                onSetupTelegram(
+                                    telegramToken.trim(),
+                                    telegramName.trim().ifEmpty { null },
+                                    telegramWatchers,
+                                    telegramSentinel
+                                )
+                                telegramToken = ""
+                                showTelegramForm = false
+                            }
+                        },
+                        enabled = !isBusy && telegramToken.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurface,
+                            disabledContentColor = DotTextMuted
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = RuzuOnInk
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Connecter Telegram", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showWebhookForm) {
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Ajouter un pont Webhook / WhatsApp",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RuzuTextHi
+                    )
+                    Text(
+                        "URL HTTPS publique signée avec HMAC-SHA256 (X-Ruzu-Signature) et protection anti-SSRF.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DotTextMuted
+                    )
+                    OutlinedTextField(
+                        value = webhookName,
+                        onValueChange = { webhookName = it },
+                        label = { Text("Nom du canal") },
+                        placeholder = { Text("Pont WhatsApp", color = DotTextMuted) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = webhookUrl,
+                        onValueChange = { webhookUrl = it },
+                        label = { Text("URL HTTPS sortante") },
+                        placeholder = { Text("https://hooks.exemple.fr/ruzu", color = DotTextMuted) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = webhookSecret,
+                        onValueChange = { webhookSecret = it },
+                        label = { Text("Secret HMAC (optionnel · auto-généré sinon)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ChannelForwardTogglesRow(
+                        forwardWatchers = webhookWatchers,
+                        forwardSentinel = webhookSentinel,
+                        onToggleWatchers = { webhookWatchers = it },
+                        onToggleSentinel = { webhookSentinel = it }
+                    )
+                    val canSubmitWebhook = !isBusy &&
+                        webhookName.trim().isNotEmpty() &&
+                        webhookUrl.trim().startsWith("https://", ignoreCase = true)
+                    Button(
+                        onClick = {
+                            if (canSubmitWebhook) {
+                                onSetupWebhook(
+                                    webhookName.trim(),
+                                    webhookUrl.trim(),
+                                    webhookSecret.trim().ifEmpty { null },
+                                    webhookWatchers,
+                                    webhookSentinel
+                                )
+                                webhookUrl = ""
+                                webhookSecret = ""
+                                showWebhookForm = false
+                            }
+                        },
+                        enabled = canSubmitWebhook,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurface,
+                            disabledContentColor = DotTextMuted
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = RuzuOnInk
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Ajouter le pont Webhook", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelegramChannelCard(
+    channel: ExternalChannelView,
+    isBusy: Boolean,
+    copied: Boolean,
+    onCopyCode: (String) -> Unit,
+    onRegenerateCode: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onToggleWatchers: (Boolean) -> Unit,
+    onToggleSentinel: (Boolean) -> Unit,
+    onDisconnect: () -> Unit
+) {
+    val botHandle = channel.botUsername?.takeIf { it.isNotBlank() }?.let { "@${it.removePrefix("@")}" }
+    Surface(
+        color = DotSurfaceVariant,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (channel.enabled) DotEmerald.copy(alpha = 0.55f) else DotBorder
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Rounded.Forum,
+                    contentDescription = null,
+                    tint = if (channel.enabled) DotEmerald else DotTextMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = channel.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RuzuTextHi,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            channel.isOwnerPaired -> {
+                                val countSuffix = if (channel.pairedChatsCount > 0) {
+                                    " · ${channel.pairedChatsCount} chat${if (channel.pairedChatsCount > 1) "s" else ""}"
+                                } else {
+                                    channel.ownerLabel?.let { " ($it)" }.orEmpty()
+                                }
+                                "Propriétaire vérifié$countSuffix"
+                            }
+                            botHandle != null -> "$botHandle · en attente de /pair"
+                            else -> "En attente d'appairage Zero-Trust"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (channel.isOwnerPaired) DotEmerald else DotAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = channel.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = ruzuSwitchColors()
+                )
+            }
+
+            val pairingCode = channel.pairingCode?.takeIf { it.isNotBlank() }
+            if (pairingCode != null) {
+                Surface(
+                    color = DotSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Code d'appairage Zero-Trust (10 min)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DotTextMuted
+                            )
+                            Text(
+                                text = "/pair $pairingCode",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = DotEmerald
+                            )
+                        }
+                        TextButton(onClick = { onCopyCode(pairingCode) }) {
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "Copier le code",
+                                tint = DotEmerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (copied) "Copié ✓" else "Copier",
+                                color = DotEmerald,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!channel.lastError.isNullOrBlank()) {
+                Text(
+                    text = "Dernière erreur : ${channel.lastError}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RuzuAccent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            ChannelForwardTogglesRow(
+                forwardWatchers = channel.forwardWatchers,
+                forwardSentinel = channel.forwardSentinel,
+                onToggleWatchers = onToggleWatchers,
+                onToggleSentinel = onToggleSentinel
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onRegenerateCode,
+                    enabled = !isBusy
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = DotEmerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Nouveau code",
+                        color = DotEmerald,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                TextButton(
+                    onClick = onDisconnect,
+                    enabled = !isBusy
+                ) {
+                    Text(
+                        "Déconnecter",
+                        color = RuzuAccent,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WebhookChannelCard(
+    channel: ExternalChannelView,
+    isBusy: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+    onToggleWatchers: (Boolean) -> Unit,
+    onToggleSentinel: (Boolean) -> Unit,
+    onDisconnect: () -> Unit
+) {
+    Surface(
+        color = DotSurfaceVariant,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (channel.enabled) DotEmerald.copy(alpha = 0.5f) else DotBorder
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Rounded.Webhook,
+                    contentDescription = null,
+                    tint = if (channel.enabled) DotEmerald else DotTextMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = channel.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            color = RuzuPositiveTint,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                "HMAC",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DotEmerald,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = channel.webhookUrl ?: channel.inboundPath ?: "Webhook bidirectionnel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = channel.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = ruzuSwitchColors()
+                )
+            }
+
+            ChannelForwardTogglesRow(
+                forwardWatchers = channel.forwardWatchers,
+                forwardSentinel = channel.forwardSentinel,
+                onToggleWatchers = onToggleWatchers,
+                onToggleSentinel = onToggleSentinel
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onDisconnect,
+                    enabled = !isBusy
+                ) {
+                    Text(
+                        "Déconnecter",
+                        color = RuzuAccent,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelForwardTogglesRow(
+    forwardWatchers: Boolean,
+    forwardSentinel: Boolean,
+    onToggleWatchers: (Boolean) -> Unit,
+    onToggleSentinel: (Boolean) -> Unit
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Surface(
+            color = if (forwardWatchers) RuzuPositiveTint else DotSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, if (forwardWatchers) DotEmerald else DotBorder),
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onToggleWatchers(!forwardWatchers) }
+        ) {
+            Text(
+                text = if (forwardWatchers) "✓ Veille relayée" else "Veille désactivée",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (forwardWatchers) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (forwardWatchers) DotEmerald else DotTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
+        Surface(
+            color = if (forwardSentinel) RuzuAccentSoft else DotSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, if (forwardSentinel) DotAmber else DotBorder),
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onToggleSentinel(!forwardSentinel) }
+        ) {
+            Text(
+                text = if (forwardSentinel) "✓ Sentinel relayé" else "Sentinel local",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (forwardSentinel) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (forwardSentinel) DotAmber else DotTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
         }
     }
 }

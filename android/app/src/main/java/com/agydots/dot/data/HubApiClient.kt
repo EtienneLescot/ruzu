@@ -205,10 +205,44 @@ class HubApiClient {
         )
     }
 
-    suspend fun registerPushToken(token: String) {
-        val body = hubJson.encodeToString(PushTokenRequest(token = token, platform = "android"))
-            .toRequestBody(JSON_MEDIA_TYPE)
-        executeEmpty(requestBuilder("/api/push-tokens").post(body).build())
+    suspend fun registerPushToken(token: String, deviceId: String? = config.deviceId) {
+        val payload = hubJson.encodeToString(
+            PushTokenRequest(
+                token = token,
+                platform = "android",
+                deviceId = deviceId?.takeIf { it.isNotBlank() }
+            )
+        )
+        withContext(Dispatchers.IO) {
+            val primaryReq = requestBuilder("/api/push/register")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            val primaryCode = httpClient.newCall(primaryReq).execute().use { resp ->
+                if (resp.isSuccessful) return@withContext
+                resp.code
+            }
+            if (primaryCode == 404) {
+                val legacyReq = requestBuilder("/api/push-tokens")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                httpClient.newCall(legacyReq).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
+                        throw IOException(extractError(resp.code, raw))
+                    }
+                }
+            } else {
+                throw IOException("Impossible d'enregistrer les notifications ($primaryCode)")
+            }
+        }
+    }
+
+    suspend fun sendTestPush(): PushTestResponse {
+        return executeJson(
+            requestBuilder("/api/push/test")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
     }
 
     suspend fun getGpmExtension(): GpmExtensionConfig {
@@ -503,6 +537,42 @@ class HubApiClient {
             targetFile
         }
 
+    // ---- Omnichannel External Channels ----
+
+    suspend fun getChannels(): List<ExternalChannelView> {
+        val resp: ChannelsListResponse = executeJson(requestBuilder("/api/channels").get().build())
+        return resp.channels
+    }
+
+    suspend fun setupTelegramChannel(request: TelegramSetupRequest): TelegramSetupResponse {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/channels/telegram").post(body).build())
+    }
+
+    suspend fun regenerateTelegramPairingCode(): TelegramSetupResponse {
+        return executeJson(
+            requestBuilder("/api/channels/telegram/pairing-code")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun setupWebhookChannel(request: WebhookSetupRequest): WebhookSetupResponse {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/channels/webhook").post(body).build())
+    }
+
+    suspend fun patchChannel(id: String, patch: ChannelPatchRequest): ChannelMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(patch).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/channels/$encoded").patch(body).build())
+    }
+
+    suspend fun deleteChannel(id: String): ChannelMutationResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(requestBuilder("/api/channels/$encoded").delete().build())
+    }
+
     // ---- Multi-ACP Engines ----
 
     suspend fun getEngines(): EnginesResponse {
@@ -513,6 +583,27 @@ class HubApiClient {
         val body = hubJson.encodeToString(SetActiveEngineRequest(id = id.trim()))
             .toRequestBody(JSON_MEDIA_TYPE)
         return executeJson(requestBuilder("/api/engines/active").patch(body).build())
+    }
+
+    suspend fun installEngine(id: String): EnginesResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(
+            requestBuilder("/api/engines/$encoded/install")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun saveEngineCredentials(id: String, apiKey: String): EnginesResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        val body = hubJson.encodeToString(EngineCredentialsRequest(apiKey = apiKey.trim()))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/engines/$encoded/credentials").post(body).build())
+    }
+
+    suspend fun deleteEngineCredentials(id: String): EnginesResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(requestBuilder("/api/engines/$encoded/credentials").delete().build())
     }
 
     fun buildLiveBrowserUrl(): String {

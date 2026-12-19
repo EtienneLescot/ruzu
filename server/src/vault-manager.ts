@@ -234,6 +234,7 @@ export class VaultManager {
   private cleanSigninActive = false;
   private approvalTtlMs: number;
   private passwordTokenTtlMs: number;
+  private onApprovalRequested?: (approval: PublicVaultApproval) => void;
 
   constructor(
     private db: HubDatabase,
@@ -255,6 +256,7 @@ export class VaultManager {
       typeCleanGoogleLogin?: CleanGoogleTypeFn;
       approvalTtlMs?: number;
       passwordTokenTtlMs?: number;
+      onApprovalRequested?: (approval: PublicVaultApproval) => void;
     } = {}
   ) {
     this.findTab = opts.findTab ?? findMatchingBrowserTab;
@@ -272,6 +274,7 @@ export class VaultManager {
     this.typeCleanGoogleLogin = opts.typeCleanGoogleLogin ?? defaultTypeCleanGoogleLogin;
     this.approvalTtlMs = opts.approvalTtlMs ?? 300_000;
     this.passwordTokenTtlMs = opts.passwordTokenTtlMs ?? 90_000;
+    this.onApprovalRequested = opts.onApprovalRequested;
   }
 
   listPendingApprovals(): PublicVaultApproval[] {
@@ -967,11 +970,25 @@ export class VaultManager {
         approval: publicView,
       });
 
+      const deepLink = `ruzu://approval/${id}`;
       void sendPushNotification(this.db, {
         title: input.pushTitle,
         body: publicView.reason,
-        data: { type: "vault_approval", approvalId: id, domain: input.domain, kind: input.kind },
+        type: "vault_approval",
+        channel: "sentinel",
+        deepLink,
+        approvalId: id,
+        data: {
+          type: "vault_approval",
+          channel: "sentinel",
+          deepLink,
+          approvalId: id,
+          domain: input.domain,
+          kind: input.kind,
+        },
       });
+
+      this.onApprovalRequested?.(publicView);
     });
   }
 

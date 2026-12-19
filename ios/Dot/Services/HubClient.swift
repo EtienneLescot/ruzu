@@ -186,9 +186,22 @@ public final class HubClient: @unchecked Sendable {
         try await requestEmpty("/api/routines/\(id)/run", method: "POST", body: Data("{}".utf8))
     }
 
-    public func registerPushToken(_ token: String) async throws {
-        let body = try JSONSerialization.data(withJSONObject: ["token": token, "platform": "ios"])
-        try await requestEmpty("/api/push-tokens", method: "POST", body: body)
+    public func registerPushToken(_ token: String, deviceId: String? = nil) async throws {
+        var payload: [String: String] = ["token": token, "platform": "ios"]
+        let cleanDeviceId = deviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanDeviceId, !cleanDeviceId.isEmpty {
+            payload["deviceId"] = cleanDeviceId
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        do {
+            try await requestEmpty("/api/push/register", method: "POST", body: body)
+        } catch HubClientError.serverError(let code, _) where code == 404 {
+            try await requestEmpty("/api/push-tokens", method: "POST", body: body)
+        }
+    }
+
+    public func sendTestPush() async throws -> PushTestResponse {
+        try await requestJson("/api/push/test", method: "POST", body: Data("{}".utf8))
     }
 
     public func getGpmExtension() async throws -> GpmExtensionConfig {
@@ -394,6 +407,64 @@ public final class HubClient: @unchecked Sendable {
     public func setActiveEngine(id: String) async throws -> SetActiveEngineResponse {
         let body = try JSONEncoder().encode(SetActiveEngineRequest(id: id))
         return try await requestJson("/api/engines/active", method: "PATCH", body: body)
+    }
+
+    public func installEngine(id: String) async throws -> EngineMutationResponse {
+        let encoded = encodePathSegment(id)
+        return try await requestJson("/api/engines/\(encoded)/install", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func saveEngineCredentials(id: String, apiKey: String) async throws -> EngineMutationResponse {
+        let encoded = encodePathSegment(id)
+        let body = try JSONEncoder().encode(EngineCredentialsRequest(apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)))
+        return try await requestJson("/api/engines/\(encoded)/credentials", method: "POST", body: body)
+    }
+
+    public func deleteEngineCredentials(id: String) async throws -> EngineMutationResponse {
+        let encoded = encodePathSegment(id)
+        return try await requestJson("/api/engines/\(encoded)/credentials", method: "DELETE")
+    }
+
+    // MARK: - Omnichannel External Channels
+
+    public func getChannels() async throws -> [ExternalChannelView] {
+        let resp: ChannelsListResponse = try await requestJson("/api/channels", method: "GET")
+        return resp.channels
+    }
+
+    public func configureTelegramChannel(_ request: TelegramSetupRequest) async throws -> TelegramSetupResponse {
+        let body = try JSONEncoder().encode(request)
+        return try await requestJson("/api/channels/telegram", method: "POST", body: body)
+    }
+
+    public func regenerateTelegramPairingCode() async throws -> TelegramSetupResponse {
+        try await requestJson("/api/channels/telegram/pairing-code", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func addWebhookChannel(_ request: WebhookSetupRequest) async throws -> WebhookSetupResponse {
+        let body = try JSONEncoder().encode(request)
+        return try await requestJson("/api/channels/webhook", method: "POST", body: body)
+    }
+
+    public func updateChannel(
+        id: String,
+        enabled: Bool? = nil,
+        forwardWatchers: Bool? = nil,
+        forwardSentinel: Bool? = nil
+    ) async throws -> ChannelMutationResponse {
+        let encoded = encodePathSegment(id)
+        let payload = ChannelPatchRequest(
+            enabled: enabled,
+            forwardWatchers: forwardWatchers,
+            forwardSentinel: forwardSentinel
+        )
+        let body = try JSONEncoder().encode(payload)
+        return try await requestJson("/api/channels/\(encoded)", method: "PATCH", body: body)
+    }
+
+    public func deleteChannel(id: String) async throws -> ChannelMutationResponse {
+        let encoded = encodePathSegment(id)
+        return try await requestJson("/api/channels/\(encoded)", method: "DELETE")
     }
 
     // MARK: - Memory & Activity Audit Trail

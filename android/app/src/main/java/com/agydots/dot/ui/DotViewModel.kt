@@ -12,7 +12,9 @@ import com.agydots.dot.data.AcpEngineInfo
 import com.agydots.dot.data.ActivityLogRecord
 import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.BrowserTab
+import com.agydots.dot.data.ChannelPatchRequest
 import com.agydots.dot.data.ChatMessage
+import com.agydots.dot.data.ExternalChannelView
 import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubApiClient
 import com.agydots.dot.data.HubConfig
@@ -24,8 +26,11 @@ import com.agydots.dot.data.PairingUriParser
 import com.agydots.dot.data.PatchThreadRequest
 import com.agydots.dot.data.RoutinePreset
 import com.agydots.dot.data.RoutineRecord
+import com.agydots.dot.data.RuzuDestination
+import com.agydots.dot.data.TelegramSetupRequest
 import com.agydots.dot.data.ThreadRecord
 import com.agydots.dot.data.ToolEventRecord
+import com.agydots.dot.data.WebhookSetupRequest
 import com.agydots.dot.data.WsConnectionState
 import com.agydots.dot.data.WsEvent
 import com.agydots.dot.notifications.DotNotifications
@@ -86,6 +91,8 @@ data class DotUiState(
     val engines: List<AcpEngineInfo> = emptyList(),
     val activeEngineId: String = "agy",
     val isSwitchingEngine: Boolean = false,
+    val installingEngineId: String? = null,
+    val isSavingEngineCredentials: Boolean = false,
     val engineStatusMessage: String? = null,
     val autoReadAloud: Boolean = false,
     val pendingAutoReadMessage: ChatMessage? = null,
@@ -96,6 +103,9 @@ data class DotUiState(
     val emailPresets: List<EmailPreset> = emptyList(),
     val remoteMcpPresets: List<RemoteMcpPreset> = emptyList(),
     val isBusyConnector: Boolean = false,
+    val externalChannels: List<ExternalChannelView> = emptyList(),
+    val isBusyChannel: Boolean = false,
+    val lastCreatedWebhookSecret: String? = null,
     val pendingOAuthLaunchUrl: String? = null,
     val pendingSharedText: String? = null,
     val isSending: Boolean = false,
@@ -104,8 +114,13 @@ data class DotUiState(
     val isGoogleSignInFlow: Boolean = false,
     val isExtensionsOpen: Boolean = false,
     val isMemoryActivityOpen: Boolean = false,
+    val memoryInitialTab: Int = 0,
     val isRoutinesOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
+    val settingsFocusEngines: Boolean = false,
+    val isPermissionsOpen: Boolean = false,
+    val isSendingTestPush: Boolean = false,
+    val pushTestStatus: String? = null,
     val activeVaultApproval: VaultApprovalRequest? = null,
     val approvalStep: String = "credentials",
     val approvalPromptHint: String? = null,
@@ -132,12 +147,13 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     private var pushPollJob: Job? = null
     private val demoMessagesByThread = mutableMapOf<String, List<ChatMessage>>()
     private var lastAutoReadMessageId: Long? = null
+    private var pendingDestination: RuzuDestination? = null
 
     @Volatile
     var isAppInForeground: Boolean = true
 
     init {
-        DotNotifications.ensureChannel(application)
+        DotNotifications.ensureChannels(application)
         observeWebSocket()
         when {
             apiClient.config.isDemoMode -> applyDemoSeed()
@@ -157,6 +173,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     refreshHealthAndMessages()
                     refreshGpmExtension()
                     refreshConnectors()
+                    refreshChannels()
                 }
             }
         }
@@ -267,10 +284,13 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 refreshArtifacts()
                 if (!isAppInForeground && event.message.takeoverRequested) {
                     DotNotifications.showAlert(
-                        getApplication(),
-                        "Ruzu attend ton action",
-                        event.message.text,
-                        openBrowser = true
+                        context = getApplication(),
+                        title = "Ruzu attend ton action",
+                        body = event.message.text,
+                        openBrowser = true,
+                        channel = "sentinel",
+                        deepLink = "ruzu://browser",
+                        type = "takeover"
                     )
                 }
             }
@@ -302,11 +322,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 refreshRoutines()
                 refreshThreads()
                 if (!isAppInForeground) {
+                    val isWatcher = event.routine?.kind == "watcher" || event.routine?.notifyOnlyIfRelevant == true
                     DotNotifications.showAlert(
-                        getApplication(),
-                        "Routine ${event.routine?.name ?: "Ruzu"} terminée",
-                        event.message.text,
-                        openBrowser = event.message.takeoverRequested
+                        context = getApplication(),
+                        title = "Routine ${event.routine?.name ?: "Ruzu"} terminée",
+                        body = event.message.text,
+                        openBrowser = event.message.takeoverRequested,
+                        channel = if (isWatcher) "watchers" else "routines",
+                        deepLink = if (event.message.takeoverRequested) {
+                            "ruzu://browser"
+                        } else {
+                            "ruzu://thread/${event.message.threadId.ifBlank { "main" }}"
+                        },
+                        type = if (isWatcher) "watcher" else "routine"
                     )
                 }
             }
@@ -338,10 +366,13 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         else -> "Ruzu · Connexion à ${event.approval.domain}"
                     }
                     DotNotifications.showAlert(
-                        getApplication(),
-                        title,
-                        event.approval.reason.ifBlank { "Action demandée" },
-                        openBrowser = false
+                        context = getApplication(),
+                        title = title,
+                        body = event.approval.reason.ifBlank { "Action demandée" },
+                        openBrowser = false,
+                        channel = "sentinel",
+                        deepLink = "ruzu://approval/${event.approval.id}",
+                        type = "approval"
                     )
                 }
             }
@@ -381,6 +412,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
             is WsEvent.ConnectorsUpdated -> {
                 _uiState.update { it.copy(connectors = event.connectors) }
+            }
+
+            is WsEvent.ChannelsUpdated -> {
+                _uiState.update { it.copy(externalChannels = event.channels) }
             }
 
             is WsEvent.MemoriesUpdated -> {
@@ -457,6 +492,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         refreshGpmExtension()
         refreshConnections()
         refreshConnectors()
+        refreshChannels()
         refreshMemories()
         refreshActivity()
         refreshArtifacts()
@@ -536,10 +572,20 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleOAuthCallbackUri(uri: Uri) {
-        val status = uri.getQueryParameter("status")?.trim().orEmpty()
-        val code = uri.getQueryParameter("code")?.trim().orEmpty()
-        val state = uri.getQueryParameter("state")?.trim().orEmpty()
-        val oauthError = uri.getQueryParameter("error")?.trim().orEmpty()
+        handleOAuthCallback(
+            status = uri.getQueryParameter("status")?.trim().orEmpty(),
+            code = uri.getQueryParameter("code")?.trim().orEmpty(),
+            state = uri.getQueryParameter("state")?.trim().orEmpty(),
+            oauthError = uri.getQueryParameter("error")?.trim().orEmpty()
+        )
+    }
+
+    fun handleOAuthCallback(
+        status: String,
+        code: String,
+        state: String,
+        oauthError: String
+    ) {
 
         if (status == "error" || oauthError.isNotEmpty()) {
             _uiState.update {
@@ -1903,12 +1949,317 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setExtensionsOpen(open: Boolean) {
-        _uiState.update { it.copy(isExtensionsOpen = open, extensionStatusMessage = null) }
+        _uiState.update {
+            it.copy(
+                isExtensionsOpen = open,
+                extensionStatusMessage = null,
+                lastCreatedWebhookSecret = if (!open) null else it.lastCreatedWebhookSecret
+            )
+        }
         if (open && canCallLiveHub()) {
             refreshConnectors()
+            refreshChannels()
             refreshConnections()
             refreshGpmExtension()
         }
+    }
+
+    // ---- Omnichannel External Channels (Telegram, Webhook / WhatsApp) ----
+
+    fun refreshChannels() {
+        if (!canCallLiveHub()) return
+        viewModelScope.launch {
+            runCatching { apiClient.getChannels() }
+                .onSuccess { list -> _uiState.update { it.copy(externalChannels = list) } }
+        }
+    }
+
+    fun setupTelegramChannel(
+        botToken: String,
+        displayName: String? = null,
+        forwardWatchers: Boolean = true,
+        forwardSentinel: Boolean = true
+    ) {
+        val cleanToken = botToken.trim()
+        if (cleanToken.isEmpty()) return
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val code = generateDemoPairingCode()
+            val cleanName = displayName?.trim()?.ifEmpty { null } ?: "Telegram · @ruzu_demo_bot"
+            val updatedChannel = ExternalChannelView(
+                id = "telegram",
+                kind = "telegram",
+                displayName = cleanName,
+                enabled = true,
+                connected = true,
+                botUsername = "ruzu_demo_bot",
+                ownerLinked = false,
+                pairingCode = code,
+                pairingExpiresAt = now + 600_000L,
+                forwardWatchers = forwardWatchers,
+                forwardSentinel = forwardSentinel,
+                createdAt = now,
+                updatedAt = now
+            )
+            _uiState.update { state ->
+                val withoutOld = state.externalChannels.filterNot { it.kind == "telegram" }
+                state.copy(
+                    externalChannels = listOf(updatedChannel) + withoutOld,
+                    extensionStatusMessage = "Bot Telegram connecté (démo) · envoie /pair $code au bot."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusyChannel = true, extensionStatusMessage = "Vérification du bot Telegram…") }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.setupTelegramChannel(
+                    TelegramSetupRequest(
+                        botToken = cleanToken,
+                        displayName = displayName?.trim()?.ifEmpty { null },
+                        forwardWatchers = forwardWatchers,
+                        forwardSentinel = forwardSentinel
+                    )
+                )
+            }.onSuccess { resp ->
+                val codeMsg = resp.pairingCode?.takeIf { it.isNotBlank() }?.let { " · Code : $it" }.orEmpty()
+                _uiState.update { state ->
+                    val nextList = when {
+                        resp.channels.isNotEmpty() -> resp.channels
+                        resp.channel != null -> state.externalChannels.filterNot { it.id == resp.channel.id } + resp.channel
+                        else -> state.externalChannels
+                    }
+                    state.copy(
+                        isBusyChannel = false,
+                        externalChannels = nextList,
+                        extensionStatusMessage = "Bot Telegram configuré$codeMsg"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusyChannel = false,
+                        extensionStatusMessage = err.message ?: "Impossible de connecter le bot Telegram."
+                    )
+                }
+            }
+        }
+    }
+
+    fun regenerateTelegramPairingCode() {
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val code = generateDemoPairingCode()
+            _uiState.update { state ->
+                state.copy(
+                    externalChannels = state.externalChannels.map { ch ->
+                        if (ch.kind == "telegram") {
+                            ch.copy(
+                                pairingCode = code,
+                                pairingExpiresAt = now + 600_000L,
+                                updatedAt = now
+                            )
+                        } else ch
+                    },
+                    extensionStatusMessage = "Nouveau code d'appairage Telegram généré : $code (démo)."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusyChannel = true, extensionStatusMessage = null) }
+        viewModelScope.launch {
+            runCatching { apiClient.regenerateTelegramPairingCode() }
+                .onSuccess { resp ->
+                    val code = resp.pairingCode.orEmpty()
+                    _uiState.update { state ->
+                        val nextList = when {
+                            resp.channels.isNotEmpty() -> resp.channels
+                            code.isNotEmpty() -> state.externalChannels.map { ch ->
+                                if (ch.kind == "telegram") {
+                                    ch.copy(pairingCode = code, pairingExpiresAt = resp.pairingExpiresAt)
+                                } else ch
+                            }
+                            else -> state.externalChannels
+                        }
+                        state.copy(
+                            isBusyChannel = false,
+                            externalChannels = nextList,
+                            extensionStatusMessage = if (code.isNotBlank()) "Nouveau code Zero-Trust : $code" else "Code régénéré."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyChannel = false,
+                            extensionStatusMessage = err.message ?: "Impossible de régénérer le code Telegram."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun setupWebhookChannel(
+        displayName: String,
+        webhookUrl: String,
+        secret: String? = null,
+        forwardWatchers: Boolean = true,
+        forwardSentinel: Boolean = true
+    ) {
+        val cleanName = displayName.trim()
+        val cleanUrl = webhookUrl.trim()
+        if (cleanName.isEmpty() || cleanUrl.isEmpty()) return
+
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val newId = "webhook_demo_${now % 10000}"
+            val generatedSecret = secret?.trim()?.ifEmpty { null } ?: "whsec_demo_${(now % 999999)}"
+            val created = ExternalChannelView(
+                id = newId,
+                kind = "webhook",
+                displayName = cleanName,
+                enabled = true,
+                connected = true,
+                webhookUrl = cleanUrl,
+                inboundPath = "/api/channels/webhook/$newId/inbound",
+                hasSecret = true,
+                forwardWatchers = forwardWatchers,
+                forwardSentinel = forwardSentinel,
+                createdAt = now,
+                updatedAt = now
+            )
+            _uiState.update { state ->
+                state.copy(
+                    externalChannels = state.externalChannels + created,
+                    lastCreatedWebhookSecret = generatedSecret,
+                    extensionStatusMessage = "Pont « $cleanName » ajouté avec signature HMAC-SHA256 (démo)."
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isBusyChannel = true, extensionStatusMessage = "Configuration du webhook…") }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.setupWebhookChannel(
+                    WebhookSetupRequest(
+                        displayName = cleanName,
+                        webhookUrl = cleanUrl,
+                        secret = secret?.trim()?.ifEmpty { null },
+                        forwardWatchers = forwardWatchers,
+                        forwardSentinel = forwardSentinel
+                    )
+                )
+            }.onSuccess { resp ->
+                _uiState.update { state ->
+                    val nextList = when {
+                        resp.channels.isNotEmpty() -> resp.channels
+                        resp.channel != null -> state.externalChannels + resp.channel
+                        else -> state.externalChannels
+                    }
+                    state.copy(
+                        isBusyChannel = false,
+                        externalChannels = nextList,
+                        lastCreatedWebhookSecret = resp.signingSecret?.takeIf { it.isNotBlank() },
+                        extensionStatusMessage = "Pont « $cleanName » connecté · signature HMAC activée."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusyChannel = false,
+                        extensionStatusMessage = err.message ?: "Impossible d'ajouter le webhook."
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateChannel(
+        id: String,
+        enabled: Boolean? = null,
+        forwardWatchers: Boolean? = null,
+        forwardSentinel: Boolean? = null
+    ) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(
+                    externalChannels = state.externalChannels.map { ch ->
+                        if (ch.id == id) {
+                            ch.copy(
+                                enabled = enabled ?: ch.enabled,
+                                forwardWatchers = forwardWatchers ?: ch.forwardWatchers,
+                                forwardSentinel = forwardSentinel ?: ch.forwardSentinel,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        } else ch
+                    }
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.patchChannel(
+                    id,
+                    ChannelPatchRequest(
+                        enabled = enabled,
+                        forwardWatchers = forwardWatchers,
+                        forwardSentinel = forwardSentinel
+                    )
+                )
+            }.onSuccess { resp ->
+                _uiState.update { state ->
+                    val nextList = when {
+                        resp.channels.isNotEmpty() -> resp.channels
+                        resp.channel != null -> state.externalChannels.map { if (it.id == id) resp.channel else it }
+                        else -> state.externalChannels
+                    }
+                    state.copy(externalChannels = nextList)
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(extensionStatusMessage = err.message ?: "Mise à jour du canal impossible.") }
+            }
+        }
+    }
+
+    fun deleteChannel(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(
+                    externalChannels = state.externalChannels.filterNot { it.id == id },
+                    extensionStatusMessage = "Canal externe déconnecté (démo)."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusyChannel = true) }
+        viewModelScope.launch {
+            runCatching { apiClient.deleteChannel(id) }
+                .onSuccess { resp ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusyChannel = false,
+                            externalChannels = resp.channels.ifEmpty { state.externalChannels.filterNot { it.id == id } },
+                            extensionStatusMessage = "Canal externe supprimé et secrets purgés."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyChannel = false,
+                            extensionStatusMessage = err.message ?: "Suppression du canal impossible."
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun generateDemoPairingCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val suffix = (1..6).map { alphabet.random() }.joinToString("")
+        return "RUZU-$suffix"
     }
 
     fun setRoutinesOpen(open: Boolean) {
@@ -1920,11 +2271,234 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setMemoryActivityOpen(open: Boolean) {
-        _uiState.update { it.copy(isMemoryActivityOpen = open) }
-        if (open && !_uiState.value.config.isDemoMode) {
+        if (open) {
+            openMemoryActivity(0)
+        } else {
+            _uiState.update { it.copy(isMemoryActivityOpen = false) }
+        }
+    }
+
+    fun openMemoryActivity(initialTab: Int = 0) {
+        _uiState.update {
+            it.copy(
+                isMemoryActivityOpen = true,
+                memoryInitialTab = initialTab.coerceIn(0, 2)
+            )
+        }
+        if (!_uiState.value.config.isDemoMode) {
             refreshMemories()
             refreshActivity()
             refreshArtifacts()
+        }
+    }
+
+    fun setPermissionsOpen(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                isPermissionsOpen = open,
+                pushTestStatus = if (!open) null else it.pushTestStatus
+            )
+        }
+    }
+
+    fun sendTestPush() {
+        if (_uiState.value.config.isDemoMode) {
+            val posted = DotNotifications.showAlert(
+                context = getApplication(),
+                title = "Ruzu · Test de notification",
+                body = "Les notifications temps réel fonctionnent ! Appuie ici pour revenir aux autorisations.",
+                openBrowser = false,
+                channel = "routines",
+                deepLink = "ruzu://permissions",
+                type = "test"
+            )
+            _uiState.update {
+                it.copy(
+                    isSendingTestPush = false,
+                    pushTestStatus = if (posted) {
+                        "Notification test envoyée ! Vérifie la barre de notifications Android."
+                    } else {
+                        "Notifications désactivées sur cet appareil — active-les ci-dessus puis réessaie."
+                    }
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isSendingTestPush = true, pushTestStatus = "Envoi d'une notification test…") }
+        viewModelScope.launch {
+            runCatching { apiClient.sendTestPush() }
+                .onSuccess { resp ->
+                    val parts = buildList {
+                        if (resp.sent.fcm > 0) add("${resp.sent.fcm} Android")
+                        if (resp.sent.apns > 0) add("${resp.sent.apns} iOS")
+                        if (resp.sent.web > 0) add("${resp.sent.web} Web")
+                        if (resp.sent.telegram > 0) add("${resp.sent.telegram} Telegram")
+                        if (resp.sent.webhook > 0) add("${resp.sent.webhook} Webhook")
+                    }
+                    val detail = resp.detailsText()
+                    val statusMsg = when {
+                        parts.isNotEmpty() -> "Test envoyé (${parts.joinToString(", ")})${detail?.let { " · $it" }.orEmpty()}."
+                        !detail.isNullOrBlank() -> detail
+                        else -> "Requête envoyée à ta VM (aucun appareil push enregistré — vérifie les autorisations)."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isSendingTestPush = false,
+                            pushTestStatus = statusMsg
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSendingTestPush = false,
+                            pushTestStatus = "Échec : ${err.message ?: "VM injoignable"}"
+                        )
+                    }
+                }
+        }
+    }
+
+    // ---- Native Deep Links & Android App Links ----
+
+    fun handleDeepLink(destination: RuzuDestination) {
+        when (destination) {
+            is RuzuDestination.Pair -> {
+                closeAllSheets()
+                pairFromQrPayload(destination.rawUri)
+                return
+            }
+            is RuzuDestination.OAuthCallback -> {
+                closeAllSheets()
+                handleOAuthCallback(
+                    status = destination.status,
+                    code = destination.code,
+                    state = destination.state,
+                    oauthError = destination.error
+                )
+                return
+            }
+            else -> Unit
+        }
+
+        val cfg = _uiState.value.config
+        if (!cfg.isConfigured && !cfg.isDemoMode) {
+            pendingDestination = destination
+            return
+        }
+
+        dispatchConfiguredDestination(destination)
+    }
+
+    private fun consumePendingDestinationIfReady() {
+        val next = pendingDestination ?: return
+        val cfg = _uiState.value.config
+        if (!cfg.isConfigured && !cfg.isDemoMode) return
+        pendingDestination = null
+        dispatchConfiguredDestination(next)
+    }
+
+    private fun closeAllSheets() {
+        _uiState.update {
+            it.copy(
+                isThreadsOpen = false,
+                isLiveBrowserOpen = false,
+                isExtensionsOpen = false,
+                isMemoryActivityOpen = false,
+                isRoutinesOpen = false,
+                isSettingsOpen = false,
+                isPermissionsOpen = false
+            )
+        }
+    }
+
+    private fun dispatchConfiguredDestination(destination: RuzuDestination) {
+        closeAllSheets()
+        when (destination) {
+            is RuzuDestination.Pair -> pairFromQrPayload(destination.rawUri)
+            is RuzuDestination.OAuthCallback -> handleOAuthCallback(
+                status = destination.status,
+                code = destination.code,
+                state = destination.state,
+                oauthError = destination.error
+            )
+            is RuzuDestination.Thread -> selectThread(destination.threadId)
+            is RuzuDestination.Approval -> openApprovalById(destination.approvalId)
+            RuzuDestination.LiveBrowser -> setLiveBrowserOpen(true)
+            RuzuDestination.Routines -> setRoutinesOpen(true)
+            RuzuDestination.Extensions -> setExtensionsOpen(true)
+            is RuzuDestination.Memory -> openMemoryActivity(destination.tabIndex)
+            is RuzuDestination.Settings -> openSettings(destination.focusEngines)
+            RuzuDestination.Permissions -> setPermissionsOpen(true)
+            is RuzuDestination.Share -> receiveSharedContent(destination.text, null)
+        }
+    }
+
+    private fun openApprovalById(approvalId: String) {
+        if (_uiState.value.config.isDemoMode) {
+            val demoApproval = VaultApprovalRequest(
+                id = approvalId.ifBlank { "demo-sentinel" },
+                domain = "sentinel",
+                reason = "Validation Sentinel ouverte via lien natif :",
+                kind = "choice",
+                title = "Validation · Envoi d'email",
+                allowCancel = true,
+                previewFields = listOf(
+                    VaultPreviewField("À", "alex@exemple.fr"),
+                    VaultPreviewField("Objet", "Point projet de demain"),
+                    VaultPreviewField("Aperçu", "Bonjour Alex, je te confirme notre appel demain à 10h.")
+                ),
+                choices = listOf(
+                    VaultChoiceOption("approve", "Envoyer l'email", "Envoi immédiat via API Gmail", false),
+                    VaultChoiceOption("draft", "Enregistrer en brouillon", "Aucun envoi immédiat", false)
+                ),
+                hubPublicKeySpkiB64 = ""
+            )
+            _uiState.update {
+                it.copy(
+                    activeVaultApproval = demoApproval,
+                    approvalStep = "choice",
+                    approvalPromptHint = demoApproval.reason,
+                    approvalFeedbackMessage = null,
+                    isFulfillingApproval = false
+                )
+            }
+            return
+        }
+
+        if (!canCallLiveHub()) return
+        viewModelScope.launch {
+            runCatching { apiClient.getPendingVaultApprovals() }
+                .onSuccess { list ->
+                    val target = list.firstOrNull { it.id == approvalId } ?: list.firstOrNull()
+                    if (target != null) {
+                        pushPollJob?.cancel()
+                        val step = stepForApprovalKind(target.kind)
+                        val hint = target.promptHint?.takeIf { it.isNotBlank() }
+                            ?: if (step != "credentials") target.reason.takeIf { it.isNotBlank() } else null
+                        _uiState.update {
+                            it.copy(
+                                activeVaultApproval = target,
+                                approvalStep = step,
+                                approvalPromptHint = hint,
+                                mobileWebLoginApproval = null,
+                                approvalFeedbackMessage = null,
+                                isFulfillingApproval = false
+                            )
+                        }
+                        if (step == "2fa_push") {
+                            startPushApprovalPolling(target.id)
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(errorMessage = "Cette validation Sentinel a déjà été traitée ou a expiré.")
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Impossible de charger la validation.") }
+                }
         }
     }
 
@@ -2077,6 +2651,165 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun installEngine(id: String) {
+        if (_uiState.value.installingEngineId != null) return
+        if (_uiState.value.config.isDemoMode) {
+            val target = _uiState.value.engines.firstOrNull { it.id == id } ?: return
+            _uiState.update { state ->
+                state.copy(
+                    installingEngineId = id,
+                    engines = state.engines.map { if (it.id == id) it.copy(installing = true) else it },
+                    engineStatusMessage = "Installation de ${target.name} en cours (démo)…"
+                )
+            }
+            viewModelScope.launch {
+                delay(750L)
+                _uiState.update { state ->
+                    state.copy(
+                        installingEngineId = null,
+                        engines = state.engines.map {
+                            if (it.id == id) it.copy(installed = true, installing = false) else it
+                        },
+                        engineStatusMessage = "${target.name} installé (mode démo). Tu peux maintenant l'activer."
+                    )
+                }
+            }
+            return
+        }
+
+        val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
+        _uiState.update { state ->
+            state.copy(
+                installingEngineId = id,
+                engines = state.engines.map { if (it.id == id) it.copy(installing = true) else it },
+                engineStatusMessage = "Installation de $targetName sur ta VM (1–2 min)…"
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.installEngine(id) }
+                .onSuccess { resp ->
+                    _uiState.update { state ->
+                        state.copy(
+                            installingEngineId = null,
+                            activeEngineId = resp.active.ifBlank { state.activeEngineId },
+                            engines = resp.engines.ifEmpty {
+                                state.engines.map {
+                                    if (it.id == id) it.copy(installed = true, installing = false) else it
+                                }
+                            },
+                            engineStatusMessage = resp.message ?: "$targetName installé sur ta VM."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            installingEngineId = null,
+                            engines = state.engines.map { if (it.id == id) it.copy(installing = false) else it },
+                            engineStatusMessage = err.message ?: "Échec de l'installation de $targetName."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun saveEngineCredentials(id: String, apiKey: String) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return
+        if (_uiState.value.config.isDemoMode) {
+            val hint = maskApiKeyHint(cleanKey)
+            val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
+            _uiState.update { state ->
+                state.copy(
+                    engines = state.engines.map {
+                        if (it.id == id) it.copy(hasCredentials = true, credentialHint = hint) else it
+                    },
+                    engineStatusMessage = "Clé API enregistrée pour $targetName ($hint · démo)."
+                )
+            }
+            return
+        }
+
+        val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
+        _uiState.update {
+            it.copy(
+                isSavingEngineCredentials = true,
+                engineStatusMessage = "Chiffrement de la clé API sur ta VM…"
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.saveEngineCredentials(id, cleanKey) }
+                .onSuccess { resp ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isSavingEngineCredentials = false,
+                            engines = resp.engines.ifEmpty {
+                                state.engines.map {
+                                    if (it.id == id) it.copy(hasCredentials = true, credentialHint = maskApiKeyHint(cleanKey)) else it
+                                }
+                            },
+                            engineStatusMessage = "Clé API chiffrée en AES-256-GCM pour $targetName."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingEngineCredentials = false,
+                            engineStatusMessage = err.message ?: "Impossible d'enregistrer la clé API."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteEngineCredentials(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
+            _uiState.update { state ->
+                state.copy(
+                    engines = state.engines.map {
+                        if (it.id == id) it.copy(hasCredentials = false, credentialHint = null) else it
+                    },
+                    engineStatusMessage = "Clé API supprimée pour $targetName (démo)."
+                )
+            }
+            return
+        }
+
+        val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
+        _uiState.update { it.copy(isSavingEngineCredentials = true) }
+        viewModelScope.launch {
+            runCatching { apiClient.deleteEngineCredentials(id) }
+                .onSuccess { resp ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isSavingEngineCredentials = false,
+                            engines = resp.engines.ifEmpty {
+                                state.engines.map {
+                                    if (it.id == id) it.copy(hasCredentials = false, credentialHint = null) else it
+                                }
+                            },
+                            engineStatusMessage = "Clé API purgée pour $targetName."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingEngineCredentials = false,
+                            engineStatusMessage = err.message ?: "Suppression de la clé impossible."
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun maskApiKeyHint(raw: String): String {
+        val clean = raw.trim()
+        return if (clean.length <= 8) "••••" else "${clean.take(4)}…${clean.takeLast(4)}"
+    }
+
     fun refreshMemories() {
         if (_uiState.value.config.isDemoMode || !_uiState.value.config.isConfigured) return
         viewModelScope.launch {
@@ -2145,8 +2878,30 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSettingsOpen(open: Boolean) {
-        _uiState.update { it.copy(isSettingsOpen = open, settingsTestStatus = null, engineStatusMessage = null) }
-        if (open && canCallLiveHub()) {
+        if (open) {
+            openSettings(focusEngines = false)
+        } else {
+            _uiState.update {
+                it.copy(
+                    isSettingsOpen = false,
+                    settingsFocusEngines = false,
+                    settingsTestStatus = null,
+                    engineStatusMessage = null
+                )
+            }
+        }
+    }
+
+    fun openSettings(focusEngines: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                isSettingsOpen = true,
+                settingsFocusEngines = focusEngines,
+                settingsTestStatus = null,
+                engineStatusMessage = null
+            )
+        }
+        if (canCallLiveHub()) {
             refreshEngines()
         }
     }
@@ -2157,7 +2912,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(settingsTestStatus = "URL de ta VM requise.") }
             return
         }
-        if (trimmed.startsWith("ruzu://", ignoreCase = true)) {
+        if (PairingUriParser.parse(trimmed) != null || trimmed.startsWith("ruzu://", ignoreCase = true)) {
             pairFromQrPayload(trimmed)
             return
         }
@@ -2175,6 +2930,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         wsClient.restart()
         refreshAll()
         registerPushIfAvailable()
+        consumePendingDestinationIfReady()
     }
 
     fun pairFromQrPayload(rawPayload: String) {
@@ -2228,6 +2984,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 wsClient.restart()
                 refreshAll()
                 registerPushIfAvailable()
+                consumePendingDestinationIfReady()
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -2245,7 +3002,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(onboardingStatus = "URL de ta VM requise.") }
             return
         }
-        if (trimmed.startsWith("ruzu://", ignoreCase = true)) {
+        if (PairingUriParser.parse(trimmed) != null || trimmed.startsWith("ruzu://", ignoreCase = true)) {
             pairFromQrPayload(trimmed)
             return
         }
@@ -2279,6 +3036,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 wsClient.restart()
                 refreshAll()
                 registerPushIfAvailable()
+                consumePendingDestinationIfReady()
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -2296,6 +3054,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         val demoCfg = configStore.load().copy(isDemoMode = true)
         apiClient.config = demoCfg
         applyDemoSeed()
+        consumePendingDestinationIfReady()
     }
 
     fun exitToOnboarding() {
@@ -2483,28 +3242,76 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 name = "AGY (Antigravity)",
                 command = "agy",
                 installed = true,
-                description = "Moteur par défaut · navigation, connecteurs et tâches autonomes"
+                description = "Moteur par défaut · navigation, connecteurs et tâches autonomes",
+                installable = false
             ),
             AcpEngineInfo(
                 id = "claude",
                 name = "Claude Code",
                 command = "claude",
                 installed = true,
-                description = "Agent Anthropic ACP · analyse approfondie et code"
+                description = "Agent Anthropic ACP · analyse approfondie et code",
+                installable = true,
+                packageName = "@zed-industries/claude-code-acp",
+                envKeyName = "ANTHROPIC_API_KEY",
+                hasCredentials = true,
+                credentialHint = "sk-a…9f2b"
             ),
             AcpEngineInfo(
                 id = "codex",
                 name = "Codex CLI",
                 command = "codex",
                 installed = false,
-                description = "Agent OpenAI ACP · automatisation et scripts"
+                description = "Agent OpenAI ACP · automatisation et scripts",
+                installable = true,
+                packageName = "@zed-industries/codex-acp",
+                envKeyName = "OPENAI_API_KEY",
+                hasCredentials = false
             ),
             AcpEngineInfo(
                 id = "opencode",
                 name = "OpenCode",
                 command = "opencode",
                 installed = false,
-                description = "Agent open-source ACP multi-modèles"
+                description = "Agent open-source ACP multi-modèles",
+                installable = true,
+                packageName = "opencode-ai",
+                envKeyName = "OPENROUTER_API_KEY",
+                hasCredentials = false
+            )
+        )
+
+        val demoExternalChannels = listOf(
+            ExternalChannelView(
+                id = "telegram",
+                kind = "telegram",
+                displayName = "Telegram · @ruzu_demo_bot",
+                enabled = true,
+                connected = true,
+                botUsername = "ruzu_demo_bot",
+                ownerLinked = false,
+                pairingCode = "RUZU-84K2M9",
+                pairingExpiresAt = now + 600_000L,
+                forwardWatchers = true,
+                forwardSentinel = true,
+                lastActivityAt = now - 420_000L,
+                createdAt = now - 86_400_000L,
+                updatedAt = now - 420_000L
+            ),
+            ExternalChannelView(
+                id = "webhook_demo_1",
+                kind = "webhook",
+                displayName = "Pont WhatsApp / Webhook",
+                enabled = true,
+                connected = true,
+                webhookUrl = "https://hooks.exemple.fr/ruzu-whatsapp",
+                inboundPath = "/api/channels/webhook/webhook_demo_1/inbound",
+                hasSecret = true,
+                forwardWatchers = true,
+                forwardSentinel = false,
+                lastActivityAt = now - 1_800_000L,
+                createdAt = now - 43_200_000L,
+                updatedAt = now - 1_800_000L
             )
         )
 
@@ -2588,6 +3395,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     EmailPreset("fastmail", "Fastmail", "imap.fastmail.com", 993, true, "smtp.fastmail.com", 465, true)
                 ),
                 remoteMcpPresets = demoRemoteMcpPresets,
+                externalChannels = demoExternalChannels,
                 messages = listOf(mainWelcome),
                 routinePresets = demoRoutinePresets,
                 routines = listOf(
@@ -3009,10 +3817,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun refreshPushRegistration() {
+        if (!canCallLiveHub()) return
+        registerPushIfAvailable()
+    }
+
     private fun registerPushIfAvailable() {
+        val deviceId = apiClient.config.deviceId
         DotNotifications.requestFcmTokenIfConfigured(getApplication()) { token ->
             viewModelScope.launch {
-                runCatching { apiClient.registerPushToken(token) }
+                runCatching { apiClient.registerPushToken(token, deviceId) }
             }
         }
     }

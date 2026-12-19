@@ -22,6 +22,8 @@ import type {
   FindTabFn,
   OpenUrlFn,
 } from "./cdp-injector.js";
+import { ExternalChannelsManager, type ExternalChannelsManagerOptions } from "./connectors/channels.js";
+import { ConnectorSecretCipher } from "./connectors/crypto-store.js";
 import { ConnectorManager } from "./connectors/manager.js";
 import type { RemoteMcpClientOptions } from "./connectors/remote-mcp.js";
 import {
@@ -35,14 +37,28 @@ import {
   type ToolEventRecord,
 } from "./db.js";
 import {
+  deleteEngineCredential,
   detectAcpEngines,
+  getActiveEngineEnv,
+  getEnginesDir,
+  installAcpEngine,
   resolveAcpEngineLaunch,
+  saveEngineCredential,
   VALID_ENGINE_IDS,
   type AcpEngineId,
   type EngineDetectorFn,
+  type EngineExecFileFn,
 } from "./engines.js";
 import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
-import { getPushStatus, sendPushNotification } from "./push.js";
+import {
+  assertSafeWebPushEndpoint,
+  getOrCreateVapidKeys,
+  getPushRelayUrl,
+  getPushStatus,
+  sendPushNotification,
+  validateWebPushKeys,
+  type SendPushOptions,
+} from "./push.js";
 import { ROUTINE_PRESETS, RoutineScheduler } from "./scheduler.js";
 import { normalizeDomain, type SealedVaultEnvelope } from "./vault-crypto.js";
 import { resolveDefaultLoginUrl, VaultManager } from "./vault-manager.js";
@@ -77,6 +93,10 @@ export interface HubServerOptions {
   routineOnceTickMs?: number;
   remoteMcpOptions?: RemoteMcpClientOptions;
   engineDetector?: EngineDetectorFn;
+  enginesDir?: string;
+  engineExecFile?: EngineExecFileFn;
+  channelsOptions?: Pick<ExternalChannelsManagerOptions, "fetchImpl" | "assertWebhookUrl" | "enablePolling">;
+  pushOptions?: SendPushOptions;
   sessionApprovalTtlMs?: number;
 }
 
@@ -89,6 +109,7 @@ export interface HubServerHandle {
   vault: VaultManager;
   artifacts: ArtifactManager;
   connectors: ConnectorManager;
+  channels: ExternalChannelsManager;
   port: number;
   close: () => Promise<void>;
 }
@@ -120,6 +141,22 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       : path.resolve(__dirname, "../config/SYSTEM_PROMPT.md"));
 
   const db = new HubDatabase(dbPath);
+  const hubDataDir = path.dirname(dbPath);
+  const enginesDir = opts.enginesDir ?? getEnginesDir(hubDataDir);
+  const pushOptions = opts.pushOptions;
+  const secretCipher = new ConnectorSecretCipher(hubDataDir);
+  const installingEngines = new Set<AcpEngineId>();
+
+  function listEnginesInfo() {
+    return detectAcpEngines({
+      customDetector: opts.engineDetector,
+      enginesDir,
+      installingIds: installingEngines,
+      db,
+      cipher: secretCipher,
+    });
+  }
+
   const savedEngineRaw = db.getMeta("active_acp_engine");
   let activeEngineId: AcpEngineId =
     savedEngineRaw && VALID_ENGINE_IDS.has(savedEngineRaw)
@@ -129,6 +166,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     customDetector: opts.engineDetector,
     defaultAgyCommand: opts.acpCommand,
     defaultAgyArgs: opts.acpArgs,
+    enginesDir,
   });
 
   const acp = new AcpClient(db, {
@@ -136,6 +174,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     systemPromptPath,
     command: initialLaunch.command,
     args: initialLaunch.args,
+    extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
   });
 
   const wss = new WebSocketServer({ noServer: true });
@@ -160,6 +199,8 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     broadcast({ type: "artifacts:updated", threadId, artifacts: db.listArtifacts() });
   });
 
+  let channels!: ExternalChannelsManager;
+
   const scheduler = new RoutineScheduler(
     db,
     acp,
@@ -173,7 +214,12 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     () => {
       broadcast({ type: "routines:updated", routines: db.listRoutines() });
     },
-    { onceTickMs: opts.routineOnceTickMs }
+    {
+      onceTickMs: opts.routineOnceTickMs,
+      onExternalAlert: async (msg, routine) => {
+        await channels.forwardWatcherAlert({ routine, message: msg });
+      },
+    }
   );
 
   const vault = new VaultManager(db, cdpTarget, broadcast, {
@@ -190,6 +236,31 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     openUrl: opts.vaultOpenUrl,
     approvalTtlMs: opts.vaultApprovalTtlMs,
     passwordTokenTtlMs: opts.vaultPasswordTokenTtlMs,
+    onApprovalRequested: (approval) => {
+      void channels.forwardSentinelApproval(approval);
+    },
+  });
+
+  channels = new ExternalChannelsManager(db, hubDataDir, {
+    fetchImpl: opts.channelsOptions?.fetchImpl,
+    assertWebhookUrl: opts.channelsOptions?.assertWebhookUrl,
+    enablePolling: opts.channelsOptions?.enablePolling,
+    onInboundMessage: async (inbound) => {
+      const turn = await runChatTurn(inbound.text, undefined, { threadId: inbound.threadId });
+      return {
+        replyText: turn.assistantMessage.text,
+        threadId: inbound.threadId,
+        messageId: turn.assistantMessage.id,
+      };
+    },
+    onSentinelChoice: (approvalId, choiceId) => vault.submitChoice(approvalId, choiceId),
+    onSentinelReject: (approvalId, reason) => vault.rejectApproval(approvalId, reason),
+    onChannelsChanged: (list) => {
+      broadcast({ type: "channels:updated", channels: list });
+    },
+    onActivity: () => {
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    },
   });
 
   const connectors = new ConnectorManager(
@@ -259,7 +330,14 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       })
     );
   }
-  app.use(express.json({ limit: "25mb" }));
+  app.use(
+    express.json({
+      limit: "25mb",
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
 
   const liveBrowserCookieKey = crypto.randomBytes(32);
 
@@ -455,7 +533,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       browserReady,
       authMode,
       sessionId: acp.currentSessionId,
-      push: getPushStatus(),
+      push: getPushStatus(db),
     });
   });
 
@@ -724,11 +802,25 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       broadcast({ type: "threads:updated", threads: db.listThreads() });
 
       if (result.takeoverRequested) {
-        void sendPushNotification(db, {
-          title: "Ruzu attend ton action",
-          body: assistantMessage.text,
-          data: { type: "takeover", threadId, browserUrl },
-        });
+        void sendPushNotification(
+          db,
+          {
+            title: "Ruzu attend ton action",
+            body: assistantMessage.text,
+            type: "takeover",
+            channel: "sentinel",
+            deepLink: "ruzu://browser",
+            threadId,
+            data: {
+              type: "takeover",
+              channel: "sentinel",
+              deepLink: "ruzu://browser",
+              threadId,
+              browserUrl,
+            },
+          },
+          pushOptions
+        );
       }
 
       return { userMessage, assistantMessage };
@@ -977,26 +1069,238 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     });
   });
 
-  app.post("/api/push-tokens", requireAuth, (req, res) => {
-    const body = (req.body || {}) as { token?: string; platform?: string };
-    if (!body.token || typeof body.token !== "string") {
+  // ---- Native Push Tokens (E2EE), Sovereign Web Push (VAPID), & Push Test ----
+
+  const handleRegisterPushToken = (req: Request, res: Response) => {
+    const body = (req.body || {}) as { token?: string; platform?: string; deviceId?: string };
+    if (!body.token || typeof body.token !== "string" || !body.token.trim()) {
       res.status(400).json({ error: "token required" });
       return;
     }
     const platform =
       body.platform === "android" || body.platform === "ios" ? body.platform : undefined;
-    db.upsertPushToken(body.token.trim(), platform);
-    res.json({ ok: true });
-  });
+    const incomingToken = extractTokenFromIncoming(req);
+    const authDevice = incomingToken ? db.verifyDeviceToken(incomingToken) : null;
+    const requestedDeviceId =
+      typeof body.deviceId === "string" && body.deviceId.trim() ? body.deviceId.trim() : null;
+    const resolvedDeviceId = authDevice?.id ?? requestedDeviceId;
+    const pushE2eKey = resolvedDeviceId ? db.getPairedDevicePushKey(resolvedDeviceId) : null;
 
-  app.delete("/api/push-tokens", requireAuth, (req, res) => {
+    db.upsertPushToken(body.token.trim(), platform, {
+      deviceId: resolvedDeviceId,
+      pushE2eKey,
+    });
+    res.json({ ok: true, e2ee: Boolean(pushE2eKey), deviceId: resolvedDeviceId });
+  };
+
+  const handleDeletePushToken = (req: Request, res: Response) => {
     const body = (req.body || {}) as { token?: string };
-    if (!body.token || typeof body.token !== "string") {
+    if (!body.token || typeof body.token !== "string" || !body.token.trim()) {
       res.status(400).json({ error: "token required" });
       return;
     }
     db.deletePushToken(body.token.trim());
     res.json({ ok: true });
+  };
+
+  app.post("/api/push/register", requireAuth, handleRegisterPushToken);
+  app.delete("/api/push/register", requireAuth, handleDeletePushToken);
+  app.post("/api/push-tokens", requireAuth, handleRegisterPushToken);
+  app.delete("/api/push-tokens", requireAuth, handleDeletePushToken);
+
+  app.get("/api/push/web/vapid-key", requireAuth, (_req, res) => {
+    const { publicKey } = getOrCreateVapidKeys(db);
+    res.json({ publicKey });
+  });
+
+  app.post("/api/push/web/subscribe", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      endpoint?: string;
+      keys?: { p256dh?: string; auth?: string };
+      p256dh?: string;
+      auth?: string;
+    };
+    const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+    const p256dh = typeof body.keys?.p256dh === "string"
+      ? body.keys.p256dh.trim()
+      : typeof body.p256dh === "string"
+        ? body.p256dh.trim()
+        : "";
+    const auth = typeof body.keys?.auth === "string"
+      ? body.keys.auth.trim()
+      : typeof body.auth === "string"
+        ? body.auth.trim()
+        : "";
+
+    if (!endpoint || !p256dh || !auth) {
+      res.status(400).json({ ok: false, error: "endpoint, keys.p256dh et keys.auth requis." });
+      return;
+    }
+    try {
+      const assertFn = opts.pushOptions?.assertEndpointUrl ?? assertSafeWebPushEndpoint;
+      const parsed = await assertFn(endpoint);
+      validateWebPushKeys(p256dh, auth);
+      db.upsertWebPushSubscription({ endpoint: parsed.toString(), p256dh, auth });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/push/web/subscribe", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { endpoint?: string };
+    const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+    if (!endpoint) {
+      res.status(400).json({ ok: false, error: "endpoint required" });
+      return;
+    }
+    db.deleteWebPushSubscription(endpoint);
+    res.json({ ok: true });
+  });
+
+  app.post("/api/push/test", requireAuth, async (_req, res) => {
+    const testPayload = {
+      title: "Ruzu · Test de notification",
+      body: "Les notifications temps réel fonctionnent !",
+      type: "test",
+      channel: "routines" as const,
+      deepLink: "ruzu://settings",
+    };
+    const [pushSummary, channelsSummary] = await Promise.all([
+      sendPushNotification(db, testPayload, opts.pushOptions),
+      channels.sendTestNotification(testPayload),
+    ]);
+    const relayConfigured = Boolean(
+      opts.pushOptions?.relayUrlOverride !== undefined
+        ? opts.pushOptions.relayUrlOverride
+        : getPushRelayUrl()
+    );
+    res.json({
+      ok: true,
+      sent: {
+        fcm: pushSummary.fcm,
+        apns: pushSummary.apns,
+        web: pushSummary.web,
+        telegram: channelsSummary.telegram,
+        webhook: channelsSummary.webhook,
+      },
+      relayConfigured,
+      details: [...pushSummary.details, ...channelsSummary.details],
+    });
+  });
+
+  // ---- Omnichannel External Bridges (Telegram & Signed Webhooks) ----
+
+  app.get("/api/channels", requireAuth, (_req, res) => {
+    res.json({ channels: channels.listChannels() });
+  });
+
+  app.post("/api/channels/telegram", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      botToken?: string;
+      displayName?: string;
+      forwardWatchers?: boolean;
+      forwardSentinel?: boolean;
+      skipVerify?: boolean;
+    };
+    try {
+      const outcome = await channels.configureTelegram({
+        botToken: body.botToken || "",
+        displayName: body.displayName,
+        forwardWatchers: body.forwardWatchers,
+        forwardSentinel: body.forwardSentinel,
+        skipVerify: Boolean(body.skipVerify),
+      });
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/channels/telegram/pairing-code", requireAuth, (_req, res) => {
+    const outcome = channels.regenerateTelegramPairingCode();
+    if (!outcome) {
+      res.status(404).json({ ok: false, error: "Canal Telegram non configuré." });
+      return;
+    }
+    res.json({ ok: true, ...outcome });
+  });
+
+  app.post("/api/channels/webhook", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      displayName?: string;
+      webhookUrl?: string;
+      secret?: string;
+      forwardWatchers?: boolean;
+      forwardSentinel?: boolean;
+    };
+    try {
+      const outcome = await channels.createWebhookChannel({
+        displayName: body.displayName || "",
+        webhookUrl: body.webhookUrl || "",
+        secret: body.secret,
+        forwardWatchers: body.forwardWatchers,
+        forwardSentinel: body.forwardSentinel,
+      });
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/channels/webhook/:id/inbound", async (req, res) => {
+    const id = paramStr(req.params.id);
+    const rawBody =
+      (req as Request & { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), "utf8");
+    const sigHeader =
+      typeof req.headers["x-ruzu-signature"] === "string" ? req.headers["x-ruzu-signature"] : undefined;
+    const body = (req.body || {}) as {
+      text?: string;
+      message?: string;
+      body?: string;
+      sender?: string;
+      threadId?: string;
+    };
+    try {
+      const outcome = await channels.handleWebhookInbound({
+        channelId: id,
+        rawBody,
+        signatureHeader: sigHeader,
+        body,
+      });
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ ok: false, error: outcome.error });
+        return;
+      }
+      res.json(outcome);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.patch("/api/channels/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const body = (req.body || {}) as {
+      enabled?: boolean;
+      forwardWatchers?: boolean;
+      forwardSentinel?: boolean;
+    };
+    const outcome = channels.updateChannel(id, body);
+    if (!outcome) {
+      res.status(404).json({ ok: false, error: "Canal externe introuvable." });
+      return;
+    }
+    res.json({ ok: true, ...outcome });
+  });
+
+  app.delete("/api/channels/:id", requireAuth, (req, res) => {
+    const id = paramStr(req.params.id);
+    const outcome = channels.deleteChannel(id);
+    if (!outcome.deleted) {
+      res.status(404).json({ ok: false, error: "Canal externe introuvable." });
+      return;
+    }
+    res.json({ ok: true, channels: outcome.channels });
   });
 
   async function probeLiveChromeGpm(): Promise<{
@@ -1711,10 +2015,10 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({ ok, artifacts: list });
   });
 
-  // ---- Multi-ACP Engine Selector API ----
+  // ---- Multi-ACP Engine Selector, Installer & Encrypted Credentials API ----
 
   app.get("/api/engines", requireAuth, (_req, res) => {
-    const engines = detectAcpEngines(opts.engineDetector);
+    const engines = listEnginesInfo();
     res.json({ active: activeEngineId, engines });
   });
 
@@ -1725,7 +2029,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
       return;
     }
-    const engines = detectAcpEngines(opts.engineDetector);
+    const engines = listEnginesInfo();
     const target = engines.find((e) => e.id === candidate);
     if (!target || (!target.installed && target.id !== "agy")) {
       res.status(400).json({
@@ -1741,8 +2045,10 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       customDetector: opts.engineDetector,
       defaultAgyCommand: opts.acpCommand,
       defaultAgyArgs: opts.acpArgs,
+      enginesDir,
     });
-    await acp.configureEngine(launch.command, launch.args);
+    const extraEnv = getActiveEngineEnv(db, secretCipher, activeEngineId);
+    await acp.configureEngine(launch.command, launch.args, extraEnv);
 
     if (process.env.AGY_SKIP_WARMUP !== "1" && target.installed) {
       void acp.ensureReady("main").catch((err) => {
@@ -1750,8 +2056,118 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       });
     }
 
-    broadcast({ type: "engines:updated", active: activeEngineId, engines });
-    res.json({ ok: true, active: activeEngineId, engines });
+    const refreshed = listEnginesInfo();
+    broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+    res.json({ ok: true, active: activeEngineId, engines: refreshed });
+  });
+
+  app.post("/api/engines/:id/install", requireAuth, async (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    if (installingEngines.has(engineId)) {
+      res.status(409).json({ ok: false, error: `Installation de '${engineId}' déjà en cours.` });
+      return;
+    }
+
+    // Broadcast installing=true state as soon as the install lock is acquired
+    const installPromise = installAcpEngine(engineId, {
+      enginesDir,
+      execFileImpl: opts.engineExecFile,
+      installingLocks: installingEngines,
+    });
+    if (installingEngines.has(engineId)) {
+      broadcast({ type: "engines:updated", active: activeEngineId, engines: listEnginesInfo() });
+    }
+
+    try {
+      await installPromise;
+      const refreshed = listEnginesInfo();
+      const engine = refreshed.find((e) => e.id === engineId) ?? null;
+      db.addActivity({
+        category: "connector",
+        toolName: "engine_install",
+        title: `Moteur ACP installé · ${engine?.name || engineId}`,
+        detail: engine?.packageName ? `Paquet ${engine.packageName} prêt sur la VM.` : "Prêt sur la VM.",
+        status: "ok",
+      });
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+      broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+      res.json({ ok: true, active: activeEngineId, engine, engines: refreshed });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : String(err);
+      const refreshed = listEnginesInfo();
+      broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+      if (code === "ALREADY_INSTALLING") {
+        res.status(409).json({ ok: false, error: msg });
+        return;
+      }
+      const status = msg.includes("liste autorisée") ? 400 : 500;
+      res.status(status).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post("/api/engines/:id/credentials", requireAuth, async (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    const body = (req.body || {}) as { apiKey?: string };
+    try {
+      const saved = saveEngineCredential(db, secretCipher, engineId, body.apiKey || "");
+      if (engineId === activeEngineId) {
+        const launch = resolveAcpEngineLaunch(activeEngineId, {
+          customDetector: opts.engineDetector,
+          defaultAgyCommand: opts.acpCommand,
+          defaultAgyArgs: opts.acpArgs,
+          enginesDir,
+        });
+        await acp.configureEngine(launch.command, launch.args, getActiveEngineEnv(db, secretCipher, activeEngineId));
+      }
+      const refreshed = listEnginesInfo();
+      const engine = refreshed.find((e) => e.id === engineId) ?? null;
+      broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+      res.json({
+        ok: true,
+        active: activeEngineId,
+        hasCredentials: saved.hasCredentials,
+        credentialHint: saved.credentialHint,
+        envKeyName: saved.envKeyName,
+        engine,
+        engines: refreshed,
+      });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/engines/:id/credentials", requireAuth, async (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    deleteEngineCredential(db, engineId);
+    if (engineId === activeEngineId) {
+      const launch = resolveAcpEngineLaunch(activeEngineId, {
+        customDetector: opts.engineDetector,
+        defaultAgyCommand: opts.acpCommand,
+        defaultAgyArgs: opts.acpArgs,
+        enginesDir,
+      });
+      await acp.configureEngine(launch.command, launch.args, getActiveEngineEnv(db, secretCipher, activeEngineId));
+    }
+    const refreshed = listEnginesInfo();
+    const engine = refreshed.find((e) => e.id === engineId) ?? null;
+    broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+    res.json({ ok: true, active: activeEngineId, engine, engines: refreshed });
   });
 
   app.get("/internal/connectors/tools", requireLoopback, (_req, res) => {
@@ -1898,6 +2314,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
   scheduler.start();
+  channels.start();
 
   // Warm up ACP in background so healthz is fast
   if (process.env.AGY_SKIP_WARMUP !== "1") {
@@ -1915,12 +2332,14 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     vault,
     artifacts,
     connectors,
+    channels,
     port: actualPort,
     close: async () => {
       if (googleWatchTimer) {
         clearInterval(googleWatchTimer);
         googleWatchTimer = null;
       }
+      channels.stop();
       vault.close();
       scheduler.stop();
       acp.close();

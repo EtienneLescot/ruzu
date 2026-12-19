@@ -5,8 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#101A12" />
   <meta name="color-scheme" content="dark light" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ruzu" />
   <title>Ruzu · Compagnon Web Souverain</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000'%3E%3Crect width='1000' height='1000' rx='224' fill='%23B83A24'/%3E%3Cpath fill='%23F5F2E9' d='M474 250C492 234 508 234 526 250C580 292 688 374 742 434C765 460 776 485 776 518C776 628 672 738 500 738C328 738 224 628 224 518C224 485 235 460 258 434C312 374 420 292 474 250Z'/%3E%3Cellipse cx='379' cy='477' rx='36' ry='40' fill='%23B83A24'/%3E%3Ccircle cx='371' cy='458' r='11.5' fill='%23F5F2E9'/%3E%3Cellipse cx='621' cy='477' rx='36' ry='40' fill='%23B83A24'/%3E%3Ccircle cx='613' cy='458' r='11.5' fill='%23F5F2E9'/%3E%3Cpath d='M454 522C472 547 528 547 546 522' fill='none' stroke='%23B83A24' stroke-width='20' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="manifest" href="/app/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/app/icon.svg" />
   <link rel="stylesheet" href="/app/app.css" />
 </head>
 <body>
@@ -366,6 +370,119 @@
               </form>
             </div>
           </div>
+
+          <!-- EXTERNAL CHANNELS: TELEGRAM & WEBHOOK / WHATSAPP / SLACK -->
+          <div id="external-channels-section" class="section-block">
+            <div class="section-head-row">
+              <div>
+                <h3 class="section-title">Canaux externes (Telegram, Webhook / WhatsApp)</h3>
+                <p class="muted small">Parle à Ruzu depuis Telegram ou relie un pont Webhook / WhatsApp / Slack signé HMAC-SHA256, avec appairage Zero-Trust.</p>
+              </div>
+            </div>
+
+            <div id="external-channels-list" class="cards-grid"></div>
+
+            <!-- One-time Webhook Signing Secret & Inbound Path Banner -->
+            <div id="webhook-secret-banner" class="card secret-reveal-card hidden" role="status" aria-live="polite">
+              <div class="card-head">
+                <div>
+                  <h3>Pont Webhook créé · Conserve ce secret HMAC</h3>
+                  <p class="muted small">Affiché une seule fois à la création. Utilise-le pour signer l'en-tête <code>X-Ruzu-Signature: sha256=…</code>.</p>
+                </div>
+                <button type="button" id="btn-dismiss-webhook-secret" class="btn-icon" aria-label="Fermer">✕</button>
+              </div>
+              <div class="secret-kv-list">
+                <div class="secret-kv-row">
+                  <span class="secret-kv-label">Endpoint entrant (POST)</span>
+                  <div class="secret-kv-val">
+                    <code id="wh-reveal-inbound"></code>
+                    <button type="button" id="btn-copy-wh-inbound" class="btn btn-secondary btn-sm">Copier</button>
+                  </div>
+                </div>
+                <div class="secret-kv-row">
+                  <span class="secret-kv-label">Secret HMAC-SHA256</span>
+                  <div class="secret-kv-val">
+                    <code id="wh-reveal-secret"></code>
+                    <button type="button" id="btn-copy-wh-secret" class="btn btn-secondary btn-sm">Copier</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="channels-setup-grid">
+              <!-- Telegram Bot Bridge Setup Card -->
+              <div class="card channel-setup-card">
+                <div class="card-head">
+                  <div>
+                    <h3>Telegram · Pont Zero-Trust</h3>
+                    <p class="muted small">Long-polling sortant (aucun port à ouvrir). Crée ton bot via <code>@BotFather</code> puis appaire ton compte avec le code <code>RUZU-XXXXXX</code>.</p>
+                  </div>
+                  <span class="pill-badge positive">Zero-Trust</span>
+                </div>
+                <form id="telegram-channel-form" class="stack-md" autocomplete="off">
+                  <div class="field">
+                    <label for="tg-bot-token">Jeton du bot (@BotFather)</label>
+                    <input id="tg-bot-token" type="password" required placeholder="123456789:AAH…" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div class="field">
+                    <label for="tg-display-name">Nom d'affichage (optionnel)</label>
+                    <input id="tg-display-name" type="text" maxlength="60" placeholder="ex. Mon Bot Ruzu" />
+                  </div>
+                  <div class="stack-sm">
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="tg-forward-watchers" checked />
+                      <span>Transférer la veille proactive</span>
+                    </label>
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="tg-forward-sentinel" checked />
+                      <span>Validations Sentinel sur Telegram</span>
+                    </label>
+                  </div>
+                  <div class="row-end">
+                    <button type="submit" id="btn-save-telegram" class="btn btn-primary btn-sm">Connecter Telegram</button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- Generic Webhook / WhatsApp / Slack Bridge Setup Card -->
+              <div class="card channel-setup-card">
+                <div class="card-head">
+                  <div>
+                    <h3>Webhook / WhatsApp / Slack</h3>
+                    <p class="muted small">Envoi HTTPS signé HMAC-SHA256 (protection SSRF) + endpoint entrant authentifié pour tes ponts WhatsApp, Slack ou n8n.</p>
+                  </div>
+                  <span class="pill-badge">HMAC-SHA256</span>
+                </div>
+                <form id="webhook-channel-form" class="stack-md" autocomplete="off">
+                  <div class="field">
+                    <label for="wh-display-name">Nom du pont</label>
+                    <input id="wh-display-name" type="text" required maxlength="60" placeholder="ex. Pont WhatsApp, Slack perso…" />
+                  </div>
+                  <div class="field">
+                    <label for="wh-url">URL HTTPS du webhook sortant</label>
+                    <input id="wh-url" type="url" required placeholder="https://hooks.example.com/ruzu" />
+                  </div>
+                  <div class="field">
+                    <label for="wh-secret">Secret HMAC personnalisé (optionnel, généré auto sinon)</label>
+                    <input id="wh-secret" type="password" placeholder="Laisse vide pour génération sécurisée" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div class="stack-sm">
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="wh-forward-watchers" checked />
+                      <span>Transférer la veille proactive</span>
+                    </label>
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="wh-forward-sentinel" checked />
+                      <span>Transférer les validations Sentinel</span>
+                    </label>
+                  </div>
+                  <div class="row-end">
+                    <button type="submit" id="btn-save-webhook" class="btn btn-primary btn-sm">Créer le pont Webhook</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -571,8 +688,51 @@
 
           <div class="section-block">
             <h3 class="section-title">Moteur d'agent (Multi-ACP)</h3>
-            <p class="muted small">Choisis le moteur installé sur ta VM pour exécuter tes discussions et routines.</p>
+            <p class="muted small">Choisis, installe sur ta VM et configure les clés API chiffrées de tes moteurs ACP.</p>
             <div id="engines-grid" class="cards-grid"></div>
+          </div>
+
+          <div id="permissions-section" class="section-block">
+            <h3 class="section-title">Notifications &amp; Autorisations</h3>
+            <div class="card stack-md" id="permissions-card">
+              <div class="perm-rows">
+                <div class="perm-row">
+                  <div class="perm-info">
+                    <strong>Notifications du navigateur</strong>
+                    <p class="muted small">Alertes temps réel Sentinel, veilles proactives et fins de tâche.</p>
+                  </div>
+                  <span id="perm-notif-badge" class="pill-badge">Vérification…</span>
+                </div>
+                <div class="divider"></div>
+                <div class="perm-row">
+                  <div class="perm-info">
+                    <strong>Web Push souverain (VAPID)</strong>
+                    <p class="muted small" id="perm-push-subtext">Notifications chiffrées RFC 8291 livrées même onglet fermé.</p>
+                  </div>
+                  <span id="perm-push-badge" class="pill-badge">Vérification…</span>
+                </div>
+                <div class="divider"></div>
+                <div class="perm-row">
+                  <div class="perm-info">
+                    <strong>Microphone (dictée vocale fr-FR)</strong>
+                    <p class="muted small">Utilisé uniquement quand tu actives le bouton micro du compositeur.</p>
+                  </div>
+                  <div class="row-xs">
+                    <span id="perm-mic-badge" class="pill-badge">Vérification…</span>
+                    <button type="button" id="btn-request-mic" class="btn btn-secondary btn-sm hidden">Autoriser</button>
+                  </div>
+                </div>
+              </div>
+              <div class="divider"></div>
+              <div class="setting-row">
+                <div class="row-sm">
+                  <button type="button" id="btn-enable-web-push" class="btn btn-seal btn-sm">Activer les notifications push</button>
+                  <button type="button" id="btn-disable-web-push" class="btn btn-secondary btn-sm hidden">Désactiver</button>
+                  <button type="button" id="btn-test-push" class="btn btn-secondary btn-sm">Tester une notification</button>
+                </div>
+                <span id="perm-server-summary" class="muted small"></span>
+              </div>
+            </div>
           </div>
 
           <div class="section-block">

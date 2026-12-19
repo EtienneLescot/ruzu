@@ -133,6 +133,10 @@ const state = {
   remoteMcpPresets: [...DEFAULT_REMOTE_MCP_PRESETS],
   pendingGoogleOAuthState: "",
 
+  channels: [],
+  telegramPairing: null, // { channelId, code, expiresAt }
+  webhookSecretReveal: null, // { displayName, inboundPath, signingSecret }
+
   routinePresets: [],
   routines: [],
   routineFormKind: "watcher",
@@ -149,7 +153,15 @@ const state = {
 
   engines: [],
   activeEngine: "agy",
+  installingEngines: new Set(),
+  openEngineCreds: new Set(),
   pairedDevices: [],
+
+  webPushSubscribed: false,
+  webPushEndpoint: "",
+  micPermission: "unknown",
+  micPermissionBound: false,
+  pendingDeepLink: null,
 
   pendingApprovals: [],
   activeApproval: null,
@@ -957,6 +969,17 @@ function handleWsEvent(evt) {
     return;
   }
 
+  if (type === "channels:updated") {
+    if (Array.isArray(evt.channels)) {
+      state.channels = evt.channels;
+      renderExternalChannels();
+      updateNavBadges();
+    } else {
+      void loadChannels();
+    }
+    return;
+  }
+
   if (type === "routines:updated") {
     if (Array.isArray(evt.routines)) {
       state.routines = evt.routines;
@@ -1001,7 +1024,13 @@ function handleWsEvent(evt) {
 
   if (type === "engines:updated") {
     if (typeof evt.active === "string") state.activeEngine = evt.active;
-    if (Array.isArray(evt.engines)) state.engines = evt.engines;
+    if (Array.isArray(evt.engines)) {
+      state.engines = evt.engines;
+      for (const eng of state.engines) {
+        if (eng.installing) state.installingEngines.add(eng.id);
+        else state.installingEngines.delete(eng.id);
+      }
+    }
     renderEngines();
     updateSidebarEnginePill();
     updateTopbar();
@@ -1027,6 +1056,7 @@ async function loadHealth() {
     state.health = await apiFetch("/api/health");
     updateConnectionIndicators();
     renderHealthCards();
+    updatePermissionsServerSummary();
     updateBrowserStatusIndicator();
   } catch {
     state.health = null;
@@ -1085,6 +1115,18 @@ async function loadConnectors() {
     updateNavBadges();
   } catch (err) {
     showToast(`Connecteurs : ${err.message}`, "err");
+  }
+}
+
+async function loadChannels() {
+  try {
+    const data = await apiFetch("/api/channels");
+    state.channels = Array.isArray(data?.channels) ? data.channels : [];
+    renderExternalChannels();
+    updateNavBadges();
+  } catch {
+    state.channels = [];
+    renderExternalChannels();
   }
 }
 
@@ -1149,6 +1191,10 @@ async function loadEngines() {
     const data = await apiFetch("/api/engines");
     state.activeEngine = data?.active || "agy";
     state.engines = Array.isArray(data?.engines) ? data.engines : [];
+    for (const eng of state.engines) {
+      if (eng.installing) state.installingEngines.add(eng.id);
+      else state.installingEngines.delete(eng.id);
+    }
     renderEngines();
     updateSidebarEnginePill();
   } catch {
@@ -1194,10 +1240,12 @@ async function loadBrowserTabs() {
 
 function updateNavBadges() {
   const activeConn = state.connectors.filter((c) => c.id !== "web_fetch" && c.connected && c.enabled).length;
+  const activeChannels = state.channels.filter((ch) => ch.enabled).length;
+  const totalConn = activeConn + activeChannels;
   const connBadge = $("badge-connectors");
   if (connBadge) {
-    connBadge.textContent = String(activeConn);
-    connBadge.classList.toggle("hidden", activeConn === 0);
+    connBadge.textContent = String(totalConn);
+    connBadge.classList.toggle("hidden", totalConn === 0);
   }
 
   const activeRoutines = state.routines.filter((r) => r.enabled).length;
@@ -1251,9 +1299,13 @@ function navigateTo(view, opts = {}) {
     renderChat(false);
   } else if (valid === "connectors") {
     void loadConnectors();
+    void loadChannels();
   } else if (valid === "routines") {
     void loadRoutines();
   } else if (valid === "memory") {
+    if (opts.subtab === "activity" || opts.subtab === "memories") {
+      setMemorySubTab(opts.subtab);
+    }
     void loadMemories();
     void loadActivity();
   } else if (valid === "files") {
@@ -1265,7 +1317,217 @@ function navigateTo(view, opts = {}) {
     void loadEngines();
     void loadHealth();
     void loadPairedDevices();
+    void refreshPermissionsUi();
   }
+}
+
+function setMemorySubTab(tab) {
+  const clean = tab === "activity" ? "activity" : "memories";
+  state.memorySubTab = clean;
+  $("memory-subtabs")?.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.memtab === clean);
+  });
+  $("panel-memories")?.classList.toggle("hidden", clean !== "memories");
+  $("panel-activity")?.classList.toggle("hidden", clean !== "activity");
+}
+
+function highlightSectionById(sectionId) {
+  const el = $(sectionId);
+  if (!el) return;
+  requestAnimationFrame(() => {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    const card = el.querySelector(".card") || el;
+    card.classList.remove("section-highlight");
+    void card.offsetWidth;
+    card.classList.add("section-highlight");
+    setTimeout(() => card.classList.remove("section-highlight"), 1600);
+  });
+}
+
+// ============================================================================
+// Unified Deep-Link Routing (#route, ?deepLink=..., https://ruzu.me/open/..., ruzu://...)
+// ============================================================================
+
+function parseDeepLink(rawInput) {
+  if (!rawInput) return null;
+
+  // Handle Service Worker postMessage object
+  if (typeof rawInput === "object") {
+    const candidate = String(rawInput.deepLink || rawInput.hash || "").trim();
+    if (candidate) {
+      const parsed = parseDeepLink(candidate);
+      if (parsed) return parsed;
+    }
+    if (rawInput.approvalId) {
+      const id = String(rawInput.approvalId).trim();
+      return { kind: "approval", id, canonicalHash: `#approval/${encodeURIComponent(id)}` };
+    }
+    if (rawInput.threadId) {
+      const id = String(rawInput.threadId).trim();
+      return { kind: "thread", id, canonicalHash: `#thread/${encodeURIComponent(id)}` };
+    }
+    if (rawInput.channel === "watchers" || rawInput.channel === "routines") {
+      return { kind: "view", view: "routines", canonicalHash: "#routines" };
+    }
+    return null;
+  }
+
+  let s = String(rawInput).trim();
+  if (!s) return null;
+
+  // Query-string extraction (?deepLink=... / ?route=... / ?threadId=... / ?approvalId=... / ?tab=...)
+  // Never reads tokens or secrets from URL parameters!
+  if (s.startsWith("?")) {
+    const qs = new URLSearchParams(s);
+    const dl = qs.get("deepLink") || qs.get("deeplink") || qs.get("route") || qs.get("open") || qs.get("tab");
+    if (dl) return parseDeepLink(dl);
+    const approvalId = qs.get("approvalId") || qs.get("approval");
+    if (approvalId) {
+      return { kind: "approval", id: approvalId.trim(), canonicalHash: `#approval/${encodeURIComponent(approvalId.trim())}` };
+    }
+    const threadId = qs.get("threadId") || qs.get("thread");
+    if (threadId) {
+      return { kind: "thread", id: threadId.trim(), canonicalHash: `#thread/${encodeURIComponent(threadId.trim())}` };
+    }
+    return null;
+  }
+
+  // Strip known prefixes: ruzu://, https://ruzu.me/open/, /app/#, #
+  if (/^ruzu:\/\//i.test(s)) {
+    s = s.replace(/^ruzu:\/\//i, "").replace(/^open\//i, "");
+  } else if (/^https?:\/\/[^/]+\/open\//i.test(s)) {
+    s = s.replace(/^https?:\/\/[^/]+\/open\//i, "");
+  } else if (/^https?:\/\/[^/]+\/app\/#/i.test(s)) {
+    s = s.replace(/^https?:\/\/[^/]+\/app\/#/i, "");
+  } else if (s.startsWith("/app/#")) {
+    s = s.slice("/app/#".length);
+  } else if (s.startsWith("#")) {
+    s = s.slice(1);
+  }
+  s = s.replace(/^\/+/, "");
+  if (!s) return null;
+
+  const qIdx = s.indexOf("?");
+  const pathPart = qIdx >= 0 ? s.slice(0, qIdx) : s;
+  const queryPart = qIdx >= 0 ? s.slice(qIdx + 1) : "";
+  const segments = pathPart.split("/").filter(Boolean);
+  const head = (segments[0] || "").toLowerCase();
+  const tail = segments.slice(1).join("/");
+  let decodedTail = tail;
+  try {
+    decodedTail = decodeURIComponent(tail);
+  } catch {
+    decodedTail = tail;
+  }
+
+  if (head === "thread" && decodedTail) {
+    return { kind: "thread", id: decodedTail, canonicalHash: `#thread/${encodeURIComponent(decodedTail)}` };
+  }
+  if ((head === "approval" || head === "approvals" || head === "sentinel") && decodedTail) {
+    return { kind: "approval", id: decodedTail, canonicalHash: `#approval/${encodeURIComponent(decodedTail)}` };
+  }
+  if (head === "share") {
+    const params = new URLSearchParams(queryPart);
+    return {
+      kind: "share",
+      text: params.get("text") || "",
+      url: params.get("url") || "",
+      canonicalHash: "#chat",
+    };
+  }
+  if (head === "browser") return { kind: "view", view: "browser", canonicalHash: "#browser" };
+  if (head === "routines" || head === "watchers") return { kind: "view", view: "routines", canonicalHash: "#routines" };
+  if (head === "extensions" || head === "connectors") return { kind: "view", view: "connectors", canonicalHash: "#extensions" };
+  if (head === "channels") {
+    return { kind: "view", view: "connectors", scrollTarget: "external-channels-section", canonicalHash: "#channels" };
+  }
+  if (head === "memory") return { kind: "view", view: "memory", subtab: "memories", canonicalHash: "#memory" };
+  if (head === "activity") return { kind: "view", view: "memory", subtab: "activity", canonicalHash: "#activity" };
+  if (head === "artifacts" || head === "files") return { kind: "view", view: "files", canonicalHash: "#artifacts" };
+  if (head === "settings") return { kind: "view", view: "settings", canonicalHash: "#settings" };
+  if (head === "permissions") {
+    return { kind: "view", view: "settings", scrollTarget: "permissions-section", canonicalHash: "#permissions" };
+  }
+  if (head === "chat" || head === "home") return { kind: "view", view: "chat", canonicalHash: "#chat" };
+  return null;
+}
+
+async function handleDeepLink(rawTarget, opts = {}) {
+  const parsed = parseDeepLink(rawTarget);
+  if (!parsed) return false;
+
+  // Defer until authenticated if still on boot screen or auth gate
+  if ($("app-shell")?.classList.contains("hidden")) {
+    state.pendingDeepLink = rawTarget;
+    return true;
+  }
+
+  if (parsed.kind === "thread") {
+    if (!state.threads.some((t) => t.id === parsed.id)) {
+      await loadThreads();
+    }
+    if (state.threads.some((t) => t.id === parsed.id)) {
+      await selectThread(parsed.id, { skipHash: opts.skipHash });
+    } else {
+      navigateTo("chat", { skipHash: true });
+      showToast("Fil introuvable ou archivé.", "err");
+    }
+    if (!opts.skipHash && parsed.canonicalHash && location.hash !== parsed.canonicalHash) {
+      history.replaceState(null, "", parsed.canonicalHash);
+    }
+    return true;
+  }
+
+  if (parsed.kind === "approval") {
+    if (!opts.skipHash && parsed.canonicalHash && location.hash !== parsed.canonicalHash) {
+      history.replaceState(null, "", parsed.canonicalHash);
+    }
+    if (state.currentView !== "chat") {
+      navigateTo("chat", { skipHash: true });
+    }
+    let found = state.pendingApprovals.find((a) => a.id === parsed.id);
+    if (!found) {
+      await fetchPendingApprovals();
+      found = state.pendingApprovals.find((a) => a.id === parsed.id);
+    }
+    if (found) {
+      showApprovalModal(found);
+    } else {
+      showToast("Cette validation Sentinel a déjà été traitée ou a expiré.");
+    }
+    return true;
+  }
+
+  if (parsed.kind === "share") {
+    navigateTo("chat", { skipHash: true });
+    const draft = [parsed.text.trim(), parsed.url.trim()].filter(Boolean).join("\n");
+    if (draft) {
+      const input = $("composer-input");
+      if (input) {
+        input.value = draft;
+        autoResizeComposer();
+        input.focus();
+      }
+      showToast("Contenu partagé prêt dans le compositeur.", "positive");
+    }
+    if (!opts.skipHash) {
+      history.replaceState(null, "", "#chat");
+    }
+    return true;
+  }
+
+  if (parsed.kind === "view") {
+    navigateTo(parsed.view, { skipHash: true, subtab: parsed.subtab });
+    if (!opts.skipHash && parsed.canonicalHash && location.hash !== parsed.canonicalHash) {
+      history.replaceState(null, "", parsed.canonicalHash);
+    }
+    if (parsed.scrollTarget) {
+      highlightSectionById(parsed.scrollTarget);
+    }
+    return true;
+  }
+
+  return false;
 }
 
 function updateTopbar() {
@@ -1397,10 +1659,16 @@ function syncThreadSelects() {
   }
 }
 
-async function selectThread(threadId) {
+async function selectThread(threadId, opts = {}) {
   state.activeThreadId = threadId;
   renderThreadsList();
-  navigateTo("chat");
+  navigateTo("chat", { skipHash: true });
+  if (!opts.skipHash) {
+    const nextHash = threadId === "main" ? "#chat" : `#thread/${encodeURIComponent(threadId)}`;
+    if (location.hash !== nextHash) {
+      history.replaceState(null, "", nextHash);
+    }
+  }
   try {
     await loadMessages(threadId);
   } catch (err) {
@@ -2427,6 +2695,187 @@ function renderConnectors() {
 }
 
 // ============================================================================
+// Omnichannel External Channels (Telegram Zero-Trust & Webhook / WhatsApp / Slack)
+// ============================================================================
+
+function extractChannelMeta(ch) {
+  const cfg = ch?.config && typeof ch.config === "object" ? ch.config : {};
+  const rawPairedCount = Number(
+    ch.pairedChatCount ??
+      ch.pairedChatsCount ??
+      (Array.isArray(ch.pairedChats) ? ch.pairedChats.length : undefined) ??
+      (Array.isArray(ch.pairedChatIds) ? ch.pairedChatIds.length : undefined) ??
+      (Array.isArray(cfg.pairedChatIds) ? cfg.pairedChatIds.length : undefined) ??
+      (Array.isArray(cfg.allowedChatIds) ? cfg.allowedChatIds.length : undefined) ??
+      0
+  );
+  const pairedChatsCount = Number.isFinite(rawPairedCount) && rawPairedCount > 0 ? Math.floor(rawPairedCount) : 0;
+  const botUsername = String(ch.botUsername ?? cfg.botUsername ?? "").replace(/^@/, "");
+  const hasServerPairingField = Object.prototype.hasOwnProperty.call(ch, "pairingCode");
+  const serverPairingCode = ch.pairingCode ?? cfg.pairingCode ?? null;
+  const serverPairingExpiresAt = ch.pairingExpiresAt ?? cfg.pairingExpiresAt ?? null;
+  const localPairing =
+    !hasServerPairingField &&
+    state.telegramPairing &&
+    (!state.telegramPairing.channelId || state.telegramPairing.channelId === ch.id)
+      ? state.telegramPairing
+      : null;
+
+  let pairingCode = hasServerPairingField ? serverPairingCode : serverPairingCode || localPairing?.code || null;
+  let pairingExpiresAt = hasServerPairingField
+    ? serverPairingExpiresAt
+    : serverPairingExpiresAt || localPairing?.expiresAt || null;
+  if (pairingExpiresAt && Number(pairingExpiresAt) < Date.now()) {
+    pairingCode = null;
+    pairingExpiresAt = null;
+  }
+
+  const webhookUrl = String(ch.webhookUrl ?? cfg.webhookUrl ?? "");
+  const inboundPath = String(
+    ch.inboundPath ??
+      cfg.inboundPath ??
+      (ch.kind === "webhook" && ch.id ? `/api/channels/webhook/${ch.id}/inbound` : "")
+  );
+
+  return {
+    pairedChatsCount,
+    botUsername,
+    pairingCode,
+    pairingExpiresAt,
+    webhookUrl,
+    inboundPath,
+  };
+}
+
+function renderWebhookSecretBanner() {
+  const banner = $("webhook-secret-banner");
+  if (!banner) return;
+  const reveal = state.webhookSecretReveal;
+  if (!reveal) {
+    banner.classList.add("hidden");
+    return;
+  }
+  const fullInbound = reveal.inboundPath.startsWith("http")
+    ? reveal.inboundPath
+    : `${location.origin}${reveal.inboundPath.startsWith("/") ? "" : "/"}${reveal.inboundPath}`;
+  $("wh-reveal-inbound").textContent = fullInbound;
+  $("wh-reveal-secret").textContent = reveal.signingSecret || "";
+  banner.classList.remove("hidden");
+}
+
+function renderExternalChannels() {
+  const list = $("external-channels-list");
+  if (!list) return;
+  renderWebhookSecretBanner();
+
+  if (state.channels.length === 0) {
+    list.innerHTML = `<div class="empty-box" style="grid-column:1/-1">Aucun canal externe configuré. Connecte un bot Telegram ou un pont Webhook / WhatsApp ci-dessous.</div>`;
+    return;
+  }
+
+  list.innerHTML = state.channels
+    .map((ch) => {
+      const kind = String(ch.kind || "webhook").toLowerCase();
+      const isTelegram = kind === "telegram";
+      const meta = extractChannelMeta(ch);
+      const statusBadge = ch.enabled
+        ? `<span class="pill-badge positive">Actif</span>`
+        : `<span class="pill-badge">En pause</span>`;
+      const kindBadge = isTelegram
+        ? `<span class="pill-badge accent">Telegram</span>`
+        : `<span class="pill-badge">Webhook / Pont</span>`;
+
+      const lastErr = ch.lastError ?? ch.last_error;
+      const errorHtml = lastErr
+        ? `<div class="alert-error">${escapeHtml(lastErr)}</div>`
+        : "";
+
+      let detailHtml = "";
+      if (isTelegram) {
+        const pairedBadge =
+          meta.pairedChatsCount > 0
+            ? `<span class="pill-badge positive">${meta.pairedChatsCount} chat${meta.pairedChatsCount > 1 ? "s" : ""} appairé${meta.pairedChatsCount > 1 ? "s" : ""}</span>`
+            : `<span class="pill-badge accent">Aucun chat appairé</span>`;
+        const botTag = meta.botUsername ? `<span class="cap-tag">@${escapeHtml(meta.botUsername)}</span>` : "";
+
+        const pairingBoxHtml = meta.pairingCode
+          ? `<div class="pairing-code-box">` +
+              `<div class="pairing-code-head">` +
+                `<span class="muted small">Code d'appairage Zero-Trust</span>` +
+                (meta.pairingExpiresAt
+                  ? `<span class="muted small">Expire à ${escapeHtml(formatTime(meta.pairingExpiresAt))}</span>`
+                  : "") +
+              `</div>` +
+              `<div class="pairing-code-val">${escapeHtml(meta.pairingCode)}</div>` +
+              `<p class="muted small" style="margin:0">Envoie <code>/pair ${escapeHtml(meta.pairingCode)}</code> à ton bot sur Telegram pour t'autoriser.</p>` +
+              `<div class="row-sm">` +
+                `<button type="button" class="btn btn-primary btn-sm" data-copy-text="${escapeHtml(`/pair ${meta.pairingCode}`)}">Copier /pair</button>` +
+                `<button type="button" class="btn btn-secondary btn-sm" data-regen-tg-code="${escapeHtml(ch.id)}">Régénérer</button>` +
+              `</div>` +
+            `</div>`
+          : `<div class="row-sm">` +
+              `<button type="button" class="btn btn-secondary btn-sm" data-regen-tg-code="${escapeHtml(ch.id)}">Générer un code RUZU-XXXXXX</button>` +
+            `</div>`;
+
+        detailHtml = `<div class="row-sm">${pairedBadge}${botTag}</div>${pairingBoxHtml}`;
+      } else {
+        const fullInbound = meta.inboundPath
+          ? `${location.origin}${meta.inboundPath.startsWith("/") ? "" : "/"}${meta.inboundPath}`
+          : "";
+        detailHtml =
+          (meta.webhookUrl
+            ? `<p class="connector-desc" style="word-break:break-all">Sortant : <code>${escapeHtml(meta.webhookUrl)}</code></p>`
+            : "") +
+          (fullInbound
+            ? `<div class="secret-kv-row">` +
+                `<span class="secret-kv-label">Endpoint entrant (HMAC-SHA256)</span>` +
+                `<div class="secret-kv-val">` +
+                  `<code>${escapeHtml(fullInbound)}</code>` +
+                  `<button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(fullInbound)}">Copier</button>` +
+                `</div>` +
+              `</div>`
+            : "");
+      }
+
+      const fwChecked = Boolean(ch.forwardWatchers ?? ch.forward_watchers);
+      const fsChecked = Boolean(ch.forwardSentinel ?? ch.forward_sentinel);
+      const lastAct = ch.lastActivityAt ?? ch.last_activity_at;
+
+      return (
+        `<article class="channel-card ${ch.enabled ? "enabled" : ""}">` +
+          `<div class="card-head">` +
+            `<div style="min-width:0">` +
+              `<h3>${escapeHtml(ch.displayName || ch.display_name || (isTelegram ? "Bot Telegram" : "Pont Webhook"))}</h3>` +
+              `<div class="row-xs" style="margin-top:4px">${kindBadge}${statusBadge}</div>` +
+            `</div>` +
+            `<label class="switch" title="Activer / mettre en pause">` +
+              `<input type="checkbox" data-channel-enabled="${escapeHtml(ch.id)}" ${ch.enabled ? "checked" : ""} />` +
+              `<span class="slider"></span>` +
+            `</label>` +
+          `</div>` +
+          errorHtml +
+          detailHtml +
+          `<div class="channel-toggles">` +
+            `<label class="checkbox-label">` +
+              `<input type="checkbox" data-channel-fw="${escapeHtml(ch.id)}" ${fwChecked ? "checked" : ""} />` +
+              `<span>Transférer la veille proactive</span>` +
+            `</label>` +
+            `<label class="checkbox-label">` +
+              `<input type="checkbox" data-channel-fs="${escapeHtml(ch.id)}" ${fsChecked ? "checked" : ""} />` +
+              `<span>${isTelegram ? "Validations Sentinel sur Telegram" : "Transférer les validations Sentinel"}</span>` +
+            `</label>` +
+          `</div>` +
+          `<div class="row-sm" style="margin-top:auto;justify-content:space-between">` +
+            `<span class="muted small">${lastAct ? `Dernière activité : ${escapeHtml(formatDateTime(lastAct))}` : "En attente d'activité"}</span>` +
+            `<button type="button" class="btn btn-danger btn-sm" data-delete-channel="${escapeHtml(ch.id)}">Supprimer</button>` +
+          `</div>` +
+        `</article>`
+      );
+    })
+    .join("");
+}
+
+// ============================================================================
 // Proactive Watchers & Routines View
 // ============================================================================
 
@@ -2875,29 +3324,379 @@ function renderEngines() {
   grid.innerHTML = state.engines
     .map((e) => {
       const isActive = e.id === state.activeEngine;
+      const isInstalling = Boolean(e.installing || state.installingEngines.has(e.id));
       const canActivate = Boolean(e.installed || e.id === "agy");
+      const canInstall = Boolean(!e.installed && e.installable);
+      const showCredSection = Boolean(e.envKeyName || e.hasCredentials || e.id !== "agy");
+      const isCredOpen = state.openEngineCreds.has(e.id);
+      const envLabel = e.envKeyName || "Clé API";
+
+      const installBadge = isInstalling
+        ? `<span class="pill-badge accent"><span class="spinner-inline"></span> Installation…</span>`
+        : `<span class="pill-badge ${e.installed ? "positive" : ""}">${e.installed ? "Installé" : "Non installé"}</span>`;
+
+      const credBadge = e.hasCredentials
+        ? `<span class="pill-badge positive" title="Clé API chiffrée AES-256-GCM sur ta VM">Clé · ${escapeHtml(e.credentialHint || "configurée")}</span>`
+        : e.envKeyName
+        ? `<span class="pill-badge accent">${escapeHtml(e.envKeyName)}</span>`
+        : "";
+
+      const credDetailsHtml = showCredSection
+        ? `<details class="engine-cred-details" data-engine-cred-details="${escapeHtml(e.id)}" ${isCredOpen ? "open" : ""}>` +
+            `<summary>Clé API (${escapeHtml(envLabel)})${e.hasCredentials ? " · Configurée" : ""}</summary>` +
+            `<div class="engine-cred-body">` +
+              (e.hasCredentials
+                ? `<div class="engine-cred-hint-row">` +
+                    `<span>Enregistrée : <code>${escapeHtml(e.credentialHint || "••••")}</code></span>` +
+                    `<button type="button" class="btn btn-danger btn-sm" data-delete-engine-cred="${escapeHtml(e.id)}">Supprimer</button>` +
+                  `</div>`
+                : `<p class="muted small" style="margin:0">Stockée chiffrée (AES-256-GCM) sur ta VM, jamais exposée en clair.</p>`) +
+              `<form class="engine-cred-form" data-engine-cred-form="${escapeHtml(e.id)}" autocomplete="off">` +
+                `<input type="password" name="apiKey" placeholder="Coller ${escapeHtml(envLabel)}…" autocomplete="off" spellcheck="false" required />` +
+                `<button type="submit" class="btn btn-secondary btn-sm">Enregistrer</button>` +
+              `</form>` +
+            `</div>` +
+          `</details>`
+        : "";
+
+      let primaryBtnHtml = "";
+      if (canInstall) {
+        primaryBtnHtml =
+          `<button type="button" class="btn btn-seal btn-sm btn-block" data-install-engine="${escapeHtml(e.id)}" ${isInstalling ? "disabled" : ""}>` +
+            (isInstalling
+              ? `<span class="spinner-inline"></span><span>Installation sur ma VM…</span>`
+              : `Installer sur ma VM`) +
+          `</button>`;
+      } else {
+        primaryBtnHtml =
+          `<button type="button" class="btn ${isActive ? "btn-positive" : "btn-primary"} btn-sm btn-block" data-select-engine="${escapeHtml(e.id)}" ${isActive || !canActivate || isInstalling ? "disabled" : ""}>` +
+            `${isActive ? "Moteur actif" : canActivate ? "Activer ce moteur" : "Binaire absent sur la VM"}` +
+          `</button>`;
+      }
+
       return (
         `<article class="engine-card ${isActive ? "active" : ""}">` +
           `<div class="card-head">` +
             `<div>` +
               `<h3>${escapeHtml(e.name)}</h3>` +
-              `<div class="row-xs" style="margin-top:4px">` +
+              `<div class="row-xs" style="margin-top:4px;flex-wrap:wrap">` +
                 (isActive ? `<span class="pill-badge positive">Actif</span>` : "") +
-                `<span class="pill-badge ${e.installed ? "positive" : ""}">${e.installed ? "Installé" : "Non installé"}</span>` +
+                installBadge +
+                credBadge +
                 `<span class="cap-tag">${escapeHtml(e.command || e.id)}</span>` +
               `</div>` +
             `</div>` +
           `</div>` +
-          `<p class="connector-desc">${escapeHtml(e.description || "")}</p>` +
-          `<div style="margin-top:auto">` +
-            `<button type="button" class="btn ${isActive ? "btn-positive" : "btn-primary"} btn-sm btn-block" data-select-engine="${escapeHtml(e.id)}" ${isActive || !canActivate ? "disabled" : ""}>` +
-              `${isActive ? "Moteur actif" : canActivate ? "Activer ce moteur" : "Binaire absent sur la VM"}` +
-            `</button>` +
-          `</div>` +
+          `<p class="connector-desc">${escapeHtml(e.description || "")}${!e.installed && e.packageName ? ` <span class="muted">(${escapeHtml(e.packageName)})</span>` : ""}</p>` +
+          credDetailsHtml +
+          `<div class="engine-actions">${primaryBtnHtml}</div>` +
         `</article>`
       );
     })
     .join("");
+}
+
+// ============================================================================
+// Sovereign Web Push (VAPID) & Browser Permissions Card
+// ============================================================================
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function getExistingPushSubscription() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/app/");
+    if (!reg) return null;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+function updatePermissionsServerSummary() {
+  const el = $("perm-server-summary");
+  if (!el) return;
+  const p = state.health?.push;
+  if (!p) {
+    el.textContent = "";
+    return;
+  }
+  const parts = [];
+  if (typeof p.webSubscriptions === "number") {
+    parts.push(`${p.webSubscriptions} navigateur${p.webSubscriptions > 1 ? "s" : ""} Web Push`);
+  }
+  if (typeof p.registeredDevices === "number") {
+    parts.push(`${p.registeredDevices} mobile${p.registeredDevices > 1 ? "s" : ""}`);
+  }
+  if (p.relayConfigured) parts.push("Relais E2EE actif");
+  el.textContent = parts.length > 0 ? `VM : ${parts.join(" · ")}` : "";
+}
+
+async function refreshPermissionsUi() {
+  const notifBadge = $("perm-notif-badge");
+  const pushBadge = $("perm-push-badge");
+  const pushSubtext = $("perm-push-subtext");
+  const micBadge = $("perm-mic-badge");
+  const micBtn = $("btn-request-mic");
+  const enableBtn = $("btn-enable-web-push");
+  const disableBtn = $("btn-disable-web-push");
+
+  if (!notifBadge || !pushBadge || !micBadge) return;
+
+  // 1. Browser Notification.permission
+  if (!("Notification" in window)) {
+    notifBadge.className = "pill-badge err";
+    notifBadge.textContent = "Non supportées";
+  } else {
+    const perm = Notification.permission;
+    if (perm === "granted") {
+      notifBadge.className = "pill-badge positive";
+      notifBadge.textContent = "Accordée";
+    } else if (perm === "denied") {
+      notifBadge.className = "pill-badge err";
+      notifBadge.textContent = "Bloquée";
+    } else {
+      notifBadge.className = "pill-badge accent";
+      notifBadge.textContent = "Non demandée";
+    }
+  }
+
+  // 2. Microphone permission (navigator.permissions)
+  if (navigator.permissions?.query) {
+    try {
+      const status = await navigator.permissions.query({ name: "microphone" });
+      state.micPermission = status.state;
+      if (!state.micPermissionBound) {
+        state.micPermissionBound = true;
+        status.onchange = () => void refreshPermissionsUi();
+      }
+    } catch {
+      state.micPermission = "unsupported";
+    }
+  } else {
+    state.micPermission = "unsupported";
+  }
+
+  if (state.micPermission === "granted") {
+    micBadge.className = "pill-badge positive";
+    micBadge.textContent = "Accordée";
+    micBtn?.classList.add("hidden");
+  } else if (state.micPermission === "denied") {
+    micBadge.className = "pill-badge err";
+    micBadge.textContent = "Bloquée";
+    micBtn?.classList.add("hidden");
+  } else if (state.micPermission === "prompt") {
+    micBadge.className = "pill-badge accent";
+    micBadge.textContent = "Non demandée";
+    micBtn?.classList.toggle("hidden", !navigator.mediaDevices?.getUserMedia);
+  } else {
+    micBadge.className = "pill-badge";
+    micBadge.textContent = "À la demande";
+    micBtn?.classList.toggle("hidden", !navigator.mediaDevices?.getUserMedia);
+  }
+
+  // 3. Web Push VAPID Subscription state
+  const pushSupported =
+    window.isSecureContext &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window &&
+    "Notification" in window;
+
+  if (!pushSupported) {
+    state.webPushSubscribed = false;
+    state.webPushEndpoint = "";
+    pushBadge.className = "pill-badge";
+    pushBadge.textContent = window.isSecureContext ? "Non supporté" : "HTTPS requis";
+    if (pushSubtext) {
+      pushSubtext.textContent = window.isSecureContext
+        ? "Ce navigateur ne prend pas en charge l'API PushManager (sur iOS, ajoute Ruzu à l'écran d'accueil)."
+        : "Ouvre Ruzu en HTTPS (ou localhost) pour activer les notifications Web Push VAPID.";
+    }
+    enableBtn?.classList.remove("hidden");
+    disableBtn?.classList.add("hidden");
+  } else {
+    const sub = await getExistingPushSubscription();
+    state.webPushSubscribed = Boolean(sub);
+    state.webPushEndpoint = sub?.endpoint || "";
+    if (sub) {
+      pushBadge.className = "pill-badge positive";
+      pushBadge.textContent = "Actif (VAPID)";
+      if (pushSubtext) {
+        pushSubtext.textContent = "Abonnement Web Push chiffré RFC 8291 enregistré sur ta VM.";
+      }
+      if (enableBtn) enableBtn.textContent = "Resynchroniser le push";
+      disableBtn?.classList.remove("hidden");
+    } else {
+      pushBadge.className = "pill-badge";
+      pushBadge.textContent = "Inactif";
+      if (pushSubtext) {
+        pushSubtext.textContent = "Notifications chiffrées RFC 8291 livrées même onglet fermé.";
+      }
+      if (enableBtn) enableBtn.textContent = "Activer les notifications push";
+      disableBtn?.classList.add("hidden");
+    }
+  }
+
+  updatePermissionsServerSummary();
+}
+
+async function enableWebPush() {
+  if (!window.isSecureContext || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    showToast("Web Push exige HTTPS (ou localhost) et un navigateur compatible PWA.", "err");
+    return;
+  }
+
+  const btn = $("btn-enable-web-push");
+  if (btn) btn.disabled = true;
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      await refreshPermissionsUi();
+      showToast(
+        permission === "denied"
+          ? "Notifications bloquées dans les réglages du navigateur."
+          : "Permission de notification non accordée.",
+        "err"
+      );
+      return;
+    }
+
+    const reg = await navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" });
+    const readyReg = (await navigator.serviceWorker.ready) || reg;
+    const vapid = await apiFetch("/api/push/web/vapid-key");
+    if (!vapid?.publicKey) {
+      throw new Error("Clé publique VAPID introuvable sur la VM.");
+    }
+    const applicationServerKey = urlBase64ToUint8Array(vapid.publicKey);
+
+    let sub = await readyReg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await readyReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+    } else {
+      // Re-subscribe cleanly if VAPID key rotated on the VM
+      try {
+        const existingKey = sub.options?.applicationServerKey
+          ? new Uint8Array(sub.options.applicationServerKey)
+          : null;
+        const mismatch =
+          existingKey &&
+          (existingKey.length !== applicationServerKey.length ||
+            existingKey.some((b, idx) => b !== applicationServerKey[idx]));
+        if (mismatch) {
+          await sub.unsubscribe();
+          sub = await readyReg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey,
+          });
+        }
+      } catch {
+        // Keep existing valid subscription
+      }
+    }
+
+    const subJson = sub.toJSON();
+    if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
+      throw new Error("Abonnement Web Push incomplet (clés p256dh/auth manquantes).");
+    }
+
+    await apiFetch("/api/push/web/subscribe", {
+      method: "POST",
+      body: {
+        endpoint: subJson.endpoint,
+        keys: {
+          p256dh: subJson.keys.p256dh,
+          auth: subJson.keys.auth,
+        },
+      },
+    });
+
+    await Promise.all([refreshPermissionsUi(), loadHealth()]);
+    showToast("Notifications Web Push activées sur cet appareil.", "positive");
+  } catch (err) {
+    showToast(`Web Push : ${err.message}`, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function disableWebPush() {
+  const btn = $("btn-disable-web-push");
+  if (btn) btn.disabled = true;
+  try {
+    const sub = await getExistingPushSubscription();
+    if (sub) {
+      await apiFetch("/api/push/web/subscribe", {
+        method: "DELETE",
+        body: { endpoint: sub.endpoint },
+      }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+    await Promise.all([refreshPermissionsUi(), loadHealth()]);
+    showToast("Notifications Web Push désactivées sur cet appareil.");
+  } catch (err) {
+    showToast(err.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function sendTestPushNotification() {
+  const btn = $("btn-test-push");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("/api/push/test", { method: "POST" });
+    const sent = res?.sent || {};
+    const web = Number(sent.web || 0);
+    const mobile = Number(sent.fcm || 0) + Number(sent.apns || 0);
+    const tg = Number(sent.telegram || 0);
+    const wh = Number(sent.webhook || 0);
+    const total = web + mobile + tg + wh;
+    if (total === 0) {
+      showToast("Test envoyé, mais aucun appareil ou canal externe n'est abonné.", "default");
+    } else {
+      const summary = [
+        web > 0 ? `Web: ${web}` : null,
+        mobile > 0 ? `Mobile: ${mobile}` : null,
+        tg > 0 ? `Telegram: ${tg}` : null,
+        wh > 0 ? `Webhook: ${wh}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      showToast(`Notification test envoyée (${summary}).`, "positive");
+    }
+  } catch (err) {
+    showToast(`Test notification : ${err.message}`, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function requestMicPermission() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showToast("L'accès au microphone n'est pas disponible dans ce navigateur.", "err");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+    await refreshPermissionsUi();
+    showToast("Microphone autorisé pour la dictée vocale.", "positive");
+  } catch (err) {
+    await refreshPermissionsUi();
+    showToast(`Microphone refusé : ${err.message || "permission refusée"}`, "err");
+  }
 }
 
 function renderHealthCards() {
@@ -2907,6 +3706,11 @@ function renderHealthCards() {
   const pushParts = [];
   if (h?.push?.apnsConfigured) pushParts.push("APNs");
   if (h?.push?.fcmConfigured) pushParts.push("FCM");
+  if (h?.push?.relayConfigured) pushParts.push("Relais E2EE");
+  if (h?.push?.webPushConfigured) {
+    const n = typeof h?.push?.webSubscriptions === "number" ? ` (${h.push.webSubscriptions})` : "";
+    pushParts.push(`Web Push${n}`);
+  }
 
   const items = [
     {
@@ -3032,11 +3836,17 @@ function bindEvents() {
   });
 
   window.addEventListener("hashchange", () => {
-    const target = location.hash.replace(/^#/, "");
-    if (VIEW_META[target] && target !== state.currentView) {
-      navigateTo(target, { skipHash: true });
-    }
+    void handleDeepLink(location.hash, { skipHash: true });
   });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      const msg = event.data;
+      if (msg && msg.type === "ruzu:deeplink") {
+        void handleDeepLink(msg);
+      }
+    });
+  }
 
   // Threads sidebar controls
   $("btn-new-thread").addEventListener("click", () => openThreadModal(null));
@@ -3245,8 +4055,11 @@ function bindEvents() {
     }
   });
 
-  // Connectors view delegated events
-  $("btn-refresh-connectors").addEventListener("click", () => void loadConnectors());
+  // Connectors & External Channels view delegated events
+  $("btn-refresh-connectors").addEventListener("click", () => {
+    void loadConnectors();
+    void loadChannels();
+  });
 
   $("view-connectors").addEventListener("change", async (e) => {
     const toggle = e.target.closest("[data-toggle-conn]");
@@ -3262,6 +4075,60 @@ function bindEvents() {
         updateNavBadges();
       } catch (err) {
         toggle.checked = !toggle.checked;
+        showToast(err.message, "err");
+      }
+      return;
+    }
+
+    const chEnabled = e.target.closest("[data-channel-enabled]");
+    if (chEnabled) {
+      const id = chEnabled.dataset.channelEnabled;
+      try {
+        const data = await apiFetch(`/api/channels/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { enabled: chEnabled.checked },
+        });
+        if (Array.isArray(data?.channels)) state.channels = data.channels;
+        renderExternalChannels();
+        updateNavBadges();
+      } catch (err) {
+        chEnabled.checked = !chEnabled.checked;
+        showToast(err.message, "err");
+      }
+      return;
+    }
+
+    const chFw = e.target.closest("[data-channel-fw]");
+    if (chFw) {
+      const id = chFw.dataset.channelFw;
+      try {
+        const data = await apiFetch(`/api/channels/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { forwardWatchers: chFw.checked },
+        });
+        if (Array.isArray(data?.channels)) state.channels = data.channels;
+        renderExternalChannels();
+        showToast("Transfert de la veille mis à jour.", "positive");
+      } catch (err) {
+        chFw.checked = !chFw.checked;
+        showToast(err.message, "err");
+      }
+      return;
+    }
+
+    const chFs = e.target.closest("[data-channel-fs]");
+    if (chFs) {
+      const id = chFs.dataset.channelFs;
+      try {
+        const data = await apiFetch(`/api/channels/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { forwardSentinel: chFs.checked },
+        });
+        if (Array.isArray(data?.channels)) state.channels = data.channels;
+        renderExternalChannels();
+        showToast("Transfert Sentinel mis à jour.", "positive");
+      } catch (err) {
+        chFs.checked = !chFs.checked;
         showToast(err.message, "err");
       }
     }
@@ -3367,6 +4234,64 @@ function bindEvents() {
     if (e.target.closest("[data-open-google-cfg]")) {
       $("google-oauth-card").classList.remove("hidden");
       $("google-oauth-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+
+    const copyBtn = e.target.closest("[data-copy-text]");
+    if (copyBtn) {
+      const val = copyBtn.dataset.copyText || "";
+      if (val) {
+        await navigator.clipboard.writeText(val).catch(() => {});
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = "Copié ✓";
+        setTimeout(() => {
+          copyBtn.textContent = prev;
+        }, 1500);
+        showToast("Copié dans le presse-papiers.", "positive");
+      }
+      return;
+    }
+
+    const regenBtn = e.target.closest("[data-regen-tg-code]");
+    if (regenBtn) {
+      const channelId = regenBtn.dataset.regenTgCode;
+      regenBtn.disabled = true;
+      try {
+        const data = await apiFetch("/api/channels/telegram/pairing-code", {
+          method: "POST",
+          body: channelId ? { channelId } : {},
+        });
+        state.telegramPairing = {
+          channelId: channelId || null,
+          code: data?.pairingCode || "",
+          expiresAt: data?.pairingExpiresAt || Date.now() + 10 * 60_000,
+        };
+        if (Array.isArray(data?.channels)) state.channels = data.channels;
+        renderExternalChannels();
+        showToast("Nouveau code d'appairage Zero-Trust généré.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      } finally {
+        regenBtn.disabled = false;
+      }
+      return;
+    }
+
+    const delChannelBtn = e.target.closest("[data-delete-channel]");
+    if (delChannelBtn) {
+      const id = delChannelBtn.dataset.deleteChannel;
+      if (!confirm("Supprimer ce canal externe ? Ses jetons chiffrés seront effacés de ta VM.")) return;
+      try {
+        const data = await apiFetch(`/api/channels/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (state.telegramPairing?.channelId === id) state.telegramPairing = null;
+        if (Array.isArray(data?.channels)) state.channels = data.channels;
+        else await loadChannels();
+        renderExternalChannels();
+        updateNavBadges();
+        showToast("Canal externe supprimé.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
     }
   });
 
@@ -3465,6 +4390,105 @@ function bindEvents() {
       renderConnectors();
       updateNavBadges();
       showToast("Serveur MCP connecté avec succès.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // External Channels setup forms & one-time secret banner
+  $("btn-dismiss-webhook-secret").addEventListener("click", () => {
+    state.webhookSecretReveal = null;
+    renderWebhookSecretBanner();
+  });
+
+  $("btn-copy-wh-inbound").addEventListener("click", async () => {
+    const val = $("wh-reveal-inbound")?.textContent || "";
+    if (!val) return;
+    await navigator.clipboard.writeText(val).catch(() => {});
+    showToast("URL entrante copiée.", "positive");
+  });
+
+  $("btn-copy-wh-secret").addEventListener("click", async () => {
+    const val = $("wh-reveal-secret")?.textContent || "";
+    if (!val) return;
+    await navigator.clipboard.writeText(val).catch(() => {});
+    showToast("Secret HMAC copié.", "positive");
+  });
+
+  $("telegram-channel-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("btn-save-telegram");
+    const botToken = $("tg-bot-token").value.trim();
+    if (!botToken) return;
+    btn.disabled = true;
+    try {
+      const data = await apiFetch("/api/channels/telegram", {
+        method: "POST",
+        body: {
+          botToken,
+          displayName: $("tg-display-name").value.trim() || undefined,
+          forwardWatchers: $("tg-forward-watchers").checked,
+          forwardSentinel: $("tg-forward-sentinel").checked,
+        },
+      });
+      $("tg-bot-token").value = "";
+      $("tg-display-name").value = "";
+      if (data?.pairingCode) {
+        state.telegramPairing = {
+          channelId: data?.channel?.id || null,
+          code: data.pairingCode,
+          expiresAt: data.pairingExpiresAt || Date.now() + 10 * 60_000,
+        };
+      }
+      if (Array.isArray(data?.channels)) state.channels = data.channels;
+      else await loadChannels();
+      renderExternalChannels();
+      updateNavBadges();
+      showToast("Bot Telegram connecté ! Envoie /pair avec le code affiché.", "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("webhook-channel-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("btn-save-webhook");
+    const displayName = $("wh-display-name").value.trim();
+    const webhookUrl = $("wh-url").value.trim();
+    const secret = $("wh-secret").value.trim();
+    if (!displayName || !webhookUrl) return;
+    btn.disabled = true;
+    try {
+      const data = await apiFetch("/api/channels/webhook", {
+        method: "POST",
+        body: {
+          displayName,
+          webhookUrl,
+          secret: secret || undefined,
+          forwardWatchers: $("wh-forward-watchers").checked,
+          forwardSentinel: $("wh-forward-sentinel").checked,
+        },
+      });
+      $("wh-display-name").value = "";
+      $("wh-url").value = "";
+      $("wh-secret").value = "";
+      if (data?.inboundPath || data?.signingSecret) {
+        state.webhookSecretReveal = {
+          displayName,
+          inboundPath: data.inboundPath || `/api/channels/webhook/${data?.channel?.id || ""}/inbound`,
+          signingSecret: data.signingSecret || "",
+        };
+      }
+      if (Array.isArray(data?.channels)) state.channels = data.channels;
+      else await loadChannels();
+      renderExternalChannels();
+      updateNavBadges();
+      $("webhook-secret-banner")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      showToast("Pont Webhook créé. Conserve ton secret HMAC affiché ci-dessus.", "positive");
     } catch (err) {
       showToast(err.message, "err");
     } finally {
@@ -3628,10 +4652,7 @@ function bindEvents() {
   $("memory-subtabs").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-memtab]");
     if (!btn) return;
-    state.memorySubTab = btn.dataset.memtab;
-    $("memory-subtabs").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    $("panel-memories").classList.toggle("hidden", state.memorySubTab !== "memories");
-    $("panel-activity").classList.toggle("hidden", state.memorySubTab !== "activity");
+    setMemorySubTab(btn.dataset.memtab);
   });
 
   $("memory-filter-chips").addEventListener("click", (e) => {
@@ -3746,9 +4767,83 @@ function bindEvents() {
     void loadEngines();
     void loadHealth();
     void loadPairedDevices();
+    void refreshPermissionsUi();
   });
 
+  $("btn-enable-web-push").addEventListener("click", () => void enableWebPush());
+  $("btn-disable-web-push").addEventListener("click", () => void disableWebPush());
+  $("btn-test-push").addEventListener("click", () => void sendTestPushNotification());
+  $("btn-request-mic").addEventListener("click", () => void requestMicPermission());
+
+  $("engines-grid").addEventListener(
+    "toggle",
+    (e) => {
+      const det = e.target.closest("[data-engine-cred-details]");
+      if (!det) return;
+      const id = det.dataset.engineCredDetails;
+      if (det.open) state.openEngineCreds.add(id);
+      else state.openEngineCreds.delete(id);
+    },
+    true
+  );
+
   $("engines-grid").addEventListener("click", async (e) => {
+    const installBtn = e.target.closest("[data-install-engine]");
+    if (installBtn) {
+      const id = installBtn.dataset.installEngine;
+      state.installingEngines.add(id);
+      renderEngines();
+      showToast(`Installation de ${id} sur ta VM en cours…`);
+      try {
+        const data = await apiFetch(`/api/engines/${encodeURIComponent(id)}/install`, {
+          method: "POST",
+        });
+        if (Array.isArray(data?.engines)) {
+          state.engines = data.engines;
+        } else {
+          await loadEngines();
+        }
+        const updated = state.engines.find((eng) => eng.id === id);
+        if (!updated?.installing) {
+          state.installingEngines.delete(id);
+        }
+        renderEngines();
+        updateSidebarEnginePill();
+        if (updated?.installed) {
+          showToast(`${updated.name} installé sur ta VM !`, "positive");
+        } else if (data?.installing) {
+          showToast(`Installation de ${id} lancée en arrière-plan…`, "positive");
+        } else {
+          showToast(`Installation de ${id} terminée.`, "positive");
+        }
+      } catch (err) {
+        state.installingEngines.delete(id);
+        renderEngines();
+        showToast(`Installation échouée : ${err.message}`, "err");
+      }
+      return;
+    }
+
+    const delCredBtn = e.target.closest("[data-delete-engine-cred]");
+    if (delCredBtn) {
+      const id = delCredBtn.dataset.deleteEngineCred;
+      if (!confirm("Supprimer la clé API chiffrée de ce moteur ?")) return;
+      delCredBtn.disabled = true;
+      try {
+        const data = await apiFetch(`/api/engines/${encodeURIComponent(id)}/credentials`, {
+          method: "DELETE",
+        });
+        if (Array.isArray(data?.engines)) state.engines = data.engines;
+        else await loadEngines();
+        renderEngines();
+        showToast("Clé API supprimée.", "positive");
+      } catch (err) {
+        showToast(err.message, "err");
+        renderEngines();
+      }
+      return;
+    }
+
     const btn = e.target.closest("[data-select-engine]");
     if (!btn) return;
     const id = btn.dataset.selectEngine;
@@ -3767,6 +4862,33 @@ function bindEvents() {
     } catch (err) {
       showToast(err.message, "err");
       renderEngines();
+    }
+  });
+
+  $("engines-grid").addEventListener("submit", async (e) => {
+    const form = e.target.closest("[data-engine-cred-form]");
+    if (!form) return;
+    e.preventDefault();
+    const id = form.dataset.engineCredForm;
+    const input = form.querySelector('input[name="apiKey"]');
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const apiKey = input?.value.trim() || "";
+    if (!apiKey) return;
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const data = await apiFetch(`/api/engines/${encodeURIComponent(id)}/credentials`, {
+        method: "POST",
+        body: { apiKey },
+      });
+      if (input) input.value = "";
+      if (Array.isArray(data?.engines)) state.engines = data.engines;
+      else await loadEngines();
+      renderEngines();
+      showToast(`Clé API enregistrée (${data?.credentialHint || "chiffrée"}).`, "positive");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -3828,18 +4950,23 @@ async function enterApp() {
     loadMessages(state.activeThreadId),
     loadEngines(),
     loadConnectors(),
+    loadChannels(),
     loadRoutines(),
     loadArtifacts(),
     fetchPendingApprovals(),
   ]);
 
-  const initialHash = location.hash.replace(/^#/, "");
-  if (VIEW_META[initialHash]) {
-    navigateTo(initialHash, { skipHash: true });
-  } else {
+  const initialTarget = state.pendingDeepLink || location.hash || location.search;
+  state.pendingDeepLink = null;
+  const handled = initialTarget ? await handleDeepLink(initialTarget) : false;
+  if (location.search && handled) {
+    history.replaceState(null, "", `/app/${location.hash || "#chat"}`);
+  }
+  if (!handled) {
     updateTopbar();
     syncComposerState();
   }
+  void refreshPermissionsUi();
 }
 
 async function bootstrap() {
