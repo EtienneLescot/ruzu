@@ -17,7 +17,8 @@
     "directory": ".",
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "none"
+    "not_found_handling": "none",
+    "run_worker_first": ["/.well-known/*"]
   },
   "routes": [
     { "pattern": "ruzu.me", "custom_domain": true },
