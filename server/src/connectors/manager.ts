@@ -1,4 +1,14 @@
-import type { ConnectorAutonomy, ConnectorKind, HubDatabase, StoredConnectorRecord } from "../db.js";
+import crypto from "node:crypto";
+import cron from "node-cron";
+import type {
+  ActivityCategory,
+  ActivityStatus,
+  ConnectorAutonomy,
+  ConnectorKind,
+  HubDatabase,
+  MemoryCategory,
+  StoredConnectorRecord,
+} from "../db.js";
 import type { PreviewField, VaultManager } from "../vault-manager.js";
 import { ConnectorSecretCipher } from "./crypto-store.js";
 import {
@@ -281,6 +291,112 @@ const EMAIL_IMAP_TOOLS: McpToolSpec[] = [
   },
 ];
 
+const MEMORY_TOOLS: McpToolSpec[] = [
+  {
+    name: "memory_save",
+    description:
+      "Enregistre un fait durable, une préférence, un contact ou un objectif de l'utilisateur dans sa mémoire persistante souveraine (visible et modifiable dans l'app).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        content: {
+          type: "string",
+          description: "Phrase claire et concise à retenir (ex: 'Préfère les vols le matin', 'Mon médecin est le Dr Martin').",
+        },
+        category: {
+          type: "string",
+          enum: ["preference", "fact", "contact", "goal", "instruction"],
+          description: "Catégorie : preference, fact, contact, goal ou instruction (défaut: fact).",
+        },
+      },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_list",
+    description: "Liste les éléments enregistrés dans la mémoire persistante de l'utilisateur.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_delete",
+    description: "Supprime un souvenir précis de la mémoire persistante par son id (quand l'utilisateur demande d'oublier une information).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Identifiant mémoire (ex: mem_...)." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+];
+
+const ROUTINE_TOOLS: McpToolSpec[] = [
+  {
+    name: "routine_list",
+    description: "Liste toutes les routines automatiques planifiées sur la VM de l'utilisateur.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "routine_create",
+    description:
+      "Crée une routine automatique récurrente exécutée en arrière-plan (ex: brief matinal, veille prix, résumé emails).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nom court lisible (ex: 'Brief matinal')." },
+        cron: {
+          type: "string",
+          description: "Expression cron 5 champs (ex: '0 8 * * *' tous les jours à 8h, '30 8 * * 1-5' jours ouvrés à 8h30, '0 */6 * * *' toutes les 6h).",
+        },
+        prompt: { type: "string", description: "Instruction complète que Ruzu exécutera à chaque déclenchement." },
+      },
+      required: ["name", "cron", "prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "routine_toggle",
+    description: "Active ou met en pause une routine existante par son id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        enabled: { type: "boolean" },
+      },
+      required: ["id", "enabled"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "routine_delete",
+    description: "Supprime une routine planifiée par son id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+];
+
+export interface ConnectorManagerHooks {
+  onMemoriesChanged?: () => void;
+  onRoutinesChanged?: () => void;
+  onActivity?: () => void;
+}
+
 export class ConnectorManager {
   private readonly cipher: ConnectorSecretCipher;
   private readonly pendingGoogleOAuth = new Map<string, PendingGoogleOAuth>();
@@ -289,10 +405,26 @@ export class ConnectorManager {
     private readonly db: HubDatabase,
     private readonly vault: VaultManager,
     dataDir: string,
-    private readonly onChanged?: () => void
+    private readonly onChanged?: () => void,
+    private readonly hooks?: ConnectorManagerHooks
   ) {
     this.cipher = new ConnectorSecretCipher(dataDir);
     this.ensureDefaults();
+  }
+
+  private recordActivity(
+    category: ActivityCategory,
+    toolName: string,
+    title: string,
+    detail = "",
+    status: ActivityStatus = "ok"
+  ): void {
+    try {
+      this.db.addActivity({ category, toolName, title, detail, status });
+      this.hooks?.onActivity?.();
+    } catch {
+      // Never block tool execution on audit persistence
+    }
   }
 
   private ensureDefaults(): void {
@@ -520,7 +652,7 @@ export class ConnectorManager {
   // ---- Dynamic MCP Tools Exposure (Zero Context Bloat) ----
 
   listActiveMcpTools(): McpToolSpec[] {
-    const tools: McpToolSpec[] = [];
+    const tools: McpToolSpec[] = [...MEMORY_TOOLS, ...ROUTINE_TOOLS];
     const byId = new Map(this.db.listConnectors().map((r) => [r.id, r]));
 
     const wf = byId.get("web_fetch");
@@ -621,13 +753,90 @@ export class ConnectorManager {
   }
 
   async executeTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    // ---- Persistent Memory Tools (Always Available) ----
+    if (name === "memory_list") {
+      return { ok: true, memories: this.db.listMemories(100) };
+    }
+    if (name === "memory_save") {
+      const content = String(args.content || "").trim();
+      if (!content) throw new Error("Le contenu à mémoriser est requis.");
+      const category = typeof args.category === "string" ? (args.category as MemoryCategory) : "fact";
+      const memory = this.db.addMemory({ content, category, source: "agent" });
+      this.hooks?.onMemoriesChanged?.();
+      this.recordActivity("memory", "memory_save", "Mémoire enregistrée", content, "ok");
+      return { ok: true, memory };
+    }
+    if (name === "memory_delete") {
+      const id = String(args.id || "").trim();
+      if (!id) throw new Error("Identifiant mémoire requis.");
+      const deleted = this.db.deleteMemory(id);
+      if (deleted) {
+        this.hooks?.onMemoriesChanged?.();
+        this.recordActivity("memory", "memory_delete", "Mémoire effacée", id, "ok");
+      }
+      return { ok: deleted, id };
+    }
+
+    // ---- Routine Scheduler Tools (Always Available) ----
+    if (name === "routine_list") {
+      return { ok: true, routines: this.db.listRoutines() };
+    }
+    if (name === "routine_create") {
+      const rName = String(args.name || "").trim();
+      const rCron = String(args.cron || "").trim();
+      const rPrompt = String(args.prompt || "").trim();
+      if (!rName || !rCron || !rPrompt) {
+        throw new Error("Nom, expression cron et instruction requis.");
+      }
+      if (!cron.validate(rCron)) {
+        throw new Error(`Expression cron invalide : ${rCron}`);
+      }
+      const routine = this.db.createRoutine({
+        id: crypto.randomUUID(),
+        name: rName,
+        cron: rCron,
+        prompt: rPrompt,
+      });
+      this.hooks?.onRoutinesChanged?.();
+      this.recordActivity("routine", "routine_create", `Routine créée · ${rName}`, rCron, "ok");
+      return { ok: true, routine };
+    }
+    if (name === "routine_toggle") {
+      const id = String(args.id || "").trim();
+      const enabled = Boolean(args.enabled);
+      const updated = this.db.updateRoutine(id, { enabled });
+      if (!updated) throw new Error(`Routine introuvable : ${id}`);
+      this.hooks?.onRoutinesChanged?.();
+      this.recordActivity(
+        "routine",
+        "routine_toggle",
+        enabled ? `Routine activée · ${updated.name}` : `Routine en pause · ${updated.name}`,
+        updated.cron,
+        "ok"
+      );
+      return { ok: true, routine: updated };
+    }
+    if (name === "routine_delete") {
+      const id = String(args.id || "").trim();
+      const existing = this.db.getRoutine(id);
+      const deleted = this.db.deleteRoutine(id);
+      if (deleted) {
+        this.hooks?.onRoutinesChanged?.();
+        this.recordActivity("routine", "routine_delete", `Routine supprimée · ${existing?.name || id}`, "", "ok");
+      }
+      return { ok: deleted, id };
+    }
+
     if (name === "web_fetch") {
       const wf = this.db.getConnector("web_fetch");
       if (wf && !wf.enabled) throw new Error("Le connecteur Lecture Web rapide est désactivé.");
-      return await runWebFetch({
-        url: String(args.url || ""),
+      const url = String(args.url || "");
+      const res = await runWebFetch({
+        url,
         maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
       });
+      this.recordActivity("connector", "web_fetch", "Lecture web", url, "ok");
+      return res;
     }
 
     // ---- Google Workspace Tools ----
@@ -635,21 +844,29 @@ export class ConnectorManager {
       const { token, rec } = await this.getFreshGoogleToken();
 
       if (name === "gmail_search") {
-        return await gmailSearch(token, String(args.query || ""), Number(args.maxResults || 10));
+        const q = String(args.query || "");
+        const res = await gmailSearch(token, q, Number(args.maxResults || 10));
+        this.recordActivity("connector", name, "Recherche Gmail", q || "boîte de réception", "ok");
+        return res;
       }
       if (name === "gmail_read") {
-        return await gmailRead(token, String(args.messageId || ""));
+        const res = await gmailRead(token, String(args.messageId || ""));
+        this.recordActivity("connector", name, "Lecture d'un email Gmail", String(args.messageId || ""), "ok");
+        return res;
       }
       if (name === "gmail_create_draft") {
         if (rec.autonomy === "readonly") {
+          this.recordActivity("sentinel", name, "Brouillon Gmail bloqué", "Mode lecture seule", "blocked");
           return { ok: false, blocked: true, reason: "Connecteur Google Workspace en mode Lecture seule." };
         }
-        return await gmailCreateDraft(token, {
+        const res = await gmailCreateDraft(token, {
           to: String(args.to || ""),
           subject: String(args.subject || ""),
           body: String(args.body || ""),
           cc: args.cc ? String(args.cc) : undefined,
         });
+        this.recordActivity("connector", name, "Brouillon Gmail créé", `${args.to} · ${args.subject}`, "draft");
+        return res;
       }
       if (name === "gmail_send") {
         const to = String(args.to || "");
@@ -671,22 +888,40 @@ export class ConnectorManager {
           allowDraftFallback: true,
         });
         if (decision === "blocked") {
+          this.recordActivity(
+            "sentinel",
+            name,
+            "Envoi Gmail refusé",
+            `${to} · ${subject}`,
+            rec.autonomy === "readonly" ? "blocked" : "denied"
+          );
           return { ok: false, blocked: true, reason: "Envoi refusé par l'utilisateur ou bloqué en mode lecture seule." };
         }
         if (decision === "draft") {
           const draft = await gmailCreateDraft(token, { to, subject, body, cc });
+          this.recordActivity("sentinel", name, "Enregistré en brouillon Gmail", `${to} · ${subject}`, "draft");
           return { ...draft, savedAsDraftInsteadOfSending: true };
         }
-        return await gmailSend(token, { to, subject, body, cc });
+        const sent = await gmailSend(token, { to, subject, body, cc });
+        this.recordActivity(
+          "sentinel",
+          name,
+          "Email envoyé via Gmail",
+          `${to} · ${subject}`,
+          rec.autonomy === "autonomous" ? "ok" : "approved"
+        );
+        return sent;
       }
 
       if (name === "gcal_list_events") {
-        return await gcalListEvents(token, {
+        const res = await gcalListEvents(token, {
           timeMin: args.timeMin ? String(args.timeMin) : undefined,
           timeMax: args.timeMax ? String(args.timeMax) : undefined,
           query: args.query ? String(args.query) : undefined,
           maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
         });
+        this.recordActivity("connector", name, "Consultation Google Calendar", String(args.query || "prochains événements"), "ok");
+        return res;
       }
       if (name === "gcal_create_event") {
         const summary = String(args.summary || "");
@@ -707,9 +942,16 @@ export class ConnectorManager {
           primaryDescription: attendees.length ? "Des invitations seront envoyées" : "Événement privé",
         });
         if (decision === "blocked") {
+          this.recordActivity(
+            "sentinel",
+            name,
+            "Événement Calendar refusé",
+            summary,
+            rec.autonomy === "readonly" ? "blocked" : "denied"
+          );
           return { ok: false, blocked: true, reason: "Création d'événement refusée par l'utilisateur ou mode lecture seule." };
         }
-        return await gcalCreateEvent(token, {
+        const created = await gcalCreateEvent(token, {
           summary,
           startIso,
           endIso,
@@ -717,13 +959,26 @@ export class ConnectorManager {
           location: args.location ? String(args.location) : undefined,
           attendees,
         });
+        this.recordActivity(
+          "sentinel",
+          name,
+          "Événement ajouté à l'agenda",
+          `${summary} (${startIso})`,
+          rec.autonomy === "autonomous" ? "ok" : "approved"
+        );
+        return created;
       }
 
       if (name === "gdrive_search") {
-        return await gdriveSearch(token, String(args.query || ""), Number(args.maxResults || 15));
+        const q = String(args.query || "");
+        const res = await gdriveSearch(token, q, Number(args.maxResults || 15));
+        this.recordActivity("connector", name, "Recherche Google Drive", q || "fichiers récents", "ok");
+        return res;
       }
       if (name === "gdocs_read") {
-        return await gdocsRead(token, String(args.documentId || ""));
+        const res = await gdocsRead(token, String(args.documentId || ""));
+        this.recordActivity("connector", name, "Lecture Google Doc", String(args.documentId || ""), "ok");
+        return res;
       }
       if (name === "gdocs_create") {
         const title = String(args.title || "");
@@ -739,12 +994,17 @@ export class ConnectorManager {
           primaryLabel: "Créer le document",
         });
         if (decision === "blocked") {
+          this.recordActivity("sentinel", name, "Création Google Doc refusée", title, rec.autonomy === "readonly" ? "blocked" : "denied");
           return { ok: false, blocked: true, reason: "Création refusée par l'utilisateur ou mode lecture seule." };
         }
-        return await gdocsCreate(token, title, content || undefined);
+        const created = await gdocsCreate(token, title, content || undefined);
+        this.recordActivity("sentinel", name, "Google Doc créé", title, rec.autonomy === "autonomous" ? "ok" : "approved");
+        return created;
       }
       if (name === "gsheets_read") {
-        return await gsheetsRead(token, String(args.spreadsheetId || ""), String(args.range || "A1:Z50"));
+        const res = await gsheetsRead(token, String(args.spreadsheetId || ""), String(args.range || "A1:Z50"));
+        this.recordActivity("connector", name, "Lecture Google Sheets", String(args.range || "A1:Z50"), "ok");
+        return res;
       }
       if (name === "gsheets_append_rows") {
         const spreadsheetId = String(args.spreadsheetId || "");
@@ -763,9 +1023,12 @@ export class ConnectorManager {
           primaryLabel: "Ajouter les lignes",
         });
         if (decision === "blocked") {
+          this.recordActivity("sentinel", name, "Modification Sheets refusée", range, rec.autonomy === "readonly" ? "blocked" : "denied");
           return { ok: false, blocked: true, reason: "Modification refusée par l'utilisateur ou mode lecture seule." };
         }
-        return await gsheetsAppendRows(token, spreadsheetId, range, rows);
+        const appended = await gsheetsAppendRows(token, spreadsheetId, range, rows);
+        this.recordActivity("sentinel", name, "Lignes ajoutées dans Sheets", `${rows.length} ligne(s) · ${range}`, rec.autonomy === "autonomous" ? "ok" : "approved");
+        return appended;
       }
     }
 
@@ -773,28 +1036,35 @@ export class ConnectorManager {
     if (name.startsWith("email_")) {
       const { secrets, rec } = this.getEmailImapSecrets();
       if (name === "email_search") {
-        return await emailSearch(secrets, {
+        const res = await emailSearch(secrets, {
           query: args.query ? String(args.query) : undefined,
           mailbox: args.mailbox ? String(args.mailbox) : undefined,
           maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
         });
+        this.recordActivity("connector", name, "Recherche emails IMAP", String(args.query || "INBOX"), "ok");
+        return res;
       }
       if (name === "email_read") {
-        return await emailRead(secrets, {
+        const res = await emailRead(secrets, {
           uid: Number(args.uid),
           mailbox: args.mailbox ? String(args.mailbox) : undefined,
         });
+        this.recordActivity("connector", name, "Lecture d'un email IMAP", `UID ${args.uid}`, "ok");
+        return res;
       }
       if (name === "email_create_draft") {
         if (rec.autonomy === "readonly") {
+          this.recordActivity("sentinel", name, "Brouillon IMAP bloqué", "Mode lecture seule", "blocked");
           return { ok: false, blocked: true, reason: "Connecteur Email en mode Lecture seule." };
         }
-        return await emailSaveDraft(secrets, {
+        const res = await emailSaveDraft(secrets, {
           to: String(args.to || ""),
           subject: String(args.subject || ""),
           body: String(args.body || ""),
           cc: args.cc ? String(args.cc) : undefined,
         });
+        this.recordActivity("connector", name, "Brouillon email créé", `${args.to} · ${args.subject}`, "draft");
+        return res;
       }
       if (name === "email_send") {
         const to = String(args.to || "");
@@ -816,13 +1086,17 @@ export class ConnectorManager {
           allowDraftFallback: true,
         });
         if (decision === "blocked") {
+          this.recordActivity("sentinel", name, "Envoi email refusé", `${to} · ${subject}`, rec.autonomy === "readonly" ? "blocked" : "denied");
           return { ok: false, blocked: true, reason: "Envoi refusé par l'utilisateur ou bloqué en mode lecture seule." };
         }
         if (decision === "draft") {
           const draft = await emailSaveDraft(secrets, { to, subject, body, cc });
+          this.recordActivity("sentinel", name, "Enregistré en brouillon", `${to} · ${subject}`, "draft");
           return { ...draft, savedAsDraftInsteadOfSending: true };
         }
-        return await emailSend(secrets, { to, subject, body, cc });
+        const sent = await emailSend(secrets, { to, subject, body, cc });
+        this.recordActivity("sentinel", name, "Email envoyé (SMTP)", `${to} · ${subject}`, rec.autonomy === "autonomous" ? "ok" : "approved");
+        return sent;
       }
     }
 

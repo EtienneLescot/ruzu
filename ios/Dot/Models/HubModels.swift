@@ -153,6 +153,63 @@ public struct RoutineSingleResponse: Codable, Sendable {
     public let routine: RoutineRecord
 }
 
+public struct MemoryRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let category: String
+    public let content: String
+    public let source: String
+    public let createdAt: Int64
+    public let updatedAt: Int64
+
+    public init(id: String, category: String = "fact", content: String, source: String = "agent", createdAt: Int64 = 0, updatedAt: Int64 = 0) {
+        self.id = id
+        self.category = category
+        self.content = content
+        self.source = source
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct MemoriesResponse: Codable, Sendable {
+    public let memories: [MemoryRecord]
+}
+
+public struct CreateMemoryRequest: Codable, Sendable {
+    public let content: String
+    public let category: String
+}
+
+public struct MemoryMutationResponse: Codable, Sendable {
+    public let ok: Bool
+    public let memory: MemoryRecord?
+    public let memories: [MemoryRecord]
+}
+
+public struct ActivityLogRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: Int64
+    public let category: String
+    public let toolName: String
+    public let title: String
+    public let detail: String
+    public let status: String
+    public let createdAt: Int64
+
+    public init(id: Int64, category: String = "connector", toolName: String = "", title: String, detail: String = "", status: String = "ok", createdAt: Int64 = 0) {
+        self.id = id
+        self.category = category
+        self.toolName = toolName
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.createdAt = createdAt
+    }
+}
+
+public struct ActivityLogResponse: Codable, Sendable {
+    public let items: [ActivityLogRecord]
+}
+
 public enum WsEvent: Equatable, Sendable {
     case ready(acpReady: Bool)
     case chatStart(runId: String, userMessage: ChatMessage?)
@@ -167,6 +224,9 @@ public enum WsEvent: Equatable, Sendable {
     case gpmExtensionUpdated(gpm: GpmExtensionConfig)
     case connectionsUpdated(sites: [ConnectedSiteRecord])
     case connectorsUpdated(connectors: [ConnectorView])
+    case memoriesUpdated(memories: [MemoryRecord])
+    case routinesUpdated(routines: [RoutineRecord])
+    case activityUpdated(items: [ActivityLogRecord])
     case threadReset
     case unknown(String)
 
@@ -237,6 +297,15 @@ public enum WsEvent: Equatable, Sendable {
         case "connectors:updated":
             guard let connectors = decodeField("connectors", as: [ConnectorView].self) else { return .unknown(type) }
             return .connectorsUpdated(connectors: connectors)
+        case "memories:updated":
+            guard let memories = decodeField("memories", as: [MemoryRecord].self) else { return .unknown(type) }
+            return .memoriesUpdated(memories: memories)
+        case "routines:updated":
+            guard let routines = decodeField("routines", as: [RoutineRecord].self) else { return .unknown(type) }
+            return .routinesUpdated(routines: routines)
+        case "activity:updated":
+            guard let items = decodeField("items", as: [ActivityLogRecord].self) else { return .unknown(type) }
+            return .activityUpdated(items: items)
         case "thread:reset":
             return .threadReset
         default:

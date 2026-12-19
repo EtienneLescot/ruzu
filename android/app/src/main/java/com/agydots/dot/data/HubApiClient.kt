@@ -178,6 +178,36 @@ class HubApiClient {
         return executeJson(requestBuilder("/api/connections").get().build())
     }
 
+    suspend fun getMemories(): List<MemoryRecord> {
+        val resp: MemoriesResponse = executeJson(requestBuilder("/api/memories").get().build())
+        return resp.memories
+    }
+
+    suspend fun addMemory(content: String, category: String = "fact"): List<MemoryRecord> {
+        val body = hubJson.encodeToString(
+            CreateMemoryRequest(content = content.trim(), category = category)
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        val resp: MemoryMutationResponse = executeJson(
+            requestBuilder("/api/memories").post(body).build()
+        )
+        return resp.memories
+    }
+
+    suspend fun deleteMemory(id: String): List<MemoryRecord> {
+        val encoded = encodeQueryComponent(id.trim())
+        val resp: MemoryMutationResponse = executeJson(
+            requestBuilder("/api/memories/$encoded").delete().build()
+        )
+        return resp.memories
+    }
+
+    suspend fun getActivity(limit: Int = 80): List<ActivityLogRecord> {
+        val resp: ActivityLogResponse = executeJson(
+            requestBuilder("/api/activity?limit=$limit").get().build()
+        )
+        return resp.items
+    }
+
     suspend fun startAgentSiteConnection(domain: String, url: String? = null): StartAgentConnectionResponse {
         val body = hubJson.encodeToString(
             StartConnectionRequest(

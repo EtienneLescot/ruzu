@@ -22,7 +22,7 @@ import type {
   OpenUrlFn,
 } from "./cdp-injector.js";
 import { ConnectorManager } from "./connectors/manager.js";
-import { HubDatabase, type ConnectorAutonomy, type ImageAttachment, type ToolEventRecord } from "./db.js";
+import { HubDatabase, type ConnectorAutonomy, type ImageAttachment, type MemoryCategory, type ToolEventRecord } from "./db.js";
 import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
 import { getPushStatus, sendPushNotification } from "./push.js";
 import { RoutineScheduler } from "./scheduler.js";
@@ -121,9 +121,16 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     ws.send(JSON.stringify({ type: "ready", acpReady: acp.isReady }));
   });
 
-  const scheduler = new RoutineScheduler(db, acp, (msg, routine) => {
-    broadcast({ type: "routine:done", message: msg, routine });
-  });
+  const scheduler = new RoutineScheduler(
+    db,
+    acp,
+    (msg, routine) => {
+      broadcast({ type: "routine:done", message: msg, routine });
+    },
+    () => {
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    }
+  );
 
   const vault = new VaultManager(db, cdpTarget, broadcast, {
     findTab: opts.vaultFindTab,
@@ -141,9 +148,26 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     passwordTokenTtlMs: opts.vaultPasswordTokenTtlMs,
   });
 
-  const connectors = new ConnectorManager(db, vault, path.dirname(dbPath), () => {
-    broadcast({ type: "connectors:updated", connectors: connectors.listPublicConnectors() });
-  });
+  const connectors = new ConnectorManager(
+    db,
+    vault,
+    path.dirname(dbPath),
+    () => {
+      broadcast({ type: "connectors:updated", connectors: connectors.listPublicConnectors() });
+    },
+    {
+      onMemoriesChanged: () => {
+        broadcast({ type: "memories:updated", memories: db.listMemories(100) });
+      },
+      onRoutinesChanged: () => {
+        scheduler.reload();
+        broadcast({ type: "routines:updated", routines: db.listRoutines() });
+      },
+      onActivity: () => {
+        broadcast({ type: "activity:updated", items: db.listActivity(80) });
+      },
+    }
+  );
 
   const browserProxy = httpProxy.createProxyServer({
     target: browserTarget,
@@ -1274,6 +1298,50 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     } catch (err) {
       res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  app.get("/api/memories", requireAuth, (_req, res) => {
+    res.json({ memories: db.listMemories(100) });
+  });
+
+  app.post("/api/memories", requireAuth, (req, res) => {
+    const body = (req.body || {}) as { content?: string; category?: MemoryCategory };
+    const content = (body.content || "").trim();
+    if (!content) {
+      res.status(400).json({ ok: false, error: "content required" });
+      return;
+    }
+    try {
+      const memory = db.addMemory({ content, category: body.category, source: "user" });
+      db.addActivity({
+        category: "memory",
+        toolName: "memory_add_manual",
+        title: "Mémoire ajoutée",
+        detail: content,
+        status: "ok",
+      });
+      const memories = db.listMemories(100);
+      broadcast({ type: "memories:updated", memories });
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+      res.status(201).json({ ok: true, memory, memories });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/memories/:id", requireAuth, (req, res) => {
+    const ok = db.deleteMemory(String(req.params.id));
+    const memories = db.listMemories(100);
+    if (ok) {
+      broadcast({ type: "memories:updated", memories });
+    }
+    res.json({ ok, memories });
+  });
+
+  app.get("/api/activity", requireAuth, (req, res) => {
+    const rawLimit = Number(req.query.limit || 80);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 300)) : 80;
+    res.json({ items: db.listActivity(limit) });
   });
 
   app.get("/internal/connectors/tools", requireLoopback, (_req, res) => {

@@ -1,6 +1,9 @@
 package com.agydots.dot.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -68,6 +71,7 @@ fun OnboardingScreen(
     var showManualForm by rememberSaveable { mutableStateOf(false) }
     var urlInput by rememberSaveable { mutableStateOf(initialServerUrl) }
     var tokenInput by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
 
     Surface(
         color = RuzuBg,
@@ -280,6 +284,21 @@ fun OnboardingScreen(
                         text = "Essayer la démo",
                         color = RuzuTextMuted,
                         style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ruzu.me")))
+                        }
+                    },
+                    enabled = !isPairing
+                ) {
+                    Text(
+                        text = "Pas encore de VM ? Guide setup sur ruzu.me →",
+                        color = RuzuTextMuted.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
             }

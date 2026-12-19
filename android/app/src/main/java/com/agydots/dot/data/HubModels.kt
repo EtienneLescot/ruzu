@@ -156,6 +156,50 @@ data class PushTokenRequest(
     val platform: String = "android"
 )
 
+@Serializable
+data class MemoryRecord(
+    val id: String,
+    val category: String = "fact",
+    val content: String,
+    val source: String = "agent",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class MemoriesResponse(
+    val memories: List<MemoryRecord> = emptyList()
+)
+
+@Serializable
+data class CreateMemoryRequest(
+    val content: String,
+    val category: String = "fact"
+)
+
+@Serializable
+data class MemoryMutationResponse(
+    val ok: Boolean = false,
+    val memory: MemoryRecord? = null,
+    val memories: List<MemoryRecord> = emptyList()
+)
+
+@Serializable
+data class ActivityLogRecord(
+    val id: Long,
+    val category: String = "connector",
+    val toolName: String = "",
+    val title: String,
+    val detail: String = "",
+    val status: String = "ok",
+    val createdAt: Long = 0L
+)
+
+@Serializable
+data class ActivityLogResponse(
+    val items: List<ActivityLogRecord> = emptyList()
+)
+
 sealed interface WsEvent {
     data class Ready(val acpReady: Boolean) : WsEvent
     data class ChatStart(val runId: String, val userMessage: ChatMessage?) : WsEvent
@@ -170,6 +214,9 @@ sealed interface WsEvent {
     data class GpmExtensionUpdated(val gpm: GpmExtensionConfig) : WsEvent
     data class ConnectionsUpdated(val sites: List<ConnectedSiteRecord>) : WsEvent
     data class ConnectorsUpdated(val connectors: List<ConnectorView>) : WsEvent
+    data class MemoriesUpdated(val memories: List<MemoryRecord>) : WsEvent
+    data class RoutinesUpdated(val routines: List<RoutineRecord>) : WsEvent
+    data class ActivityUpdated(val items: List<ActivityLogRecord>) : WsEvent
     data object ThreadReset : WsEvent
     data class Unknown(val type: String) : WsEvent
 }
@@ -225,6 +272,15 @@ fun parseWsEvent(raw: String): WsEvent {
         )
         "connectors:updated" -> WsEvent.ConnectorsUpdated(
             connectors = hubJson.decodeFromJsonElement<List<ConnectorView>>(obj.getValue("connectors"))
+        )
+        "memories:updated" -> WsEvent.MemoriesUpdated(
+            memories = hubJson.decodeFromJsonElement<List<MemoryRecord>>(obj.getValue("memories"))
+        )
+        "routines:updated" -> WsEvent.RoutinesUpdated(
+            routines = hubJson.decodeFromJsonElement<List<RoutineRecord>>(obj.getValue("routines"))
+        )
+        "activity:updated" -> WsEvent.ActivityUpdated(
+            items = hubJson.decodeFromJsonElement<List<ActivityLogRecord>>(obj.getValue("items"))
         )
         "thread:reset" -> WsEvent.ThreadReset
         else -> WsEvent.Unknown(type)

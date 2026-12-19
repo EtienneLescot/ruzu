@@ -48,7 +48,9 @@ class HubConfigStore(context: Context) {
         deviceId: String? = null,
         pushE2eKey: String? = null
     ) {
-        val cleanUrl = HubApiClient.normalizeBaseUrl(serverUrl.ifBlank { DEFAULT_SERVER_URL })
+        val cleanUrl = serverUrl.trim().let {
+            if (it.isEmpty()) "" else HubApiClient.normalizeBaseUrl(it)
+        }
         val cleanToken = authToken.trim()
         val encryptedToken = if (cleanToken.isEmpty()) "" else encryptSecret(cleanToken)
         val encryptedPushKey = if (pushE2eKey.isNullOrBlank()) null else encryptSecret(pushE2eKey.trim())
@@ -118,7 +120,7 @@ class HubConfigStore(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_SERVER_URL = "https://desktop-p9n59g5.tail7f967f.ts.net:8444"
+        const val DEFAULT_SERVER_URL = ""
         const val DEMO_SERVER_URL = "https://demo.ruzu.me"
         private const val KEY_URL = "server_url"
         private const val KEY_TOKEN_ENC = "auth_token_enc"

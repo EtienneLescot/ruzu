@@ -7,10 +7,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -20,12 +27,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -39,7 +49,7 @@ import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
-import com.agydots.dot.ui.theme.RuzuJadeOnBadge
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
 
@@ -57,18 +67,24 @@ fun SettingsSheet(
     onSwitchVm: () -> Unit = {},
     onOpenChromeSync: () -> Unit = {}
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var serverUrl by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var authToken by remember(config.authToken) { mutableStateOf(config.authToken) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = DotSurface,
         contentColor = DotText
     ) {
+        KeepDarkSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -94,7 +110,8 @@ fun SettingsSheet(
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
-                label = { Text("URL HTTPS de ta VM (sslip.io, Tailscale ou domaine)") },
+                label = { Text("URL HTTPS de ta VM") },
+                placeholder = { Text("https://203-0-113-42.sslip.io", color = DotTextMuted) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -109,11 +126,35 @@ fun SettingsSheet(
             )
 
             if (health != null) {
-                Text(
-                    "Push natif : APNs=${health.push.apnsConfigured}, FCM=${health.push.fcmConfigured}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DotTextMuted
-                )
+                val pushActive = health.push.fcmConfigured || health.push.apnsConfigured
+                Surface(
+                    color = DotSurfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DotBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            if (pushActive) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                            contentDescription = null,
+                            tint = if (pushActive) DotEmerald else DotTextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = if (pushActive) {
+                                "Notifications push temps réel actives"
+                            } else {
+                                "Notifications push : actives dès que l'app est ouverte"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (pushActive) DotEmerald else DotTextMuted
+                        )
+                    }
+                }
             }
 
             if (!testStatus.isNullOrBlank()) {
@@ -127,6 +168,7 @@ fun SettingsSheet(
             ) {
                 OutlinedButton(
                     onClick = { onTest(serverUrl, authToken) },
+                    enabled = serverUrl.isNotBlank(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
                     border = BorderStroke(1.dp, DotBorder),
                     modifier = Modifier.weight(1f)
@@ -135,6 +177,7 @@ fun SettingsSheet(
                 }
                 Button(
                     onClick = { onSave(serverUrl, authToken) },
+                    enabled = serverUrl.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
                         contentColor = RuzuShell,

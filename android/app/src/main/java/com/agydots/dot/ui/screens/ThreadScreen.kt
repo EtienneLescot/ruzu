@@ -1,12 +1,16 @@
 package com.agydots.dot.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,11 +39,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
@@ -48,7 +60,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -78,13 +89,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.ImageAttachment
+import com.agydots.dot.data.ToolEventRecord
 import com.agydots.dot.data.WsConnectionState
 import com.agydots.dot.ui.DotUiState
 import com.agydots.dot.ui.components.MarkdownText
@@ -105,6 +123,7 @@ import com.agydots.dot.ui.theme.RuzuLine
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,6 +138,7 @@ fun ThreadScreen(
     onRemovePendingImage: (Int) -> Unit,
     onOpenLiveBrowser: () -> Unit,
     onOpenExtensions: () -> Unit,
+    onOpenMemoryActivity: () -> Unit,
     onOpenRoutines: () -> Unit,
     onOpenSettings: () -> Unit,
     onExitDemoToConnect: () -> Unit = {},
@@ -126,6 +146,14 @@ fun ThreadScreen(
 ) {
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    val sendAndDismissKeyboard: (String) -> Unit = { text ->
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        onSend(text)
+    }
 
     LaunchedEffect(state.errorMessage) {
         val msg = state.errorMessage ?: return@LaunchedEffect
@@ -138,6 +166,11 @@ fun ThreadScreen(
         if (targetIndex >= 0) {
             runCatching { listState.animateScrollToItem(targetIndex) }
         }
+    }
+
+    val activeConnectorCount = remember(state.connectors, state.connectedSites) {
+        val externalConnectors = state.connectors.count { it.id != "web_fetch" && it.connected && it.enabled }
+        externalConnectors + state.connectedSites.size
     }
 
     Scaffold(
@@ -166,7 +199,12 @@ fun ThreadScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("Ruzu", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, color = RuzuTextHi)
+                            Text(
+                                "Ruzu",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RuzuTextHi
+                            )
                             val subtitle = when {
                                 state.config.isDemoMode -> "Démo interactive"
                                 state.wsState == WsConnectionState.CONNECTING -> "Connexion…"
@@ -204,17 +242,33 @@ fun ThreadScreen(
                     IconButton(onClick = onOpenExtensions) {
                         BadgedBox(
                             badge = {
-                                if (state.connectedSites.isNotEmpty()) {
+                                if (activeConnectorCount > 0) {
                                     Badge(
                                         containerColor = DotEmerald,
                                         contentColor = RuzuOnInk
                                     ) {
-                                        Text("${state.connectedSites.size}", fontWeight = FontWeight.SemiBold)
+                                        Text("$activeConnectorCount", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         ) {
                             Icon(Icons.Rounded.Shield, contentDescription = "Connexions")
+                        }
+                    }
+                    IconButton(onClick = onOpenMemoryActivity) {
+                        BadgedBox(
+                            badge = {
+                                if (state.memories.isNotEmpty()) {
+                                    Badge(
+                                        containerColor = DotSurfaceVariant,
+                                        contentColor = DotEmerald
+                                    ) {
+                                        Text("${state.memories.size}", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Psychology, contentDescription = "Mémoire et activité")
                         }
                     }
                     IconButton(onClick = onOpenRoutines) {
@@ -232,7 +286,7 @@ fun ThreadScreen(
                 onDraftChange = onDraftChange,
                 pendingImages = state.pendingImages,
                 isSending = state.isSending,
-                onSend = { onSend(draftText) },
+                onSend = { sendAndDismissKeyboard(draftText) },
                 onCancelRun = onCancelRun,
                 onPickImage = onPickImage,
                 onVoiceInput = onVoiceInput,
@@ -253,7 +307,7 @@ fun ThreadScreen(
                     onClick = onExitDemoToConnect,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -261,7 +315,7 @@ fun ThreadScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Mode démo · Essaie « Connecte-moi à ElevenLabs »",
+                            "Mode démo interactif",
                             style = MaterialTheme.typography.labelSmall,
                             color = RuzuTextHi,
                             modifier = Modifier.weight(1f)
@@ -275,12 +329,50 @@ fun ThreadScreen(
                         )
                     }
                 }
+
+                // 1-tap Demo Discovery Chips
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    val chipColors = AssistChipDefaults.assistChipColors(
+                        containerColor = DotSurface,
+                        labelColor = RuzuTextHi
+                    )
+                    AssistChip(
+                        onClick = { sendAndDismissKeyboard("Envoie un mail de test") },
+                        colors = chipColors,
+                        border = BorderStroke(1.dp, DotBorder),
+                        label = { Text("Mail Sentinel", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
+                        onClick = { sendAndDismissKeyboard("Connecte-moi à ElevenLabs") },
+                        colors = chipColors,
+                        border = BorderStroke(1.dp, DotBorder),
+                        label = { Text("Login ElevenLabs", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
+                        onClick = onOpenMemoryActivity,
+                        colors = chipColors,
+                        border = BorderStroke(1.dp, DotBorder),
+                        label = { Text("Mémoire & Activité", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
+                        onClick = onOpenExtensions,
+                        colors = chipColors,
+                        border = BorderStroke(1.dp, DotBorder),
+                        label = { Text("Bouclier", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
             }
 
             if (state.messages.isEmpty() && !state.isSending) {
                 EmptyStateWelcome(
                     modifier = Modifier.fillMaxSize(),
-                    onStarterPrompt = { onSend(it) }
+                    onStarterPrompt = sendAndDismissKeyboard
                 )
             } else {
                 LazyColumn(
@@ -293,7 +385,10 @@ fun ThreadScreen(
                         if (msg.role == "user") {
                             UserMessageBubble(msg)
                         } else {
-                            AssistantMessageCard(msg = msg, onOpenLiveBrowser = onOpenLiveBrowser)
+                            AssistantMessageCard(
+                                msg = msg,
+                                onOpenLiveBrowser = onOpenLiveBrowser
+                            )
                         }
                     }
 
@@ -301,7 +396,7 @@ fun ThreadScreen(
                         item(key = "streaming") {
                             StreamingCard(
                                 text = state.streamingText,
-                                onCancel = onCancelRun
+                                activeTools = state.streamingTools
                             )
                         }
                     }
@@ -318,8 +413,8 @@ private fun EmptyStateWelcome(
 ) {
     val starters = listOf(
         "Connecte-moi à ElevenLabs",
-        "Résume les actualités tech du jour",
-        "Ouvre un site et prépare une recherche"
+        "Résume mes emails importants du jour",
+        "Retiens mes préférences de voyage"
     )
     Column(
         modifier = modifier.padding(24.dp),
@@ -338,7 +433,8 @@ private fun EmptyStateWelcome(
         Text(
             "Connecte tes services, automatise tes tâches et garde toujours le contrôle.",
             style = MaterialTheme.typography.bodySmall,
-            color = DotTextMuted
+            color = DotTextMuted,
+            textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(20.dp))
         starters.forEach { prompt ->
@@ -394,6 +490,18 @@ private fun AssistantMessageCard(
     msg: ChatMessage,
     onOpenLiveBrowser: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var copied by remember(msg.id) { mutableStateOf(false) }
+    var showTools by remember(msg.id) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
+        }
+    }
+
     Surface(
         color = DotSurface,
         shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
@@ -421,6 +529,57 @@ private fun AssistantMessageCard(
             }
 
             MarkdownText(text = msg.text)
+
+            if (msg.toolEvents.isNotEmpty()) {
+                val distinctTools = remember(msg.toolEvents) {
+                    msg.toolEvents.map { humanToolAction(it, finished = true) }.distinct()
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showTools = !showTools }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = DotEmerald,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (distinctTools.size == 1) distinctTools.first() else "${distinctTools.size} actions effectuées",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextMuted
+                        )
+                        if (distinctTools.size > 1) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                if (showTools) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = DotTextMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = showTools && distinctTools.size > 1) {
+                        Column(
+                            modifier = Modifier.padding(start = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            distinctTools.forEach { label ->
+                                Text(
+                                    text = "• $label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DotTextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (msg.takeoverRequested) {
                 Surface(
@@ -469,6 +628,68 @@ private fun AssistantMessageCard(
                     }
                 }
             }
+
+            // Subtle Copy & Share actions
+            if (msg.text.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                clipboard.setText(AnnotatedString(msg.text))
+                                copied = true
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = "Copier",
+                            tint = if (copied) DotEmerald else DotTextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (copied) "Copié" else "Copier",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (copied) DotEmerald else DotTextMuted
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, msg.text)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, "Partager"))
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = "Partager",
+                            tint = DotTextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Partager",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextMuted
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -476,8 +697,17 @@ private fun AssistantMessageCard(
 @Composable
 private fun StreamingCard(
     text: String,
-    onCancel: () -> Unit
+    activeTools: List<ToolEventRecord>
 ) {
+    val liveStatusLabel = remember(activeTools) {
+        val current = activeTools.lastOrNull {
+            it.status.equals("running", ignoreCase = true) ||
+                it.status.equals("pending", ignoreCase = true) ||
+                it.status.equals("in_progress", ignoreCase = true)
+        } ?: activeTools.lastOrNull()
+        if (current != null) humanToolAction(current, finished = false) else "Ruzu réfléchit…"
+    }
+
     Surface(
         color = DotSurface,
         shape = RoundedCornerShape(18.dp),
@@ -487,36 +717,68 @@ private fun StreamingCard(
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    RuzuOrb(size = 24.dp, thinking = true, showSealBackground = false)
-                    Text(
-                        "Ruzu réfléchit…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DotTextMuted,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                FilledIconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.size(28.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = DotError,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(Icons.Rounded.Stop, contentDescription = "Arrêter", modifier = Modifier.size(16.dp))
-                }
+                RuzuOrb(size = 24.dp, thinking = true, showSealBackground = false)
+                Text(
+                    text = liveStatusLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DotTextMuted,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
             if (text.isNotBlank()) {
                 MarkdownText(text = text)
             }
         }
+    }
+}
+
+private fun humanToolAction(tool: ToolEventRecord, finished: Boolean): String {
+    val n = tool.name.lowercase()
+    val host = tool.url?.let { raw ->
+        runCatching { android.net.Uri.parse(raw).host?.removePrefix("www.") }.getOrNull()
+    }?.takeIf { it.isNotBlank() }
+
+    return when {
+        n.contains("web_fetch") ->
+            if (finished) "Page web lue${host?.let { " ($it)" } ?: ""}"
+            else "Lecture de ${host ?: "la page web"}…"
+        n.contains("gmail_send") || n.contains("email_send") ->
+            if (finished) "Envoi d'email traité" else "Préparation de l'envoi d'email…"
+        n.contains("gmail_create_draft") || n.contains("email_create_draft") ->
+            if (finished) "Brouillon enregistré" else "Enregistrement du brouillon…"
+        n.contains("gmail_") || n.contains("email_") ->
+            if (finished) "Emails consultés" else "Consultation de tes emails…"
+        n.contains("gcal_create") ->
+            if (finished) "Événement ajouté à l'agenda" else "Ajout à ton agenda…"
+        n.contains("gcal_") ->
+            if (finished) "Agenda consulté" else "Vérification de ton agenda…"
+        n.contains("gdrive_") ->
+            if (finished) "Google Drive consulté" else "Recherche dans Google Drive…"
+        n.contains("gdocs_") ->
+            if (finished) "Google Doc traité" else "Lecture / écriture Google Doc…"
+        n.contains("gsheets_") ->
+            if (finished) "Google Sheets mis à jour" else "Consultation de Google Sheets…"
+        n.contains("memory_save") ->
+            if (finished) "Mémoire mise à jour" else "Mise à jour de ta mémoire…"
+        n.contains("memory_delete") ->
+            if (finished) "Souvenir oublié" else "Mise à jour de ta mémoire…"
+        n.contains("memory_") ->
+            if (finished) "Mémoire consultée" else "Consultation de ta mémoire…"
+        n.contains("routine_") ->
+            if (finished) "Routine mise à jour" else "Planification de routine…"
+        n.contains("vault_") || n.contains("gpm_") || n.contains("ask_user_choice") ->
+            if (finished) "Validation sécurisée" else "Vérification sécurisée…"
+        n.contains("browser") || n.contains("playwright") || n.contains("navigate") || n.contains("cua") ->
+            if (finished) "Navigation web${host?.let { " ($it)" } ?: ""}"
+            else "Navigation${host?.let { " sur $it" } ?: " sur le web"}…"
+        else ->
+            if (finished) "Action effectuée" else "Ruzu travaille…"
     }
 }
 
@@ -544,97 +806,97 @@ private fun ComposerBar(
         ) {
             HorizontalDivider(thickness = 1.dp, color = RuzuLine)
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            if (pendingImages.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 8.dp)
+                if (pendingImages.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        itemsIndexed(pendingImages) { idx, img ->
+                            Box {
+                                Base64Thumbnail(img, sizeDp = 64)
+                                FilledIconButton(
+                                    onClick = { onRemovePendingImage(idx) },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(20.dp),
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = Color.Black.copy(alpha = 0.78f),
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Retirer", modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    itemsIndexed(pendingImages) { idx, img ->
-                        Box {
-                            Base64Thumbnail(img, sizeDp = 64)
-                            FilledIconButton(
-                                onClick = { onRemovePendingImage(idx) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(20.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.78f),
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Retirer", modifier = Modifier.size(12.dp))
-                            }
-                        }
+                    IconButton(onClick = onPickImage) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Image", tint = DotTextMuted)
                     }
-                }
-            }
+                    IconButton(onClick = onVoiceInput) {
+                        Icon(Icons.Rounded.Mic, contentDescription = "Dictée vocale", tint = DotTextMuted)
+                    }
 
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                IconButton(onClick = onPickImage) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Image", tint = DotTextMuted)
-                }
-                IconButton(onClick = onVoiceInput) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "Dictée vocale", tint = DotTextMuted)
-                }
-
-                OutlinedTextField(
-                    value = draftText,
-                    onValueChange = onDraftChange,
-                    placeholder = { Text("Écrire à Ruzu…", color = DotTextMuted) },
-                    maxLines = 5,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Send
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (!isSending && (draftText.isNotBlank() || pendingImages.isNotEmpty())) {
-                                onSend()
+                    OutlinedTextField(
+                        value = draftText,
+                        onValueChange = onDraftChange,
+                        placeholder = { Text("Écrire à Ruzu…", color = DotTextMuted) },
+                        maxLines = 5,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(22.dp),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Send
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                if (!isSending && (draftText.isNotBlank() || pendingImages.isNotEmpty())) {
+                                    onSend()
+                                }
                             }
-                        }
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = DotPrimary,
-                        unfocusedBorderColor = RuzuLine,
-                        focusedTextColor = DotText,
-                        unfocusedTextColor = DotText,
-                        focusedContainerColor = DotSurfaceVariant,
-                        unfocusedContainerColor = DotSurfaceVariant
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = DotEmerald.copy(alpha = 0.65f),
+                            unfocusedBorderColor = RuzuLine,
+                            focusedTextColor = DotText,
+                            unfocusedTextColor = DotText,
+                            focusedContainerColor = DotSurfaceVariant,
+                            unfocusedContainerColor = DotSurfaceVariant
+                        )
                     )
-                )
 
-                if (isSending) {
-                    FilledIconButton(
-                        onClick = onCancelRun,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = DotError,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop")
-                    }
-                } else {
-                    val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
-                    FilledIconButton(
-                        onClick = onSend,
-                        enabled = canSend,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = RuzuTextHi,
-                            contentColor = RuzuShell,
-                            disabledContainerColor = DotSurfaceVariant,
-                            disabledContentColor = DotTextMuted
-                        )
-                    ) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Envoyer")
+                    if (isSending) {
+                        FilledIconButton(
+                            onClick = onCancelRun,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = DotError,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = "Stop")
+                        }
+                    } else {
+                        val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
+                        FilledIconButton(
+                            onClick = onSend,
+                            enabled = canSend,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = RuzuTextHi,
+                                contentColor = RuzuShell,
+                                disabledContainerColor = DotSurfaceVariant,
+                                disabledContentColor = DotTextMuted
+                            )
+                        ) {
+                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Envoyer")
+                        }
                     }
                 }
-            }
             }
         }
     }

@@ -99,6 +99,30 @@ export interface VaultSiteRecord {
   updated_at: number;
 }
 
+export type MemoryCategory = "preference" | "fact" | "contact" | "goal" | "instruction";
+
+export interface MemoryRecord {
+  id: string;
+  category: MemoryCategory;
+  content: string;
+  source: "agent" | "user";
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ActivityCategory = "connector" | "sentinel" | "memory" | "routine" | "vault";
+export type ActivityStatus = "ok" | "approved" | "draft" | "denied" | "blocked" | "error";
+
+export interface ActivityLogRecord {
+  id: number;
+  category: ActivityCategory;
+  toolName: string;
+  title: string;
+  detail: string;
+  status: ActivityStatus;
+  createdAt: number;
+}
+
 export class HubDatabase {
   private db: DatabaseSyncType;
 
@@ -210,6 +234,29 @@ export class HubDatabase {
         secrets_enc TEXT,
         updated_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY,
+        category TEXT NOT NULL DEFAULT 'fact',
+        content TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'agent',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_memories_updated ON memories(updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS activity_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'ok',
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC);
     `);
   }
 
@@ -875,6 +922,160 @@ export class HubDatabase {
   deleteConnector(id: string): boolean {
     const res = this.db.prepare("DELETE FROM connectors WHERE id = ?").run(id);
     return Number(res.changes) > 0;
+  }
+
+  // ---- Persistent User Memories ----
+
+  listMemories(limit = 100): MemoryRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, category, content, source, created_at, updated_at
+         FROM memories
+         ORDER BY updated_at DESC
+         LIMIT ?`
+      )
+      .all(Math.max(1, Math.min(limit, 500))) as Array<{
+      id: string;
+      category: string;
+      content: string;
+      source: string;
+      created_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      category: (["preference", "fact", "contact", "goal", "instruction"].includes(r.category)
+        ? r.category
+        : "fact") as MemoryCategory,
+      content: r.content,
+      source: r.source === "user" ? "user" : "agent",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  addMemory(input: {
+    content: string;
+    category?: MemoryCategory;
+    source?: "agent" | "user";
+  }): MemoryRecord {
+    const clean = input.content.trim().slice(0, 600);
+    if (!clean) {
+      throw new Error("Contenu mémoire vide.");
+    }
+    const category: MemoryCategory =
+      input.category && ["preference", "fact", "contact", "goal", "instruction"].includes(input.category)
+        ? input.category
+        : "fact";
+    const source: "agent" | "user" = input.source === "user" ? "user" : "agent";
+    const now = Date.now();
+
+    // Deduplicate case-insensitive exact match by refreshing category/timestamp
+    const existing = this.db
+      .prepare("SELECT id, created_at FROM memories WHERE lower(trim(content)) = lower(?) LIMIT 1")
+      .get(clean) as { id: string; created_at: number } | undefined;
+
+    if (existing) {
+      this.db
+        .prepare("UPDATE memories SET category = ?, content = ?, source = ?, updated_at = ? WHERE id = ?")
+        .run(category, clean, source, now, existing.id);
+      return {
+        id: existing.id,
+        category,
+        content: clean,
+        source,
+        createdAt: existing.created_at,
+        updatedAt: now,
+      };
+    }
+
+    const id = `mem_${crypto.randomBytes(6).toString("hex")}`;
+    this.db
+      .prepare(
+        `INSERT INTO memories (id, category, content, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, category, clean, source, now, now);
+
+    return {
+      id,
+      category,
+      content: clean,
+      source,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  deleteMemory(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM memories WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ---- Transparent Activity & Sentinel Audit Trail ----
+
+  addActivity(input: {
+    category: ActivityCategory;
+    toolName: string;
+    title: string;
+    detail?: string;
+    status?: ActivityStatus;
+  }): ActivityLogRecord {
+    const now = Date.now();
+    const detail = (input.detail ?? "").trim().slice(0, 400);
+    const status: ActivityStatus = input.status ?? "ok";
+    const info = this.db
+      .prepare(
+        `INSERT INTO activity_log (category, tool_name, title, detail, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(input.category, input.toolName, input.title.trim().slice(0, 140), detail, status, now);
+
+    // Keep audit log bounded to the 300 most recent entries
+    this.db
+      .prepare(
+        `DELETE FROM activity_log
+         WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT 300)`
+      )
+      .run();
+
+    return {
+      id: Number(info.lastInsertRowid),
+      category: input.category,
+      toolName: input.toolName,
+      title: input.title.trim().slice(0, 140),
+      detail,
+      status,
+      createdAt: now,
+    };
+  }
+
+  listActivity(limit = 80): ActivityLogRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, category, tool_name, title, detail, status, created_at
+         FROM activity_log
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(Math.max(1, Math.min(limit, 300))) as Array<{
+      id: number;
+      category: string;
+      tool_name: string;
+      title: string;
+      detail: string;
+      status: string;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      category: r.category as ActivityCategory,
+      toolName: r.tool_name,
+      title: r.title,
+      detail: r.detail,
+      status: r.status as ActivityStatus,
+      createdAt: r.created_at,
+    }));
   }
 
   close(): void {

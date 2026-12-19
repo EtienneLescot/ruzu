@@ -99,11 +99,16 @@ rl.on("line", (line) => {
   it("exposes tools dynamically and enforces Sentinel approval & readonly policies on email_send", async () => {
     const base = `http://127.0.0.1:${hub.port}`;
 
-    // Initially only web_fetch is exposed
+    // Initially built-in memory/routine/web_fetch tools are exposed, without email_* or gmail_*
     const initialTools = (await (await fetch(`${base}/internal/connectors/tools`)).json()) as {
       tools: Array<{ name: string }>;
     };
-    expect(initialTools.tools.map((t) => t.name)).toEqual(["web_fetch"]);
+    const initialNames = initialTools.tools.map((t) => t.name);
+    expect(initialNames).toContain("web_fetch");
+    expect(initialNames).toContain("memory_save");
+    expect(initialNames).toContain("routine_create");
+    expect(initialNames).not.toContain("email_send");
+    expect(initialNames).not.toContain("gmail_send");
 
     // Configure universal IMAP/SMTP connector (skip live socket verify in unit test)
     const cfgRes = await fetch(`${base}/api/connectors/email/configure`, {
@@ -189,5 +194,135 @@ rl.on("line", (line) => {
     const outcome = await callPromise;
     expect(outcome.ok).toBe(false);
     expect(outcome.blocked).toBe(true);
+
+    // 3. Sentinel denial must be recorded in the chronological audit trail
+    const activityRes = await fetch(`${base}/api/activity?limit=20`, { headers: AUTH });
+    expect(activityRes.status).toBe(200);
+    const activity = (await activityRes.json()) as {
+      items: Array<{ category: string; toolName: string; status: string; detail: string }>;
+    };
+    expect(
+      activity.items.some(
+        (i) => i.category === "sentinel" && i.toolName === "email_send" && i.status === "denied"
+      )
+    ).toBe(true);
+  });
+
+  it("supports persistent memory MCP/REST tools, agent-managed routines, and audit log", async () => {
+    const base = `http://127.0.0.1:${hub.port}`;
+
+    // Memory & Routine MCP tools are always exposed to any ACP agent
+    const toolsData = (await (await fetch(`${base}/internal/connectors/tools`)).json()) as {
+      tools: Array<{ name: string }>;
+    };
+    const names = toolsData.tools.map((t) => t.name);
+    expect(names).toContain("memory_save");
+    expect(names).toContain("memory_list");
+    expect(names).toContain("memory_delete");
+    expect(names).toContain("routine_create");
+    expect(names).toContain("routine_list");
+    expect(names).toContain("routine_toggle");
+    expect(names).toContain("routine_delete");
+
+    // Agent saves a memory via MCP + deduplicates exact same content
+    const save1 = (await (
+      await fetch(`${base}/internal/connectors/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "memory_save",
+          arguments: { content: "Préfère les vols directs le matin", category: "preference" },
+        }),
+      })
+    ).json()) as { ok: boolean; memory: { id: string; category: string } };
+    expect(save1.ok).toBe(true);
+    expect(save1.memory.category).toBe("preference");
+
+    const save2 = (await (
+      await fetch(`${base}/internal/connectors/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "memory_save",
+          arguments: { content: "Préfère les vols directs le matin", category: "preference" },
+        }),
+      })
+    ).json()) as { ok: boolean; memory: { id: string } };
+    expect(save2.memory.id).toBe(save1.memory.id);
+
+    // User adds a manual memory via REST and deletes the agent one
+    const postMem = await fetch(`${base}/api/memories`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "Signature pro : Bien à toi, Étienne", category: "instruction" }),
+    });
+    expect(postMem.status).toBe(201);
+    const postData = (await postMem.json()) as { ok: boolean; memories: Array<{ id: string }> };
+    expect(postData.memories.length).toBeGreaterThanOrEqual(2);
+
+    const delMem = await fetch(`${base}/api/memories/${save1.memory.id}`, {
+      method: "DELETE",
+      headers: AUTH,
+    });
+    expect(delMem.status).toBe(200);
+
+    // Agent creates, toggles, and deletes a routine via MCP
+    const badCronRes = await fetch(`${base}/internal/connectors/call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "routine_create",
+        arguments: { name: "Bad", cron: "not a cron", prompt: "Test" },
+      }),
+    });
+    expect(badCronRes.status).toBe(400);
+
+    const createdRoutine = (await (
+      await fetch(`${base}/internal/connectors/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "routine_create",
+          arguments: { name: "Brief 8h", cron: "0 8 * * *", prompt: "Résume mes emails importants" },
+        }),
+      })
+    ).json()) as { ok: boolean; routine: { id: string; enabled: boolean } };
+    expect(createdRoutine.ok).toBe(true);
+    expect(createdRoutine.routine.enabled).toBe(true);
+
+    const toggled = (await (
+      await fetch(`${base}/internal/connectors/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "routine_toggle",
+          arguments: { id: createdRoutine.routine.id, enabled: false },
+        }),
+      })
+    ).json()) as { ok: boolean; routine: { enabled: boolean } };
+    expect(toggled.ok).toBe(true);
+    expect(toggled.routine.enabled).toBe(false);
+
+    const deletedRoutine = (await (
+      await fetch(`${base}/internal/connectors/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "routine_delete",
+          arguments: { id: createdRoutine.routine.id },
+        }),
+      })
+    ).json()) as { ok: boolean };
+    expect(deletedRoutine.ok).toBe(true);
+
+    // Activity trail reflects memory + routine actions
+    const actData = (await (await fetch(`${base}/api/activity?limit=50`, { headers: AUTH })).json()) as {
+      items: Array<{ toolName: string }>;
+    };
+    const toolsLogged = actData.items.map((i) => i.toolName);
+    expect(toolsLogged).toContain("memory_save");
+    expect(toolsLogged).toContain("routine_create");
+    expect(toolsLogged).toContain("routine_toggle");
+    expect(toolsLogged).toContain("routine_delete");
   });
 });

@@ -9,7 +9,7 @@ public struct HubConfig: Equatable, Sendable {
     public var deviceId: String?
     public var pushE2eKey: String?
 
-    public static let defaultServerUrl = "https://desktop-p9n59g5.tail7f967f.ts.net:8444"
+    public static let defaultServerUrl = ""
 
     public init(
         serverUrl: String,

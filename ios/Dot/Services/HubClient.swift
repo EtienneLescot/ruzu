@@ -285,6 +285,30 @@ public final class HubClient: @unchecked Sendable {
         return try await requestJson("/api/connectors/email/configure", method: "POST", body: body)
     }
 
+    // MARK: - Memory & Activity Audit Trail
+
+    public func getMemories() async throws -> [MemoryRecord] {
+        let resp: MemoriesResponse = try await requestJson("/api/memories", method: "GET")
+        return resp.memories
+    }
+
+    public func addMemory(content: String, category: String = "fact") async throws -> [MemoryRecord] {
+        let body = try JSONEncoder().encode(CreateMemoryRequest(content: content, category: category))
+        let resp: MemoryMutationResponse = try await requestJson("/api/memories", method: "POST", body: body)
+        return resp.memories
+    }
+
+    public func deleteMemory(id: String) async throws -> [MemoryRecord] {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let resp: MemoryMutationResponse = try await requestJson("/api/memories/\(encoded)", method: "DELETE")
+        return resp.memories
+    }
+
+    public func getActivity(limit: Int = 80) async throws -> [ActivityLogRecord] {
+        let resp: ActivityLogResponse = try await requestJson("/api/activity?limit=\(limit)", method: "GET")
+        return resp.items
+    }
+
     public func startWebSocket() {
         shouldRunWs = true
         connectWs()

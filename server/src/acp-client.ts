@@ -355,10 +355,34 @@ export class AcpClient {
       const sys = this.readSystemPrompt();
       const sysHash = sys ? this.computeSystemPromptHash(sys) : "";
       const lastHash = sys ? this.db.getMeta("system_prompt_hash") : null;
+
+      const memories = this.db.listMemories(40);
+      const memoryBlock = memories.length
+        ? memories.map((m) => `- [${m.category}] ${m.content}`).join("\n")
+        : "";
+      const memHash = this.computeSystemPromptHash(memoryBlock);
+      const lastMemHash = this.db.getMeta("memory_snapshot_hash");
+
+      const prefixParts: string[] = [];
       if (sys && (this.needsSystemPrompt || lastHash !== sysHash)) {
-        fullText = `[Instructions système]\n${sys}\n\n[Message utilisateur]\n${input.text}`;
+        prefixParts.push(`[Instructions système]\n${sys}`);
         this.needsSystemPrompt = false;
         this.db.setMeta("system_prompt_hash", sysHash);
+        if (memoryBlock) {
+          prefixParts.push(`[Mémoire utilisateur persistante]\n${memoryBlock}`);
+        }
+        this.db.setMeta("memory_snapshot_hash", memHash);
+      } else if (lastMemHash !== memHash) {
+        prefixParts.push(
+          memoryBlock
+            ? `[Mise à jour de la mémoire utilisateur]\n${memoryBlock}`
+            : `[Mise à jour de la mémoire utilisateur]\n(Aucune mémoire enregistrée.)`
+        );
+        this.db.setMeta("memory_snapshot_hash", memHash);
+      }
+
+      if (prefixParts.length > 0) {
+        fullText = `${prefixParts.join("\n\n")}\n\n[Message utilisateur]\n${input.text}`;
       }
 
       const contentBlocks: Array<Record<string, unknown>> = [{ type: "text", text: fullText }];

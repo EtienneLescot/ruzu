@@ -9,7 +9,8 @@ export class RoutineScheduler {
   constructor(
     private db: HubDatabase,
     private acp: AcpClient,
-    private onRoutineMessage: (msg: ChatMessage, routine: RoutineRecord) => void
+    private onRoutineMessage: (msg: ChatMessage, routine: RoutineRecord) => void,
+    private onActivity?: () => void
   ) {}
 
   start(): void {
@@ -52,6 +53,14 @@ export class RoutineScheduler {
         browserUrl: res.browserUrl,
         takeoverRequested: res.takeoverRequested,
       });
+      this.db.addActivity({
+        category: "routine",
+        toolName: "routine_run",
+        title: `Routine · ${routine.name}`,
+        detail: saved.text.slice(0, 180),
+        status: "ok",
+      });
+      this.onActivity?.();
       this.onRoutineMessage(saved, updated);
       await sendPushNotification(this.db, {
         title: `Ruzu · ${routine.name}`,
@@ -62,6 +71,14 @@ export class RoutineScheduler {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.db.updateRoutine(id, { last_run_at: Date.now(), last_status: `error: ${msg}` });
+      this.db.addActivity({
+        category: "routine",
+        toolName: "routine_run",
+        title: `Routine · ${routine.name}`,
+        detail: msg.slice(0, 180),
+        status: "error",
+      });
+      this.onActivity?.();
       return null;
     }
   }

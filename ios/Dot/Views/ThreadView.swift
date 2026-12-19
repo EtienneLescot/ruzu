@@ -99,6 +99,11 @@ struct ThreadView: View {
                         Image(systemName: "lock.shield")
                     }
                     Button {
+                        viewModel.isMemoryActivityOpen = true
+                    } label: {
+                        Image(systemName: "brain.head.profile")
+                    }
+                    Button {
                         viewModel.isRoutinesOpen = true
                     } label: {
                         Image(systemName: "clock")
@@ -137,6 +142,9 @@ struct ThreadView: View {
             }
             .sheet(isPresented: $viewModel.isExtensionsOpen) {
                 ExtensionsSheet(viewModel: viewModel)
+            }
+            .sheet(isPresented: $viewModel.isMemoryActivityOpen) {
+                MemoryActivitySheet(viewModel: viewModel)
             }
             .fullScreenCover(item: $viewModel.mobileWebLoginApproval) { approval in
                 MobileWebLoginSheet(approval: approval, viewModel: viewModel)
@@ -315,16 +323,10 @@ struct ThreadView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 RuzuOrb(size: 24, thinking: true, showSealBackground: false)
-                Text("Ruzu réfléchit…")
+                Text(liveStatusLabel)
                     .font(.subheadline)
                     .foregroundStyle(RuzuTheme.textMuted)
-                Spacer()
-                Button {
-                    Task { await viewModel.cancelCurrentRun() }
-                } label: {
-                    Image(systemName: "stop.circle.fill")
-                        .foregroundStyle(.red)
-                }
+                    .lineLimit(1)
             }
             if !viewModel.streamingText.isEmpty {
                 Text(viewModel.streamingText)
@@ -336,6 +338,20 @@ struct ThreadView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(surface.ignoresSafeArea(edges: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var liveStatusLabel: String {
+        guard let tool = viewModel.streamingTools.last else { return "Ruzu réfléchit…" }
+        let n = tool.name.lowercased()
+        if n.contains("web_fetch") { return "Lecture de la page web…" }
+        if n.contains("gmail_send") || n.contains("email_send") { return "Préparation de l'envoi d'email…" }
+        if n.contains("gmail_") || n.contains("email_") { return "Consultation de tes emails…" }
+        if n.contains("gcal_") { return "Consultation de ton agenda…" }
+        if n.contains("gdrive_") || n.contains("gdocs_") || n.contains("gsheets_") { return "Accès à Google Drive…" }
+        if n.contains("memory_") { return "Mise à jour de ta mémoire…" }
+        if n.contains("routine_") { return "Planification de routine…" }
+        if n.contains("browser") || n.contains("playwright") || n.contains("navigate") { return "Navigation sur le web…" }
+        return "Ruzu travaille…"
     }
 
     private var composerBar: some View {

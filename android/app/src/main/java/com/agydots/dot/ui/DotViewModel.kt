@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.agydots.dot.data.ActivityLogRecord
 import com.agydots.dot.data.BrowserTab
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.HealthResponse
@@ -16,6 +17,7 @@ import com.agydots.dot.data.HubConfig
 import com.agydots.dot.data.HubConfigStore
 import com.agydots.dot.data.HubWebSocketClient
 import com.agydots.dot.data.ImageAttachment
+import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.PairingUriParser
 import com.agydots.dot.data.RoutineRecord
 import com.agydots.dot.data.ToolEventRecord
@@ -59,6 +61,8 @@ data class DotUiState(
     val pendingImages: List<ImageAttachment> = emptyList(),
     val browserTabs: List<BrowserTab> = emptyList(),
     val routines: List<RoutineRecord> = emptyList(),
+    val memories: List<MemoryRecord> = emptyList(),
+    val activityLog: List<ActivityLogRecord> = emptyList(),
     val gpmConfig: GpmExtensionConfig = GpmExtensionConfig(),
     val connectedSites: List<ConnectedSiteRecord> = emptyList(),
     val activeConnectionTab: ActiveTabInfo? = null,
@@ -66,10 +70,12 @@ data class DotUiState(
     val emailPresets: List<EmailPreset> = emptyList(),
     val isBusyConnector: Boolean = false,
     val pendingOAuthLaunchUrl: String? = null,
+    val pendingSharedText: String? = null,
     val isSending: Boolean = false,
     val isLiveBrowserOpen: Boolean = false,
     val isGoogleSignInFlow: Boolean = false,
     val isExtensionsOpen: Boolean = false,
+    val isMemoryActivityOpen: Boolean = false,
     val isRoutinesOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
     val activeVaultApproval: VaultApprovalRequest? = null,
@@ -328,6 +334,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(connectors = event.connectors) }
             }
 
+            is WsEvent.MemoriesUpdated -> {
+                _uiState.update { it.copy(memories = event.memories) }
+            }
+
+            is WsEvent.RoutinesUpdated -> {
+                _uiState.update { it.copy(routines = event.routines) }
+            }
+
+            is WsEvent.ActivityUpdated -> {
+                _uiState.update { it.copy(activityLog = event.items) }
+            }
+
             is WsEvent.ThreadReset -> {
                 _uiState.update {
                     it.copy(
@@ -345,9 +363,13 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshAll() {
+    private fun canCallLiveHub(): Boolean {
         val cfg = _uiState.value.config
-        if (cfg.isDemoMode || !cfg.isConfigured) return
+        return !cfg.isDemoMode && cfg.isConfigured && cfg.serverUrl.isNotBlank()
+    }
+
+    fun refreshAll() {
+        if (!canCallLiveHub()) return
         wsClient.ensureConnected()
         refreshHealthAndMessages()
         refreshBrowserTabs()
@@ -355,6 +377,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         refreshGpmExtension()
         refreshConnections()
         refreshConnectors()
+        refreshMemories()
+        refreshActivity()
         refreshPendingVaultApprovals()
     }
 
@@ -607,6 +631,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshConnections() {
+        if (!canCallLiveHub()) return
         viewModelScope.launch {
             runCatching { apiClient.getConnections() }
                 .onSuccess { resp ->
@@ -648,11 +673,32 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         pushPollJob?.cancel()
         if (_uiState.value.config.isDemoMode) {
             val chosenLabel = approval.choices?.firstOrNull { it.id == choiceId }?.label ?: choiceId
+            val isSentinel = approval.domain == "sentinel" || !approval.previewFields.isNullOrEmpty()
+            val now = System.currentTimeMillis()
+            val replyText = when {
+                isSentinel && choiceId == "draft" ->
+                    "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
+                isSentinel ->
+                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
+                else ->
+                    "C'est fait (démo) : méthode **« $chosenLabel »** sélectionnée pour **${approval.domain}**. Sur ta propre VM Ruzu, je finalise ensuite la connexion et la 2FA automatiquement en arrière-plan."
+            }
+            val demoAct = if (isSentinel) {
+                ActivityLogRecord(
+                    id = now,
+                    category = "sentinel",
+                    toolName = "gmail_send",
+                    title = if (choiceId == "draft") "Enregistré en brouillon Gmail" else "Email envoyé via Gmail",
+                    detail = "alex@exemple.fr · Point projet de demain",
+                    status = if (choiceId == "draft") "draft" else "approved",
+                    createdAt = now
+                )
+            } else null
             _uiState.update { state ->
                 val reply = ChatMessage(
-                    id = System.currentTimeMillis(),
+                    id = now,
                     role = "assistant",
-                    text = "C'est fait (démo) : méthode **« $chosenLabel »** sélectionnée pour **${approval.domain}**. Sur ta propre VM Ruzu, je finalise ensuite la connexion et la 2FA automatiquement en arrière-plan."
+                    text = replyText
                 )
                 state.copy(
                     activeVaultApproval = null,
@@ -661,7 +707,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     approvalFeedbackMessage = null,
                     isFulfillingApproval = false,
                     isSending = false,
-                    messages = state.messages + reply
+                    messages = state.messages + reply,
+                    activityLog = if (demoAct != null) listOf(demoAct) + state.activityLog else state.activityLog
                 )
             }
             return
@@ -742,6 +789,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshGpmExtension() {
+        if (!canCallLiveHub()) return
         viewModelScope.launch {
             runCatching { apiClient.getGpmExtension() }
                 .onSuccess { cfg -> _uiState.update { it.copy(gpmConfig = cfg) } }
@@ -950,6 +998,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPendingVaultApprovals() {
+        if (!canCallLiveHub()) return
         viewModelScope.launch {
             runCatching { apiClient.getPendingVaultApprovals() }
                 .onSuccess { list ->
@@ -1257,6 +1306,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHealthAndMessages() {
+        if (!canCallLiveHub()) return
         viewModelScope.launch {
             runCatching { apiClient.getHealth() }
                 .onSuccess { h -> _uiState.update { it.copy(health = h) } }
@@ -1269,6 +1319,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshBrowserTabs() {
+        if (!canCallLiveHub()) return
         viewModelScope.launch {
             runCatching { apiClient.getBrowserTabs() }
                 .onSuccess { tabs -> _uiState.update { it.copy(browserTabs = tabs) } }
@@ -1276,6 +1327,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshRoutines() {
+        if (!canCallLiveHub()) return
         viewModelScope.launch {
             runCatching { apiClient.listRoutines() }
                 .onSuccess { list -> _uiState.update { it.copy(routines = list) } }
@@ -1384,6 +1436,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLiveBrowserOpen(open: Boolean) {
+        if (open && _uiState.value.config.isDemoMode) {
+            _uiState.update {
+                it.copy(errorMessage = "Le navigateur en direct fonctionne avec ta propre VM Ruzu. Appuie sur « Connecter ma VM → » pour l'activer.")
+            }
+            return
+        }
         val wasGoogleFlow = _uiState.value.isGoogleSignInFlow
         if (!open && wasGoogleFlow) {
             finishGoogleSignIn()
@@ -1399,7 +1457,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setExtensionsOpen(open: Boolean) {
         _uiState.update { it.copy(isExtensionsOpen = open, extensionStatusMessage = null) }
-        if (open) {
+        if (open && canCallLiveHub()) {
             refreshConnectors()
             refreshConnections()
             refreshGpmExtension()
@@ -1408,7 +1466,82 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setRoutinesOpen(open: Boolean) {
         _uiState.update { it.copy(isRoutinesOpen = open) }
-        if (open) refreshRoutines()
+        if (open && !_uiState.value.config.isDemoMode) refreshRoutines()
+    }
+
+    fun setMemoryActivityOpen(open: Boolean) {
+        _uiState.update { it.copy(isMemoryActivityOpen = open) }
+        if (open && !_uiState.value.config.isDemoMode) {
+            refreshMemories()
+            refreshActivity()
+        }
+    }
+
+    fun refreshMemories() {
+        if (_uiState.value.config.isDemoMode || !_uiState.value.config.isConfigured) return
+        viewModelScope.launch {
+            runCatching { apiClient.getMemories() }
+                .onSuccess { list -> _uiState.update { it.copy(memories = list) } }
+        }
+    }
+
+    fun addMemory(content: String, category: String = "fact") {
+        val clean = content.trim()
+        if (clean.isEmpty()) return
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val item = MemoryRecord(
+                id = "demo_mem_$now",
+                category = category,
+                content = clean,
+                source = "user",
+                createdAt = now,
+                updatedAt = now
+            )
+            _uiState.update { it.copy(memories = listOf(item) + it.memories) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.addMemory(clean, category) }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(memories = list) }
+                    refreshActivity()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun deleteMemory(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state -> state.copy(memories = state.memories.filterNot { it.id == id }) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.deleteMemory(id) }
+                .onSuccess { list -> _uiState.update { it.copy(memories = list) } }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun refreshActivity() {
+        if (_uiState.value.config.isDemoMode || !_uiState.value.config.isConfigured) return
+        viewModelScope.launch {
+            runCatching { apiClient.getActivity(80) }
+                .onSuccess { list -> _uiState.update { it.copy(activityLog = list) } }
+        }
+    }
+
+    fun receiveSharedContent(text: String?, imageUri: Uri?) {
+        if (!text.isNullOrBlank()) {
+            _uiState.update { it.copy(pendingSharedText = text.trim()) }
+        }
+        if (imageUri != null) {
+            addImageFromUri(imageUri)
+        }
+    }
+
+    fun consumePendingSharedText() {
+        _uiState.update { it.copy(pendingSharedText = null) }
     }
 
     fun setSettingsOpen(open: Boolean) {
@@ -1417,6 +1550,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveSettings(serverUrl: String, authToken: String) {
         val trimmed = serverUrl.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(settingsTestStatus = "URL de ta VM requise.") }
+            return
+        }
         if (trimmed.startsWith("ruzu://", ignoreCase = true)) {
             pairFromQrPayload(trimmed)
             return
@@ -1636,7 +1773,57 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     ChatMessage(
                         id = 1L,
                         role = "assistant",
-                        text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nEssaie d'envoyer **« Envoie un mail de test »** (validation Sentinel) ou **« Connecte-moi à ElevenLabs »**, ou ouvre le **Bouclier** en haut à droite."
+                        text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste la validation **Sentinel**, la connexion sans exposer tes mots de passe, ta **Mémoire** et le **Journal d'activité** avec les raccourcis ci-dessous."
+                    )
+                ),
+                routines = listOf(
+                    RoutineRecord(
+                        id = "demo_routine_1",
+                        name = "Brief matinal",
+                        cron = "0 8 * * 1-5",
+                        prompt = "Résume mes emails prioritaires et mes rendez-vous du jour.",
+                        enabled = true,
+                        lastRunAt = now - 7_200_000L,
+                        lastStatus = "ok",
+                        createdAt = now - 86_400_000L
+                    )
+                ),
+                memories = listOf(
+                    MemoryRecord(
+                        id = "demo_mem_1",
+                        category = "preference",
+                        content = "Réponses concises en français, orientées action sur mobile.",
+                        source = "agent",
+                        createdAt = now - 172_800_000L,
+                        updatedAt = now - 172_800_000L
+                    ),
+                    MemoryRecord(
+                        id = "demo_mem_2",
+                        category = "instruction",
+                        content = "Toujours demander une validation Sentinel avant d'envoyer un email.",
+                        source = "user",
+                        createdAt = now - 86_400_000L,
+                        updatedAt = now - 86_400_000L
+                    )
+                ),
+                activityLog = listOf(
+                    ActivityLogRecord(
+                        id = 102L,
+                        category = "routine",
+                        toolName = "routine_run",
+                        title = "Routine · Brief matinal",
+                        detail = "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                        status = "ok",
+                        createdAt = now - 7_200_000L
+                    ),
+                    ActivityLogRecord(
+                        id = 101L,
+                        category = "connector",
+                        toolName = "web_fetch",
+                        title = "Lecture web",
+                        detail = "https://ruzu.me",
+                        status = "ok",
+                        createdAt = now - 14_400_000L
                     )
                 ),
                 isPairing = false,
@@ -1746,9 +1933,14 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testConnection(serverUrl: String, authToken: String) {
+        val trimmed = serverUrl.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(settingsTestStatus = "URL de ta VM requise.") }
+            return
+        }
         val probeApi = HubApiClient().apply {
             config = HubConfig(
-                serverUrl = HubApiClient.normalizeBaseUrl(serverUrl.ifBlank { HubConfigStore.DEFAULT_SERVER_URL }),
+                serverUrl = HubApiClient.normalizeBaseUrl(trimmed),
                 authToken = authToken.trim()
             )
         }
@@ -1773,6 +1965,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetThread() {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { it.copy(messages = emptyList(), isSettingsOpen = false) }
+            return
+        }
         viewModelScope.launch {
             runCatching { apiClient.resetThread() }
                 .onSuccess {
@@ -1785,6 +1981,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createRoutine(name: String, cron: String, prompt: String) {
+        if (_uiState.value.config.isDemoMode) {
+            val now = System.currentTimeMillis()
+            val created = RoutineRecord(
+                id = "demo_routine_$now",
+                name = name,
+                cron = cron,
+                prompt = prompt,
+                enabled = true,
+                createdAt = now
+            )
+            _uiState.update { it.copy(routines = listOf(created) + it.routines) }
+            return
+        }
         viewModelScope.launch {
             runCatching { apiClient.createRoutine(name, cron, prompt) }
                 .onSuccess { created ->
@@ -1795,6 +2004,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleRoutine(id: String, enabled: Boolean) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state ->
+                state.copy(routines = state.routines.map { if (it.id == id) it.copy(enabled = enabled) else it })
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching { apiClient.toggleRoutine(id, enabled) }
                 .onSuccess { updated ->
@@ -1807,17 +2022,41 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runRoutineNow(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            val routine = _uiState.value.routines.firstOrNull { it.id == id } ?: return
+            val now = System.currentTimeMillis()
+            val msg = ChatMessage(
+                id = now,
+                role = "routine",
+                text = "**${routine.name}** (démo) : exécution simulée terminée avec succès."
+            )
+            _uiState.update { state ->
+                state.copy(
+                    isRoutinesOpen = false,
+                    messages = state.messages + msg,
+                    routines = state.routines.map {
+                        if (it.id == id) it.copy(lastRunAt = now, lastStatus = "ok") else it
+                    }
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching { apiClient.runRoutineNow(id) }
                 .onSuccess {
                     refreshRoutines()
                     refreshHealthAndMessages()
+                    refreshActivity()
                 }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
     fun deleteRoutine(id: String) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update { state -> state.copy(routines = state.routines.filterNot { it.id == id }) }
+            return
+        }
         viewModelScope.launch {
             runCatching { apiClient.deleteRoutine(id) }
                 .onSuccess {

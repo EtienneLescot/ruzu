@@ -27,6 +27,7 @@ import com.agydots.dot.notifications.DotNotifications
 import com.agydots.dot.ui.DotViewModel
 import com.agydots.dot.ui.screens.ExtensionsSheet
 import com.agydots.dot.ui.screens.LiveBrowserDialog
+import com.agydots.dot.ui.screens.MemoryActivitySheet
 import com.agydots.dot.ui.screens.MobileWebLoginDialog
 import com.agydots.dot.ui.screens.OnboardingScreen
 import com.agydots.dot.ui.screens.RoutinesSheet
@@ -53,7 +54,6 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        maybeRequestNotificationsPermission()
         handleIncomingIntent(intent)
 
         setContent {
@@ -77,6 +77,20 @@ class MainActivity : FragmentActivity() {
                         if (spoken.isNotEmpty()) {
                             draftText = if (draftText.isBlank()) spoken else "$draftText $spoken"
                         }
+                    }
+                }
+
+                LaunchedEffect(state.pendingSharedText) {
+                    val shared = state.pendingSharedText
+                    if (!shared.isNullOrBlank()) {
+                        draftText = if (draftText.isBlank()) shared else "$draftText\n$shared"
+                        viewModel.consumePendingSharedText()
+                    }
+                }
+
+                LaunchedEffect(state.config.isConfigured, state.config.isDemoMode) {
+                    if (state.config.isConfigured && !state.config.isDemoMode) {
+                        maybeRequestNotificationsPermission()
                     }
                 }
 
@@ -124,6 +138,7 @@ class MainActivity : FragmentActivity() {
                         onRemovePendingImage = viewModel::removePendingImage,
                         onOpenLiveBrowser = { viewModel.setLiveBrowserOpen(true) },
                         onOpenExtensions = { viewModel.setExtensionsOpen(true) },
+                        onOpenMemoryActivity = { viewModel.setMemoryActivityOpen(true) },
                         onOpenRoutines = { viewModel.setRoutinesOpen(true) },
                         onOpenSettings = { viewModel.setSettingsOpen(true) },
                         onExitDemoToConnect = viewModel::exitToOnboarding,
@@ -251,6 +266,16 @@ class MainActivity : FragmentActivity() {
                     )
                 }
 
+                if (state.isMemoryActivityOpen) {
+                    MemoryActivitySheet(
+                        memories = state.memories,
+                        activityLog = state.activityLog,
+                        onDismiss = { viewModel.setMemoryActivityOpen(false) },
+                        onAddMemory = viewModel::addMemory,
+                        onDeleteMemory = viewModel::deleteMemory
+                    )
+                }
+
                 if (state.isRoutinesOpen) {
                     RoutinesSheet(
                         routines = state.routines,
@@ -306,6 +331,26 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+            val combinedText = when {
+                !sharedSubject.isNullOrBlank() && !sharedText.isNullOrBlank() && !sharedText.contains(sharedSubject) ->
+                    "$sharedSubject\n$sharedText"
+                !sharedText.isNullOrBlank() -> sharedText
+                else -> sharedSubject
+            }
+            val sharedImageUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+            if (!combinedText.isNullOrBlank() || sharedImageUri != null) {
+                viewModel.receiveSharedContent(combinedText, sharedImageUri)
+                return
+            }
+        }
         val data = intent?.data
         val dataUri = intent?.dataString
         if (data != null && data.scheme.equals("ruzu", ignoreCase = true) && data.host.equals("oauth-callback", ignoreCase = true)) {

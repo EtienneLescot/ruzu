@@ -5,7 +5,11 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 // Ruzu Design System — Aligned 1:1 with https://rusuban.dev/site.css
 // "Paper by day, Matsu by night, one vermilion seal on what waits for the owner."
@@ -118,4 +122,15 @@ fun RuzuTheme(
 @Composable
 fun DotTheme(content: @Composable () -> Unit) {
     RuzuTheme(darkTheme = true, content = content)
+}
+
+@Composable
+fun KeepDarkSystemBars() {
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+    }
 }

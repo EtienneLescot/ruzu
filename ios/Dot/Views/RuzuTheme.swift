@@ -14,6 +14,7 @@ enum RuzuTheme {
     static let seal = Color(red: 0.722, green: 0.227, blue: 0.141)        // #B83A24 (Hanko Vermilion)
     static let accent = Color(red: 0.949, green: 0.431, blue: 0.322)      // #F26E52 (Waiting for owner)
     static let positive = Color(red: 0.659, green: 0.776, blue: 0.612)    // #A8C69C (Calm Sage)
+    static let positiveTint = positive.opacity(0.14)
 
     static let textHi = Color(red: 0.933, green: 0.941, blue: 0.902)      // #EEF0E6 (Warm Paper)
     static let text = Color(red: 0.933, green: 0.941, blue: 0.902)

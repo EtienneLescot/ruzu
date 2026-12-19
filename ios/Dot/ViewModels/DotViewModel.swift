@@ -18,6 +18,8 @@ public final class DotViewModel {
     public var pendingImages: [ImageAttachment] = []
     public var browserTabs: [BrowserTab] = []
     public var routines: [RoutineRecord] = []
+    public var memories: [MemoryRecord] = []
+    public var activityLog: [ActivityLogRecord] = []
     public var gpmConfig = GpmExtensionConfig()
     public var connectedSites: [ConnectedSiteRecord] = []
     public var activeConnectionTab: ActiveTabInfo?
@@ -28,6 +30,7 @@ public final class DotViewModel {
     public var isLiveBrowserOpen = false
     public var isGoogleSignInFlow = false
     public var isExtensionsOpen = false
+    public var isMemoryActivityOpen = false
     public var isRoutinesOpen = false
     public var isSettingsOpen = false
     public var activeVaultApproval: VaultApprovalRequest?
@@ -83,7 +86,51 @@ public final class DotViewModel {
         await refreshGpmExtension()
         await refreshConnections()
         await refreshConnectors()
+        await refreshMemories()
+        await refreshActivity()
         await refreshPendingVaultApprovals()
+    }
+
+    public func refreshMemories() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let list = try? await client.getMemories() {
+            memories = list
+        }
+    }
+
+    public func addMemory(content: String, category: String = "fact") async {
+        let clean = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if config.isDemoMode {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            memories.insert(MemoryRecord(id: "demo_mem_\(now)", category: category, content: clean, source: "user", createdAt: now, updatedAt: now), at: 0)
+            return
+        }
+        do {
+            memories = try await client.addMemory(content: clean, category: category)
+            await refreshActivity()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func deleteMemory(id: String) async {
+        if config.isDemoMode {
+            memories.removeAll { $0.id == id }
+            return
+        }
+        do {
+            memories = try await client.deleteMemory(id: id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshActivity() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let items = try? await client.getActivity(limit: 80) {
+            activityLog = items
+        }
     }
 
     public func refreshConnectors() async {
@@ -227,6 +274,7 @@ public final class DotViewModel {
     }
 
     public func refreshConnections() async {
+        guard !config.isDemoMode && !config.serverUrl.isEmpty else { return }
         if let resp = try? await client.getConnections() {
             connectedSites = resp.sites
             activeConnectionTab = resp.activeTab
@@ -255,17 +303,41 @@ public final class DotViewModel {
     public func submitChoice(_ approval: VaultApprovalRequest, choiceId: String) async {
         if config.isDemoMode {
             let label = approval.choices?.first(where: { $0.id == choiceId })?.label ?? choiceId
+            let isSentinel = approval.domain == "sentinel" || !(approval.previewFields ?? []).isEmpty
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let replyText: String
+            if isSentinel && choiceId == "draft" {
+                replyText = "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
+            } else if isSentinel {
+                replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
+            } else {
+                replyText = "C'est fait (démo) : méthode **« \(label) »** sélectionnée pour **\(approval.domain)**. Sur ta propre VM Ruzu, je finalise ensuite la connexion et la 2FA automatiquement."
+            }
             let reply = ChatMessage(
-                id: Int64(Date().timeIntervalSince1970 * 1000),
+                id: now,
                 threadId: "main",
                 role: "assistant",
-                text: "C'est fait (démo) : méthode **« \(label) »** sélectionnée pour **\(approval.domain)**. Sur ta propre VM Ruzu, je finalise ensuite la connexion et la 2FA automatiquement.",
+                text: replyText,
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
                 takeoverRequested: false,
-                createdAt: Int64(Date().timeIntervalSince1970 * 1000)
+                createdAt: now
             )
+            if isSentinel {
+                activityLog.insert(
+                    ActivityLogRecord(
+                        id: now,
+                        category: "sentinel",
+                        toolName: "gmail_send",
+                        title: choiceId == "draft" ? "Enregistré en brouillon Gmail" : "Email envoyé via Gmail",
+                        detail: "alex@exemple.fr · Point projet de demain",
+                        status: choiceId == "draft" ? "draft" : "approved",
+                        createdAt: now
+                    ),
+                    at: 0
+                )
+            }
             activeVaultApproval = nil
             approvalStep = "credentials"
             approvalPromptHint = nil
@@ -852,12 +924,62 @@ public final class DotViewModel {
                 id: 1,
                 threadId: "main",
                 role: "assistant",
-                text: "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nEssaie d'envoyer **« Connecte-moi à ElevenLabs »** pour tester le choix 1-Tap avec Google Password Manager, ou ouvre le **Bouclier** en haut à droite.",
+                text: "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste la validation **Sentinel**, la connexion sans exposer tes mots de passe, ta **Mémoire** et le **Journal d'activité** avec les raccourcis ci-dessous.",
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
                 takeoverRequested: false,
                 createdAt: now
+            )
+        ]
+        routines = [
+            RoutineRecord(
+                id: "demo_routine_1",
+                name: "Brief matinal",
+                cron: "0 8 * * 1-5",
+                prompt: "Résume mes emails prioritaires et mes rendez-vous du jour.",
+                enabled: true,
+                lastRunAt: now - 7_200_000,
+                lastStatus: "ok",
+                createdAt: now - 86_400_000
+            )
+        ]
+        memories = [
+            MemoryRecord(
+                id: "demo_mem_1",
+                category: "preference",
+                content: "Réponses concises en français, orientées action sur mobile.",
+                source: "agent",
+                createdAt: now - 172_800_000,
+                updatedAt: now - 172_800_000
+            ),
+            MemoryRecord(
+                id: "demo_mem_2",
+                category: "instruction",
+                content: "Toujours demander une validation Sentinel avant d'envoyer un email.",
+                source: "user",
+                createdAt: now - 86_400_000,
+                updatedAt: now - 86_400_000
+            )
+        ]
+        activityLog = [
+            ActivityLogRecord(
+                id: 102,
+                category: "routine",
+                toolName: "routine_run",
+                title: "Routine · Brief matinal",
+                detail: "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                status: "ok",
+                createdAt: now - 7_200_000
+            ),
+            ActivityLogRecord(
+                id: 101,
+                category: "connector",
+                toolName: "web_fetch",
+                title: "Lecture web",
+                detail: "https://ruzu.me",
+                status: "ok",
+                createdAt: now - 14_400_000
             )
         ]
     }
@@ -950,10 +1072,15 @@ public final class DotViewModel {
     }
 
     public func testConnection(serverUrl: String, authToken: String) async {
+        let trimmed = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            settingsTestStatus = "URL de ta VM requise."
+            return
+        }
         settingsTestStatus = "Test en cours…"
         let probe = HubClient(
             config: HubConfig(
-                serverUrl: HubUrlHelper.normalizeBaseUrl(serverUrl.isEmpty ? HubConfig.defaultServerUrl : serverUrl),
+                serverUrl: HubUrlHelper.normalizeBaseUrl(trimmed),
                 authToken: authToken.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         )
@@ -969,6 +1096,11 @@ public final class DotViewModel {
     }
 
     public func resetThread() async {
+        if config.isDemoMode {
+            messages = []
+            isSettingsOpen = false
+            return
+        }
         do {
             try await client.resetThread()
             messages = []
@@ -1091,6 +1223,12 @@ public final class DotViewModel {
             connectedSites = sites
         case let .connectorsUpdated(list):
             connectors = list
+        case let .memoriesUpdated(list):
+            memories = list
+        case let .routinesUpdated(list):
+            routines = list
+        case let .activityUpdated(items):
+            activityLog = items
         case .threadReset:
             messages = []
             isSending = false

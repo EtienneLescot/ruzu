@@ -2,6 +2,8 @@ package com.agydots.dot.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -63,6 +67,7 @@ import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
 import com.agydots.dot.ui.theme.RuzuAccent
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuJade
@@ -100,6 +105,12 @@ fun VaultApprovalDialog(
     var username by rememberSaveable(approval.id, approval.domain) { mutableStateOf(approval.suggestedEmail.orEmpty()) }
     var password by remember(approval.id, approval.domain) { mutableStateOf("") }
     var otpCode by rememberSaveable(approval.id, step) { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(approval.id, isChoice) {
+        if (isChoice || showGpmPrimary) {
+            keyboardController?.hide()
+        }
+    }
 
     AlertDialog(
         // Never auto-reject on window dismiss so switching to Google Authenticator / SMS / multitasking
@@ -144,7 +155,11 @@ fun VaultApprovalDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            KeepDarkSystemBars()
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 val subtitle = when {
                     isChoice -> promptHint ?: approval.reason.ifBlank { "Choisis une option :" }
                     isSignup -> "Un mot de passe sécurisé sera créé et enregistré."
