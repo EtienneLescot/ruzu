@@ -328,11 +328,13 @@ export class RoutineScheduler {
           ...(isOnce ? { enabled: false } : {}),
         }) || routine;
 
+      const runRichBlocks = this.db.listRichBlocksCreatedSince(threadId, runStartedAt);
       const saved = this.db.addMessage({
         threadId,
         role: "routine",
         text: res.text || "(Routine terminée sans texte)",
         toolEvents: res.toolEvents,
+        richBlocks: runRichBlocks,
         browserUrl: res.browserUrl,
         takeoverRequested: res.takeoverRequested,
       });

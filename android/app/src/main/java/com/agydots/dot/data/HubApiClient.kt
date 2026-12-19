@@ -696,6 +696,21 @@ class HubApiClient {
             targetFile
         }
 
+    suspend fun fetchArtifactBytes(downloadPath: String, maxBytes: Int = 8 * 1024 * 1024): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val path = downloadPath.trim()
+            if (!path.startsWith("/")) return@withContext null
+            val request = requestBuilder(path).get().build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body ?: return@withContext null
+                val len = body.contentLength()
+                if (len > maxBytes) return@withContext null
+                val bytes = body.bytes()
+                if (bytes.size > maxBytes) null else bytes
+            }
+        }
+
     // ---- Omnichannel External Channels ----
 
     suspend fun getChannels(): List<ExternalChannelView> {

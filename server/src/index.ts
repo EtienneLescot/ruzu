@@ -277,7 +277,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   }
 
   const serverStartedAtMs = Date.now();
-  const SERVER_VERSION = "1.5.1";
+  const SERVER_VERSION = "1.6.0";
   let connectors!: ConnectorManager;
 
   function buildActiveConnectorsSummaryForAgent(): string {
@@ -497,6 +497,16 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       },
       onSentinelSessionsChanged: () => {
         broadcast({ type: "sentinel:sessions", sessions: connectors.listActiveSentinelSessions() });
+      },
+      onRichBlockCreated: (threadId, block) => {
+        broadcast({ type: "chat:visual", threadId, block });
+      },
+      captureBrowserImage: async () => {
+        if (vault.listPendingApprovals().length > 0) {
+          return null;
+        }
+        const captureFn = opts.captureBrowserScreenshot ?? captureActivePageScreenshot;
+        return await captureFn(cdpTarget);
       },
       artifacts,
       remoteMcpOptions: opts.remoteMcpOptions,
@@ -1099,6 +1109,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       }
 
       const turnArtifacts = db.listArtifactsCreatedSince(threadId, turnStartedAt);
+      const turnRichBlocks = db.listRichBlocksCreatedSince(threadId, turnStartedAt);
 
       const assistantMessage = db.addMessage({
         threadId,
@@ -1106,6 +1117,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         text: result.text || "(Aucune réponse texte)",
         toolEvents: result.toolEvents,
         artifacts: turnArtifacts,
+        richBlocks: turnRichBlocks,
         browserUrl,
         takeoverRequested: result.takeoverRequested,
       });

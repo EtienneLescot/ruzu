@@ -14,13 +14,44 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 Section("Version") {
-                    let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.1"
-                    let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
+                    let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
+                    let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "11"
                     HStack {
                         Text("Application Ruzu")
                         Spacer()
                         Text("v\(shortVer) (\(buildVer))")
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Authentification & Coffre-fort") {
+                    Button {
+                        dismiss()
+                        viewModel.isExtensionsOpen = true
+                    } label: {
+                        Label("Comptes, Connecteurs & Coffre", systemImage: "lock.shield")
+                    }
+                }
+
+                Section("Contrôle & Transparence") {
+                    Button {
+                        dismiss()
+                        viewModel.memoryActivityInitialTab = 0
+                        viewModel.isMemoryActivityOpen = true
+                    } label: {
+                        Label("Mémoire, Activité & Fichiers", systemImage: "brain.head.profile")
+                    }
+                    Button {
+                        dismiss()
+                        viewModel.isRoutinesOpen = true
+                    } label: {
+                        Label("Veilles & Routines", systemImage: "clock")
+                    }
+                    Button {
+                        dismiss()
+                        viewModel.isLiveBrowserOpen = true
+                    } label: {
+                        Label("Navigateur en direct (VM)", systemImage: "globe")
                     }
                 }
 
@@ -161,7 +192,7 @@ struct SettingsSheet: View {
                         Task { await viewModel.resetThread() }
                     }
                 } footer: {
-                    Text("Ruzu iOS v1.4.0")
+                    Text("Ruzu iOS v1.6.0 (11)")
                 }
             }
             .navigationTitle("Réglages Ruzu")

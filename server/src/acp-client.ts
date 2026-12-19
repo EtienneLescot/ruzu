@@ -99,6 +99,8 @@ export function buildHumanToolSummary(name: string, url?: string, status?: strin
     return "Gestion des routines et veilles";
   }
   if (n.includes("artifact_publish")) return "Préparation d'un fichier téléchargeable";
+  if (n.includes("ui_show_image")) return "Préparation d'un visuel";
+  if (n.includes("ui_show_card")) return "Mise en forme visuelle";
   if (n.includes("vault_") || n.includes("gpm_")) return "Accès sécurisé au coffre-fort";
   if (n.includes("ask_user_choice")) return "En attente de ton choix";
   if (n.startsWith("mcp_")) {

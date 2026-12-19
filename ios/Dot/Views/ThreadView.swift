@@ -88,60 +88,23 @@ struct ThreadView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        viewModel.isThreadsOpen = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(statusColor)
-                                .frame(width: 9, height: 9)
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack(spacing: 4) {
-                                    Text("Ruzu")
-                                        .font(.headline)
-                                        .foregroundStyle(RuzuTheme.textHi)
-                                    Text("·")
-                                        .font(.caption)
-                                        .foregroundStyle(RuzuTheme.textMuted)
-                                    Text(viewModel.activeThreadTitle)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(RuzuTheme.jade)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Image(systemName: "chevron.down")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(RuzuTheme.textMuted)
-                                }
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Ruzu")
+                                .font(.headline)
+                                .foregroundStyle(RuzuTheme.textHi)
+                            if viewModel.wsState != .connected && !viewModel.config.isDemoMode {
                                 Text(statusSubtitle)
                                     .font(.caption2)
                                     .foregroundStyle(RuzuTheme.textMuted)
                             }
                         }
                     }
-                    .buttonStyle(.plain)
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        viewModel.isLiveBrowserOpen = true
-                    } label: {
-                        Image(systemName: "globe")
-                    }
-                    Button {
-                        viewModel.isExtensionsOpen = true
-                    } label: {
-                        Image(systemName: "lock.shield")
-                    }
-                    Button {
-                        viewModel.memoryActivityInitialTab = 0
-                        viewModel.isMemoryActivityOpen = true
-                    } label: {
-                        Image(systemName: "brain.head.profile")
-                    }
-                    Button {
-                        viewModel.isRoutinesOpen = true
-                    } label: {
-                        Image(systemName: "clock")
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         viewModel.isSettingsOpen = true
                     } label: {
@@ -318,12 +281,12 @@ struct ThreadView: View {
         } label: {
             Text(prompt)
                 .font(.subheadline)
-                .foregroundStyle(.white)
+                .foregroundStyle(RuzuTheme.textHi)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
                 .background(surface.ignoresSafeArea(edges: .bottom))
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.1), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(RuzuTheme.lineStrong, lineWidth: 1))
         }
     }
 
@@ -394,12 +357,12 @@ struct ThreadView: View {
             if let attributed = try? AttributedString(markdown: msg.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
                 Text(attributed)
                     .font(.body)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(RuzuTheme.textHi)
                     .textSelection(.enabled)
             } else {
                 Text(msg.text)
                     .font(.body)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(RuzuTheme.textHi)
                     .textSelection(.enabled)
             }
 
@@ -426,34 +389,39 @@ struct ThreadView: View {
                 }
             }
 
-            if msg.takeoverRequested {
+            if msg.takeoverRequested || (msg.browserUrl?.isEmpty == false) {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(
-                        msg.browserUrl == "live" ? "Action requise sur la page" : (msg.browserUrl ?? "Action requise"),
+                        msg.browserUrl == "live"
+                            ? (msg.takeoverRequested ? "Action requise sur la page" : "Navigateur ouvert par Ruzu")
+                            : (msg.browserUrl ?? (msg.takeoverRequested ? "Action requise" : "Navigateur en direct")),
                         systemImage: "globe"
                     )
                     .font(.caption)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(RuzuTheme.textHi)
                     .lineLimit(1)
 
                     Button {
                         viewModel.isLiveBrowserOpen = true
                     } label: {
-                        Label("Prendre la main", systemImage: "hand.tap.fill")
+                        Label(
+                            msg.takeoverRequested ? "Prendre la main" : "Ouvrir le navigateur",
+                            systemImage: msg.takeoverRequested ? "hand.tap.fill" : "safari"
+                        )
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(RuzuTheme.onInk)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(RuzuTheme.accent)
+                    .tint(msg.takeoverRequested ? RuzuTheme.accent : RuzuTheme.jade)
                 }
                 .padding(12)
                 .background(surfaceVariant)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.orange, lineWidth: 1)
+                        .stroke(msg.takeoverRequested ? Color.orange : RuzuTheme.lineStrong, lineWidth: 1)
                 )
             }
         }
@@ -461,7 +429,7 @@ struct ThreadView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(surface.ignoresSafeArea(edges: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(RuzuTheme.line, lineWidth: 1))
     }
 
     private var sentinelSessionsBanner: some View {
@@ -584,7 +552,7 @@ struct ThreadView: View {
             if !viewModel.streamingText.isEmpty {
                 Text(viewModel.streamingText)
                     .font(.body)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(RuzuTheme.textHi)
             }
         }
         .padding(14)

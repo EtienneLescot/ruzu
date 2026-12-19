@@ -30,6 +30,7 @@ import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.PairingUriParser
 import com.agydots.dot.data.PatchThreadRequest
 import com.agydots.dot.data.QuietHoursConfig
+import com.agydots.dot.data.RichBlock
 import com.agydots.dot.data.RoutinePreset
 import com.agydots.dot.data.RoutineRecord
 import com.agydots.dot.data.RoutineRunRecord
@@ -96,6 +97,7 @@ data class DotUiState(
     val streamingText: String = "",
     val streamingThought: String = "",
     val streamingTools: List<ToolEventRecord> = emptyList(),
+    val streamingRichBlocks: List<RichBlock> = emptyList(),
     val pendingImages: List<ImageAttachment> = emptyList(),
     val browserTabs: List<BrowserTab> = emptyList(),
     val routines: List<RoutineRecord> = emptyList(),
@@ -150,6 +152,7 @@ data class DotUiState(
     val memoryInitialTab: Int = 0,
     val isRoutinesOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
+    val settingsInitialTab: Int = 0,
     val settingsFocusEngines: Boolean = false,
     val isPermissionsOpen: Boolean = false,
     val isFrictionSheetOpen: Boolean = false,
@@ -190,6 +193,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<DotUiState> = _uiState.asStateFlow()
     private val pendingClientDiagnostics = mutableListOf<ClientDiagnosticRequest>()
     private val lastDiagnosticSentAt = mutableMapOf<String, Long>()
+    private val richImageCache = LinkedHashMap<String, ByteArray>(24, 0.75f, true)
     private var pushPollJob: Job? = null
     private var crossThreadSearchJob: Job? = null
     private val demoMessagesByThread = mutableMapOf<String, List<ChatMessage>>()
@@ -302,6 +306,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            is WsEvent.ChatVisual -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
+                _uiState.update { state ->
+                    if (state.streamingRichBlocks.any { it.id == event.block.id }) {
+                        state
+                    } else {
+                        state.copy(streamingRichBlocks = state.streamingRichBlocks + event.block)
+                    }
+                }
+            }
+
             is WsEvent.ChatDone -> {
                 if (event.threadId == _uiState.value.activeThreadId) {
                     val shouldAutoRead = _uiState.value.autoReadAloud &&
@@ -323,6 +338,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             streamingText = "",
                             streamingThought = "",
                             streamingTools = emptyList(),
+                            streamingRichBlocks = emptyList(),
                             isSending = false,
                             pendingAutoReadMessage = if (shouldAutoRead) event.message else state.pendingAutoReadMessage
                         )
@@ -352,6 +368,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         streamingText = "",
                         streamingThought = "",
                         streamingTools = emptyList(),
+                        streamingRichBlocks = emptyList(),
                         isSending = false,
                         errorMessage = event.error
                     )
@@ -659,7 +676,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isBusyConnector = false,
-                    isExtensionsOpen = true,
+                    isExtensionsOpen = false,
+                    isSettingsOpen = true,
+                    settingsInitialTab = 1,
                     extensionStatusMessage = "Connexion Google annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
                 )
             }
@@ -670,7 +689,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isBusyConnector = false,
-                    isExtensionsOpen = true,
+                    isExtensionsOpen = false,
+                    isSettingsOpen = true,
+                    settingsInitialTab = 1,
                     extensionStatusMessage = "Google Workspace connecté directement sur ta VM."
                 )
             }
@@ -682,7 +703,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isBusyConnector = true,
-                    isExtensionsOpen = true,
+                    isExtensionsOpen = false,
+                    isSettingsOpen = true,
+                    settingsInitialTab = 1,
                     extensionStatusMessage = "Finalisation sécurisée sur ta VM…"
                 )
             }
@@ -1978,6 +2001,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isSending = true,
+                streamingRichBlocks = emptyList(),
                 pendingImages = emptyList(),
                 errorMessage = null
             )
@@ -2004,6 +2028,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             streamingText = "",
                             streamingThought = "",
                             streamingTools = emptyList(),
+                            streamingRichBlocks = emptyList(),
                             pendingAutoReadMessage = if (shouldAutoRead) resp.assistantMessage else state.pendingAutoReadMessage
                         )
                     }
@@ -2105,19 +2130,35 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setExtensionsOpen(open: Boolean) {
+        if (open) {
+            openSettings(focusEngines = false, initialTab = 1)
+            return
+        }
         _uiState.update {
             it.copy(
-                isExtensionsOpen = open,
+                isExtensionsOpen = false,
                 extensionStatusMessage = null,
-                lastCreatedWebhookSecret = if (!open) null else it.lastCreatedWebhookSecret
+                lastCreatedWebhookSecret = null
             )
         }
-        if (open && canCallLiveHub()) {
-            refreshConnectors()
-            refreshChannels()
-            refreshConnections()
-            refreshGpmExtension()
+    }
+
+    suspend fun fetchRichImageBytes(downloadPath: String): ByteArray? {
+        if (!canCallLiveHub()) return null
+        val key = downloadPath.trim()
+        if (key.isEmpty()) return null
+        synchronized(richImageCache) {
+            richImageCache[key]?.let { return it }
         }
+        val bytes = runCatching { apiClient.fetchArtifactBytes(key) }.getOrNull() ?: return null
+        synchronized(richImageCache) {
+            if (richImageCache.size >= 24) {
+                val oldest = richImageCache.keys.firstOrNull()
+                if (oldest != null) richImageCache.remove(oldest)
+            }
+            richImageCache[key] = bytes
+        }
+        return bytes
     }
 
     // ---- Omnichannel External Channels (Telegram, Webhook / WhatsApp) ----
@@ -3712,23 +3753,28 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSettingsOpen(open: Boolean) {
         if (open) {
-            openSettings(focusEngines = false)
+            openSettings(focusEngines = false, initialTab = 0)
         } else {
             _uiState.update {
                 it.copy(
                     isSettingsOpen = false,
+                    settingsInitialTab = 0,
                     settingsFocusEngines = false,
                     settingsTestStatus = null,
-                    engineStatusMessage = null
+                    engineStatusMessage = null,
+                    extensionStatusMessage = null,
+                    lastCreatedWebhookSecret = null
                 )
             }
         }
     }
 
-    fun openSettings(focusEngines: Boolean = false) {
+    fun openSettings(focusEngines: Boolean = false, initialTab: Int = 0) {
         _uiState.update {
             it.copy(
                 isSettingsOpen = true,
+                isExtensionsOpen = false,
+                settingsInitialTab = initialTab,
                 settingsFocusEngines = focusEngines,
                 settingsTestStatus = null,
                 engineStatusMessage = null
@@ -3736,6 +3782,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (canCallLiveHub()) {
             refreshEngines()
+            refreshConnectors()
+            refreshChannels()
+            refreshConnections()
+            refreshGpmExtension()
         }
     }
 

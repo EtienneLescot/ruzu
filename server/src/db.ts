@@ -43,6 +43,7 @@ export interface ChatMessage {
   images: ImageAttachment[];
   tool_events: ToolEventRecord[];
   artifacts?: ArtifactRecord[];
+  rich_blocks?: RichBlock[];
   browser_url: string | null;
   takeover_requested: boolean;
   created_at: number;
@@ -84,6 +85,54 @@ export interface ArtifactRecord {
   sizeBytes: number;
   downloadUrl: string;
   createdAt: number;
+}
+
+export type RichBlockKind = "image" | "metrics" | "table" | "chart" | "card" | "html";
+
+export interface RichBlockMetric {
+  label: string;
+  value: string;
+  delta?: string;
+  tone?: "positive" | "accent" | "neutral";
+}
+
+export interface RichBlockChartPoint {
+  label: string;
+  value: number;
+  color?: "positive" | "accent" | "neutral";
+}
+
+export interface RichBlockCardItem {
+  label: string;
+  value?: string;
+  detail?: string;
+  badge?: string;
+  checked?: boolean;
+}
+
+export interface RichBlock {
+  id: string;
+  kind: RichBlockKind;
+  title?: string;
+  subtitle?: string;
+  badge?: string;
+  caption?: string;
+  imageUrl?: string;
+  mimeType?: string;
+  artifactId?: string;
+  metrics?: RichBlockMetric[];
+  headers?: string[];
+  rows?: string[][];
+  chartType?: "bar" | "line" | "progress";
+  unit?: string;
+  series?: RichBlockChartPoint[];
+  items?: RichBlockCardItem[];
+  actionLabel?: string;
+  actionUrl?: string;
+  openBrowser?: boolean;
+  html?: string;
+  height?: number;
+  createdAt?: number;
 }
 
 export type RoutineKind = "recurring" | "once" | "watcher";
@@ -668,6 +717,16 @@ export class HubDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_diagnostics_created ON diagnostics_events(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_diagnostics_cat_created ON diagnostics_events(category, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS rich_blocks (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL DEFAULT 'main',
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_rich_blocks_thread_created ON rich_blocks(thread_id, created_at DESC);
     `);
 
     // Safe additive ALTER TABLE migrations for existing databases
@@ -677,6 +736,7 @@ export class HubDatabase {
     this.ensureColumn("routines", "state_json", "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn("routines", "thread_id", "TEXT NOT NULL DEFAULT 'main'");
     this.ensureColumn("messages", "artifacts_json", "TEXT");
+    this.ensureColumn("messages", "rich_blocks_json", "TEXT");
     this.ensureColumn("push_tokens", "device_id", "TEXT");
     this.ensureColumn("push_tokens", "push_e2e_key", "TEXT");
     this.ensureColumn("memories", "pinned", "INTEGER NOT NULL DEFAULT 0");
@@ -842,6 +902,7 @@ export class HubDatabase {
     images?: ImageAttachment[];
     toolEvents?: ToolEventRecord[];
     artifacts?: ArtifactRecord[];
+    richBlocks?: RichBlock[];
     browserUrl?: string | null;
     takeoverRequested?: boolean;
   }): ChatMessage {
@@ -850,6 +911,7 @@ export class HubDatabase {
     const images = input.images ?? [];
     const toolEvents = input.toolEvents ?? [];
     const artifacts = input.artifacts ?? [];
+    const richBlocks = input.richBlocks ?? [];
     const takeover = input.takeoverRequested ? 1 : 0;
 
     // Keep thread row fresh
@@ -859,8 +921,8 @@ export class HubDatabase {
 
     const info = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, role, text, images_json, tool_events_json, artifacts_json, browser_url, takeover_requested, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         threadId,
@@ -869,6 +931,7 @@ export class HubDatabase {
         images.length ? JSON.stringify(images) : null,
         toolEvents.length ? JSON.stringify(toolEvents) : null,
         artifacts.length ? JSON.stringify(artifacts) : null,
+        richBlocks.length ? JSON.stringify(richBlocks) : null,
         input.browserUrl ?? null,
         takeover,
         now
@@ -885,6 +948,7 @@ export class HubDatabase {
       images,
       tool_events: toolEvents,
       ...(artifacts.length ? { artifacts } : {}),
+      ...(richBlocks.length ? { rich_blocks: richBlocks } : {}),
       browser_url: input.browserUrl ?? null,
       takeover_requested: Boolean(takeover),
       created_at: now,
@@ -894,7 +958,7 @@ export class HubDatabase {
   listMessages(threadId = "main", limit = 200): ChatMessage[] {
     const rows = this.db
       .prepare(
-        `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, browser_url, takeover_requested, created_at
+        `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at
          FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`
       )
       .all(threadId, limit) as Array<{
@@ -905,6 +969,7 @@ export class HubDatabase {
       images_json: string | null;
       tool_events_json: string | null;
       artifacts_json: string | null;
+      rich_blocks_json: string | null;
       browser_url: string | null;
       takeover_requested: number;
       created_at: number;
@@ -914,6 +979,9 @@ export class HubDatabase {
       const parsedArtifacts = r.artifacts_json
         ? (JSON.parse(r.artifacts_json) as ArtifactRecord[])
         : [];
+      const parsedRichBlocks = r.rich_blocks_json
+        ? (JSON.parse(r.rich_blocks_json) as RichBlock[])
+        : [];
       return {
         id: r.id,
         thread_id: r.thread_id,
@@ -922,11 +990,53 @@ export class HubDatabase {
         images: r.images_json ? (JSON.parse(r.images_json) as ImageAttachment[]) : [],
         tool_events: r.tool_events_json ? (JSON.parse(r.tool_events_json) as ToolEventRecord[]) : [],
         ...(parsedArtifacts.length ? { artifacts: parsedArtifacts } : {}),
+        ...(parsedRichBlocks.length ? { rich_blocks: parsedRichBlocks } : {}),
         browser_url: r.browser_url,
         takeover_requested: Boolean(r.takeover_requested),
         created_at: r.created_at,
       };
     });
+  }
+
+  addRichBlock(threadId: string, block: RichBlock): RichBlock {
+    const tid = (threadId || "main").trim() || "main";
+    const now = block.createdAt ?? Date.now();
+    const withTs: RichBlock = { ...block, createdAt: now };
+    this.db
+      .prepare(
+        `INSERT INTO rich_blocks (id, thread_id, kind, payload_json, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(withTs.id, tid, withTs.kind, JSON.stringify(withTs), now);
+
+    // Keep staging table bounded (permanent copy lives in messages.rich_blocks_json)
+    this.db
+      .prepare(
+        `DELETE FROM rich_blocks
+         WHERE id NOT IN (SELECT id FROM rich_blocks ORDER BY created_at DESC LIMIT 500)`
+      )
+      .run();
+    return withTs;
+  }
+
+  listRichBlocksCreatedSince(threadId: string, sinceMs: number): RichBlock[] {
+    const tid = (threadId || "main").trim() || "main";
+    const rows = this.db
+      .prepare(
+        `SELECT payload_json FROM rich_blocks
+         WHERE thread_id = ? AND created_at >= ?
+         ORDER BY created_at ASC`
+      )
+      .all(tid, Math.round(sinceMs)) as Array<{ payload_json: string }>;
+    const out: RichBlock[] = [];
+    for (const r of rows) {
+      try {
+        out.push(JSON.parse(r.payload_json) as RichBlock);
+      } catch {
+        // ignore malformed payload
+      }
+    }
+    return out;
   }
 
   clearThread(threadId = "main"): void {

@@ -178,6 +178,85 @@ fun ExtensionsSheet(
                 )
             }
 
+            ConnectorsAndVaultContent(
+                serverUrl = serverUrl,
+                connectors = connectors,
+                emailPresets = emailPresets,
+                remoteMcpPresets = remoteMcpPresets,
+                isBusyConnector = isBusyConnector,
+                externalChannels = externalChannels,
+                isBusyChannel = isBusyChannel,
+                lastCreatedWebhookSecret = lastCreatedWebhookSecret,
+                gpmConfig = gpmConfig,
+                isActivatingGpm = isActivatingGpm,
+                connectedSites = connectedSites,
+                statusMessage = statusMessage,
+                onSetupTelegram = onSetupTelegram,
+                onRegenerateTelegramPairingCode = onRegenerateTelegramPairingCode,
+                onSetupWebhook = onSetupWebhook,
+                onUpdateChannel = onUpdateChannel,
+                onDeleteChannel = onDeleteChannel,
+                onStartGoogleOAuth = onStartGoogleOAuth,
+                onConfigureEmailImap = onConfigureEmailImap,
+                onAddRemoteMcp = onAddRemoteMcp,
+                onRefreshRemoteMcp = onRefreshRemoteMcp,
+                onUpdateConnector = onUpdateConnector,
+                onDisconnectConnector = onDisconnectConnector,
+                onActivateGpm = onActivateGpm,
+                onToggleGpmAuthorized = onToggleGpmAuthorized,
+                onDisconnectSite = onDisconnectSite
+            )
+
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+fun ConnectorsAndVaultContent(
+    serverUrl: String,
+    connectors: List<ConnectorView>,
+    emailPresets: List<EmailPreset>,
+    remoteMcpPresets: List<RemoteMcpPreset>,
+    isBusyConnector: Boolean,
+    externalChannels: List<ExternalChannelView>,
+    isBusyChannel: Boolean,
+    lastCreatedWebhookSecret: String?,
+    gpmConfig: GpmExtensionConfig,
+    isActivatingGpm: Boolean,
+    connectedSites: List<ConnectedSiteRecord>,
+    statusMessage: String?,
+    onSetupTelegram: (botToken: String, displayName: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
+    onRegenerateTelegramPairingCode: () -> Unit,
+    onSetupWebhook: (displayName: String, webhookUrl: String, secret: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
+    onUpdateChannel: (id: String, enabled: Boolean?, forwardWatchers: Boolean?, forwardSentinel: Boolean?) -> Unit,
+    onDeleteChannel: (id: String) -> Unit,
+    onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
+    onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
+    onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onRefreshRemoteMcp: (id: String) -> Unit,
+    onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
+    onDisconnectConnector: (id: String) -> Unit,
+    onActivateGpm: () -> Unit,
+    onToggleGpmAuthorized: (Boolean) -> Unit,
+    onDisconnectSite: (domain: String) -> Unit
+) {
+    val gpmFullyActive = gpmConfig.enabled && gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled
+    val googleSignedInOnly = gpmConfig.googleConnected && !gpmFullyActive
+    val vmCallbackHint = remember(serverUrl) {
+        val clean = serverUrl.trim()
+        if (clean.isEmpty()) {
+            "https://<ta-vm>/api/connectors/google/callback"
+        } else {
+            "${HubApiClient.normalizeBaseUrl(clean)}/api/connectors/google/callback"
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+
             if (!statusMessage.isNullOrBlank()) {
                 Surface(
                     color = DotSurfaceVariant,
@@ -453,10 +532,9 @@ fun ExtensionsSheet(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
-}
 
 @Composable
 private fun GoogleWorkspaceConnectorCard(

@@ -161,6 +161,56 @@ data class ArtifactMutationResponse(
 )
 
 @Serializable
+data class RichBlockMetric(
+    val label: String = "",
+    val value: String = "",
+    val delta: String? = null,
+    val tone: String = "neutral"
+)
+
+@Serializable
+data class RichBlockChartPoint(
+    val label: String = "",
+    val value: Double = 0.0,
+    val color: String = "positive"
+)
+
+@Serializable
+data class RichBlockCardItem(
+    val label: String = "",
+    val value: String? = null,
+    val detail: String? = null,
+    val badge: String? = null,
+    val checked: Boolean? = null
+)
+
+@Serializable
+data class RichBlock(
+    val id: String = "",
+    val kind: String = "card",
+    val title: String? = null,
+    val subtitle: String? = null,
+    val badge: String? = null,
+    val caption: String? = null,
+    val imageUrl: String? = null,
+    val mimeType: String? = null,
+    val artifactId: String? = null,
+    val metrics: List<RichBlockMetric> = emptyList(),
+    val headers: List<String> = emptyList(),
+    val rows: List<List<String>> = emptyList(),
+    val chartType: String = "bar",
+    val unit: String? = null,
+    val series: List<RichBlockChartPoint> = emptyList(),
+    val items: List<RichBlockCardItem> = emptyList(),
+    val actionLabel: String? = null,
+    val actionUrl: String? = null,
+    val openBrowser: Boolean = false,
+    val html: String? = null,
+    val height: Int? = null,
+    val createdAt: Long = 0L
+)
+
+@Serializable
 data class ChatMessage(
     val id: Long,
     @SerialName("thread_id") val threadId: String = "main",
@@ -171,7 +221,8 @@ data class ChatMessage(
     @SerialName("browser_url") val browserUrl: String? = null,
     @SerialName("takeover_requested") val takeoverRequested: Boolean = false,
     @SerialName("created_at") val createdAt: Long = 0L,
-    val artifacts: List<ArtifactRecord> = emptyList()
+    val artifacts: List<ArtifactRecord> = emptyList(),
+    @SerialName("rich_blocks") val richBlocks: List<RichBlock> = emptyList()
 )
 
 @Serializable
@@ -646,6 +697,7 @@ sealed interface WsEvent {
     data class ChatDelta(val runId: String, val delta: String, val threadId: String = "main") : WsEvent
     data class ChatThought(val runId: String, val delta: String, val threadId: String = "main") : WsEvent
     data class ChatTool(val runId: String, val tool: ToolEventRecord, val threadId: String = "main") : WsEvent
+    data class ChatVisual(val block: RichBlock, val threadId: String = "main") : WsEvent
     data class ChatDone(val runId: String, val message: ChatMessage, val threadId: String = "main") : WsEvent
     data class ChatError(val runId: String, val error: String, val threadId: String = "main") : WsEvent
     data class RoutineDone(val message: ChatMessage, val routine: RoutineRecord?) : WsEvent
@@ -697,6 +749,10 @@ fun parseWsEvent(raw: String): WsEvent {
         "chat:tool" -> WsEvent.ChatTool(
             runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             tool = hubJson.decodeFromJsonElement<ToolEventRecord>(obj.getValue("tool")),
+            threadId = threadIdField ?: "main"
+        )
+        "chat:visual" -> WsEvent.ChatVisual(
+            block = hubJson.decodeFromJsonElement<RichBlock>(obj.getValue("block")),
             threadId = threadIdField ?: "main"
         )
         "chat:done" -> {

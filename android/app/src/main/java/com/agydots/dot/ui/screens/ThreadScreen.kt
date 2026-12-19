@@ -114,11 +114,13 @@ import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.ImageAttachment
+import com.agydots.dot.data.RichBlock
 import com.agydots.dot.data.SentinelSessionView
 import com.agydots.dot.data.ToolEventRecord
 import com.agydots.dot.data.WsConnectionState
 import com.agydots.dot.ui.DotUiState
 import com.agydots.dot.ui.components.MarkdownText
+import com.agydots.dot.ui.components.RichBlocksColumn
 import com.agydots.dot.ui.components.RuzuOrb
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBg
@@ -169,6 +171,7 @@ fun ThreadScreen(
     onOpenSettings: () -> Unit,
     onRevokeSentinelSession: (String) -> Unit = {},
     onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
+    onFetchRichImageBytes: suspend (String) -> ByteArray? = { null },
     onExitDemoToConnect: () -> Unit = {},
     onReportError: (String) -> Unit = {},
     onClearError: () -> Unit
@@ -225,10 +228,7 @@ fun ThreadScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenThreads)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
                         val indicatorColor = when {
                             state.config.isDemoMode -> DotEmerald
@@ -239,95 +239,38 @@ fun ThreadScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(indicatorColor)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "Ruzu",
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = RuzuTextHi,
-                                    maxLines = 1
-                                )
-                                Spacer(Modifier.width(2.dp))
-                                Icon(
-                                    Icons.Rounded.ExpandMore,
-                                    contentDescription = "Fils et objectifs",
-                                    tint = DotTextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            val threadTitle = activeThread?.title?.takeIf { it.isNotBlank() } ?: "Fil principal"
-                            val subtitle = when {
+                        Spacer(Modifier.width(9.dp))
+                        Column {
+                            Text(
+                                "Ruzu",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RuzuTextHi,
+                                maxLines = 1
+                            )
+                            val connHint = when {
                                 state.wsState == WsConnectionState.CONNECTING && !state.config.isDemoMode -> "Connexion…"
                                 state.wsState == WsConnectionState.DISCONNECTED && !state.config.isDemoMode -> "Hors ligne"
-                                else -> threadTitle
+                                else -> null
                             }
-                            Text(
-                                subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (activeThread?.kind == "goal") DotAmber else DotTextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (connHint != null) {
+                                Text(
+                                    connHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DotTextMuted,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenLiveBrowser) {
-                        BadgedBox(
-                            badge = {
-                                if (state.browserTabs.isNotEmpty()) {
-                                    Badge(
-                                        containerColor = DotPrimary,
-                                        contentColor = RuzuOnInk
-                                    ) {
-                                        Text("${state.browserTabs.size}", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Rounded.Language, contentDescription = "Navigateur en direct")
-                        }
-                    }
-                    IconButton(onClick = onOpenExtensions) {
-                        BadgedBox(
-                            badge = {
-                                if (activeConnectorCount > 0) {
-                                    Badge(
-                                        containerColor = DotEmerald,
-                                        contentColor = RuzuOnInk
-                                    ) {
-                                        Text("$activeConnectorCount", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = "Connexions")
-                        }
-                    }
-                    IconButton(onClick = onOpenMemoryActivity) {
-                        BadgedBox(
-                            badge = {
-                                if (memoryFilesCount > 0) {
-                                    Badge(
-                                        containerColor = DotSurfaceVariant,
-                                        contentColor = DotEmerald
-                                    ) {
-                                        Text("$memoryFilesCount", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Rounded.Psychology, contentDescription = "Mémoire, activité et fichiers")
-                        }
-                    }
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Réglages")
+                        Icon(Icons.Rounded.Settings, contentDescription = "Paramètres")
                     }
                 }
             )
@@ -459,6 +402,7 @@ fun ThreadScreen(
                                 isSpeaking = speakingMessageId == msg.id,
                                 onToggleSpeak = { onToggleSpeakMessage(msg) },
                                 onOpenArtifact = onOpenArtifact,
+                                onFetchRichImageBytes = onFetchRichImageBytes,
                                 onOpenLiveBrowser = onOpenLiveBrowser
                             )
                         }
@@ -470,8 +414,10 @@ fun ThreadScreen(
                                 text = state.streamingText,
                                 thought = state.streamingThought,
                                 activeTools = state.streamingTools,
+                                richBlocks = state.streamingRichBlocks,
                                 vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
                                 onFetchBrowserScreenshot = onFetchBrowserScreenshot,
+                                onFetchRichImageBytes = onFetchRichImageBytes,
                                 onOpenLiveBrowser = onOpenLiveBrowser
                             )
                         }
@@ -570,6 +516,7 @@ private fun AssistantMessageCard(
     isSpeaking: Boolean,
     onToggleSpeak: () -> Unit,
     onOpenArtifact: (ArtifactRecord) -> Unit,
+    onFetchRichImageBytes: suspend (String) -> ByteArray?,
     onOpenLiveBrowser: () -> Unit
 ) {
     @Suppress("DEPRECATION")
@@ -608,6 +555,22 @@ private fun AssistantMessageCard(
             text = msg.text,
             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp)
         )
+
+        if (msg.images.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(msg.images) { img ->
+                    Base64Thumbnail(img, sizeDp = 160)
+                }
+            }
+        }
+
+        if (msg.richBlocks.isNotEmpty()) {
+            RichBlocksColumn(
+                blocks = msg.richBlocks,
+                onFetchImageBytes = onFetchRichImageBytes,
+                onOpenLiveBrowser = onOpenLiveBrowser
+            )
+        }
 
             if (msg.artifacts.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -706,11 +669,13 @@ private fun AssistantMessageCard(
                 }
             }
 
-            if (msg.takeoverRequested) {
+            val hasRichBrowserAction = msg.richBlocks.any { it.openBrowser }
+            if (msg.takeoverRequested || (!msg.browserUrl.isNullOrBlank() && !hasRichBrowserAction)) {
+                val isTakeover = msg.takeoverRequested
                 Surface(
                     color = DotSurfaceVariant,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, DotAmber),
+                    border = if (isTakeover) BorderStroke(1.dp, DotAmber) else null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -721,13 +686,13 @@ private fun AssistantMessageCard(
                             Icon(
                                 Icons.Rounded.Language,
                                 contentDescription = null,
-                                tint = DotAmber,
+                                tint = if (isTakeover) DotAmber else DotEmerald,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = msg.browserUrl?.takeUnless { it == "live" }
-                                    ?: "Action requise sur la page",
+                                    ?: if (isTakeover) "Action requise sur la page" else "Page ouverte dans le navigateur",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = DotText,
                                 maxLines = 1,
@@ -737,18 +702,21 @@ private fun AssistantMessageCard(
                         Button(
                             onClick = onOpenLiveBrowser,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = DotAmber,
-                                contentColor = Color.Black
+                                containerColor = if (isTakeover) DotAmber else RuzuTextHi,
+                                contentColor = RuzuOnInk
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
-                                Icons.Rounded.TouchApp,
+                                if (isTakeover) Icons.Rounded.TouchApp else Icons.Rounded.Language,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Prendre la main", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (isTakeover) "Prendre la main" else "Ouvrir le navigateur",
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -916,8 +884,10 @@ private fun StreamingCard(
     text: String,
     thought: String = "",
     activeTools: List<ToolEventRecord>,
+    richBlocks: List<RichBlock> = emptyList(),
     vaultApprovalActive: Boolean = false,
     onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
+    onFetchRichImageBytes: suspend (String) -> ByteArray? = { null },
     onOpenLiveBrowser: () -> Unit = {}
 ) {
     var timelineExpanded by remember { mutableStateOf(true) }
@@ -1170,6 +1140,14 @@ private fun StreamingCard(
                     }
                 }
             }
+        }
+
+        if (richBlocks.isNotEmpty()) {
+            RichBlocksColumn(
+                blocks = richBlocks,
+                onFetchImageBytes = onFetchRichImageBytes,
+                onOpenLiveBrowser = onOpenLiveBrowser
+            )
         }
 
         if (text.isNotBlank()) {

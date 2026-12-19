@@ -287,12 +287,10 @@ fun MemoryActivitySheet(
 
             when (selectedTab) {
                 0 -> {
-                    // Collapsible "Mon Profil & Style" card
-                    UserProfileStyleCard(
-                        profile = userProfile,
-                        isSaving = isSavingProfile,
-                        statusMessage = profileStatusMessage,
-                        onSave = onSaveProfile
+                    Text(
+                        "Dis simplement à Ruzu dans le chat ce qu'il doit retenir, modifier ou oublier. Ici tu peux consulter, effacer ou exporter.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotTextMuted
                     )
 
                     // Quick action toolbar: Consolidate + Export MD / JSON
@@ -475,7 +473,7 @@ fun MemoryActivitySheet(
                                 )
                                 Text(
                                     if (memories.isEmpty()) {
-                                        "Dis simplement à Ruzu ce qu'il doit retenir dans le fil (ex : « Retiens que j'habite à Lyon ») ou ajoute une note ci-dessous."
+                                        "Dis simplement à Ruzu dans la conversation ce qu'il doit retenir (ex. « Retiens que je préfère les vols le matin »)."
                                     } else {
                                         "Essaie un autre mot-clé ou réinitialise le filtre de catégorie."
                                     },
@@ -495,80 +493,6 @@ fun MemoryActivitySheet(
                                     },
                                     onDelete = { onDeleteMemory(mem.id) }
                                 )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = DotSurfaceVariant,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, DotBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = newMemoryText,
-                                onValueChange = { newMemoryText = it },
-                                placeholder = {
-                                    Text(
-                                        "Ajouter : ex. Je préfère les vols directs le matin",
-                                        color = DotTextMuted
-                                    )
-                                },
-                                minLines = 2,
-                                maxLines = 4,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = DotEmerald,
-                                    unfocusedBorderColor = RuzuLineStrong,
-                                    focusedTextColor = DotText,
-                                    unfocusedTextColor = DotText
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                            ) {
-                                val chipColors = FilterChipDefaults.filterChipColors(
-                                    containerColor = DotSurface,
-                                    labelColor = DotTextMuted,
-                                    selectedContainerColor = RuzuPositiveTint,
-                                    selectedLabelColor = DotEmerald
-                                )
-                                MEMORY_CATEGORIES.forEach { (key, label) ->
-                                    FilterChip(
-                                        selected = selectedCategory == key,
-                                        onClick = { selectedCategory = key },
-                                        colors = chipColors,
-                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    if (newMemoryText.isNotBlank()) {
-                                        onAddMemory(newMemoryText.trim(), selectedCategory)
-                                        newMemoryText = ""
-                                    }
-                                },
-                                enabled = newMemoryText.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = RuzuTextHi,
-                                    contentColor = RuzuOnInk,
-                                    disabledContainerColor = DotSurface,
-                                    disabledContentColor = DotTextMuted
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Mémoriser", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

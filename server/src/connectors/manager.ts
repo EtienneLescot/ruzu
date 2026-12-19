@@ -8,6 +8,11 @@ import type {
   ConnectorKind,
   HubDatabase,
   MemoryCategory,
+  RichBlock,
+  RichBlockCardItem,
+  RichBlockChartPoint,
+  RichBlockKind,
+  RichBlockMetric,
   StoredConnectorRecord,
 } from "../db.js";
 import type { PreviewField, VaultManager } from "../vault-manager.js";
@@ -570,6 +575,115 @@ const ARTIFACT_TOOLS: McpToolSpec[] = [
   },
 ];
 
+const VISUAL_TOOLS: McpToolSpec[] = [
+  {
+    name: "ui_show_image",
+    description:
+      "Affiche une image directement dans la conversation (image générée dans /workspace, URL HTTPS publique d'image, ou capture instantanée de la page ouverte dans le navigateur avec captureBrowser: true).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Chemin d'une image dans l'espace de travail (PNG, JPG, WebP, GIF, SVG)." },
+        url: { type: "string", description: "URL HTTPS publique directe d'une image à afficher (max 4 Mo)." },
+        captureBrowser: { type: "boolean", description: "True pour capturer et afficher la page actuellement ouverte dans le navigateur." },
+        title: { type: "string", description: "Titre court optionnel." },
+        caption: { type: "string", description: "Légende affichée sous l'image." },
+        openBrowser: { type: "boolean", description: "True pour proposer un bouton « Ouvrir le navigateur » sous l'image." },
+        threadId: { type: "string", description: "Identifiant du fil cible (défaut: 'main')." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ui_show_card",
+    description:
+      "Affiche un bloc visuel riche directement dans la conversation : indicateurs clés ('metrics'), tableau comparatif ('table'), graphique natif ('chart'), carte structurée/récap/navigateur ('card') ou widget interactif/diagramme SVG/HTML autonome ('html').",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: {
+          type: "string",
+          enum: ["metrics", "table", "chart", "card", "html"],
+          description: "Type de bloc visuel.",
+        },
+        title: { type: "string", description: "Titre de la carte." },
+        subtitle: { type: "string", description: "Sous-titre optionnel." },
+        badge: { type: "string", description: "Petit badge de statut (ex: 'En direct', '3 nouveaux')." },
+        caption: { type: "string", description: "Note ou source en pied de carte." },
+        metrics: {
+          type: "array",
+          description: "Pour kind='metrics' : liste de 1 à 6 indicateurs {label, value, delta?, tone?}.",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              value: { type: "string" },
+              delta: { type: "string" },
+              tone: { type: "string", enum: ["positive", "accent", "neutral"] },
+            },
+            required: ["label", "value"],
+          },
+        },
+        headers: {
+          type: "array",
+          description: "Pour kind='table' : en-têtes de colonnes.",
+          items: { type: "string" },
+        },
+        rows: {
+          type: "array",
+          description: "Pour kind='table' : lignes de données.",
+          items: { type: "array", items: { type: "string" } },
+        },
+        chartType: {
+          type: "string",
+          enum: ["bar", "line", "progress"],
+          description: "Pour kind='chart' : barres, courbe ou progression.",
+        },
+        unit: { type: "string", description: "Unité des valeurs du graphique (ex: '€', '%', 'h')." },
+        series: {
+          type: "array",
+          description: "Pour kind='chart' : points {label, value, color?}.",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              value: { type: "number" },
+              color: { type: "string", enum: ["positive", "accent", "neutral"] },
+            },
+            required: ["label", "value"],
+          },
+        },
+        items: {
+          type: "array",
+          description: "Pour kind='card' : éléments structurés {label, value?, detail?, badge?, checked?}.",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              value: { type: "string" },
+              detail: { type: "string" },
+              badge: { type: "string" },
+              checked: { type: "boolean" },
+            },
+            required: ["label"],
+          },
+        },
+        actionLabel: { type: "string", description: "Libellé d'un bouton d'action (ex: 'Ouvrir le navigateur' ou 'Voir le lien')." },
+        actionUrl: { type: "string", description: "URL HTTPS publique à ouvrir sur clic." },
+        openBrowser: { type: "boolean", description: "True pour que le bouton ouvre le navigateur interne Ruzu." },
+        html: {
+          type: "string",
+          description: "Pour kind='html' : fragment HTML/SVG/CSS/JS autonome (variables CSS --bg, --surface, --text, --muted, --accent, --positive disponibles).",
+        },
+        height: { type: "number", description: "Hauteur initiale souhaitée en dp pour kind='html' (140 à 520)." },
+        threadId: { type: "string", description: "Identifiant du fil cible (défaut: 'main')." },
+      },
+      required: ["kind"],
+      additionalProperties: false,
+    },
+  },
+];
+
 export interface ActiveSentinelSession {
   connectorId: string;
   displayName: string;
@@ -583,6 +697,8 @@ export interface ConnectorManagerHooks {
   onRoutinesChanged?: () => void;
   onActivity?: () => void;
   onSentinelSessionsChanged?: () => void;
+  onRichBlockCreated?: (threadId: string, block: RichBlock) => void;
+  captureBrowserImage?: () => Promise<Buffer | null>;
   artifacts?: ArtifactManager;
   remoteMcpOptions?: RemoteMcpClientOptions;
   sessionApprovalTtlMs?: number;
@@ -1071,7 +1187,7 @@ export class ConnectorManager {
   // ---- Dynamic MCP Tools Exposure (Zero Context Bloat) ----
 
   listActiveMcpTools(): McpToolSpec[] {
-    const tools: McpToolSpec[] = [...MEMORY_TOOLS, ...ROUTINE_TOOLS, ...ARTIFACT_TOOLS];
+    const tools: McpToolSpec[] = [...MEMORY_TOOLS, ...ROUTINE_TOOLS, ...ARTIFACT_TOOLS, ...VISUAL_TOOLS];
     const allRecords = this.db.listConnectors();
     const byId = new Map(allRecords.map((r) => [r.id, r]));
 
@@ -1413,6 +1529,219 @@ export class ConnectorManager {
         "ok"
       );
       return { ok: true, artifact };
+    }
+
+    // ---- Rich Inline Media & Visual Output Tools (Always Available) ----
+    if (name === "ui_show_image") {
+      if (!this.hooks?.artifacts) {
+        throw new Error("Le gestionnaire de médias n'est pas configuré.");
+      }
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      const title = typeof args.title === "string" ? args.title.trim().slice(0, 120) : undefined;
+      const caption = typeof args.caption === "string" ? args.caption.trim().slice(0, 280) : undefined;
+      const openBrowser = args.openBrowser === true;
+      const filePath = typeof args.filePath === "string" ? args.filePath.trim() : "";
+      const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+      const captureBrowser = args.captureBrowser === true;
+
+      let artifact;
+      if (captureBrowser) {
+        if (!this.hooks.captureBrowserImage) {
+          throw new Error("La capture du navigateur n'est pas disponible.");
+        }
+        const jpeg = await this.hooks.captureBrowserImage();
+        if (!jpeg || jpeg.length === 0) {
+          throw new Error("Impossible de capturer le navigateur (aucune page active ou coffre-fort actif).");
+        }
+        artifact = this.hooks.artifacts.publishBuffer({
+          bytes: jpeg,
+          filename: "browser-capture.jpg",
+          title: title || "Capture du navigateur",
+          threadId,
+        });
+      } else if (filePath) {
+        artifact = this.hooks.artifacts.publish({ filePath, title, threadId });
+        if (!/^image\/(png|jpeg|webp|gif|svg\+xml)$/i.test(artifact.mimeType)) {
+          throw new Error(`Type de fichier non image (${artifact.mimeType}). Utilise artifact_publish pour les documents.`);
+        }
+      } else if (rawUrl) {
+        const parsed = await assertSafePublicUrl(rawUrl);
+        const fetchFn = this.hooks.remoteMcpOptions?.fetchImpl ?? fetch;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12_000);
+        try {
+          const resp = await fetchFn(parsed.toString(), {
+            headers: { Accept: "image/*" },
+            signal: controller.signal,
+          });
+          if (!resp.ok) {
+            throw new Error(`Téléchargement image refusé (HTTP ${resp.status}).`);
+          }
+          const ct = (resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+          const extMap: Record<string, string> = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/webp": ".webp",
+            "image/gif": ".gif",
+          };
+          const ext = extMap[ct];
+          if (!ext) {
+            throw new Error(`Le lien ne renvoie pas une image supportée (${ct || "inconnu"}).`);
+          }
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length === 0 || buf.length > 4 * 1024 * 1024) {
+            throw new Error("Image vide ou supérieure à 4 Mo.");
+          }
+          artifact = this.hooks.artifacts.publishBuffer({
+            bytes: buf,
+            filename: `image${ext}`,
+            title: title || parsed.hostname,
+            threadId,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } else {
+        throw new Error("Indique filePath, url ou captureBrowser: true.");
+      }
+
+      const block: RichBlock = this.db.addRichBlock(threadId, {
+        id: `vis_${crypto.randomBytes(6).toString("hex")}`,
+        kind: "image",
+        ...(title ? { title } : {}),
+        ...(caption ? { caption } : {}),
+        imageUrl: artifact.downloadUrl,
+        mimeType: artifact.mimeType,
+        artifactId: artifact.id,
+        ...(openBrowser || captureBrowser ? { openBrowser: true, actionLabel: "Ouvrir le navigateur" } : {}),
+      });
+      this.hooks.onRichBlockCreated?.(threadId, block);
+      this.recordActivity("connector", "ui_show_image", `Image affichée · ${title || artifact.filename}`, artifact.mimeType, "ok");
+      return { ok: true, block };
+    }
+
+    if (name === "ui_show_card") {
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      const rawKind = String(args.kind || "").trim().toLowerCase();
+      const validKinds = new Set<RichBlockKind>(["metrics", "table", "chart", "card", "html"]);
+      if (!validKinds.has(rawKind as RichBlockKind)) {
+        throw new Error("Type de carte invalide (attendu : metrics, table, chart, card ou html).");
+      }
+      const kind = rawKind as RichBlockKind;
+      const title = typeof args.title === "string" ? args.title.trim().slice(0, 140) : undefined;
+      const subtitle = typeof args.subtitle === "string" ? args.subtitle.trim().slice(0, 220) : undefined;
+      const badge = typeof args.badge === "string" ? args.badge.trim().slice(0, 48) : undefined;
+      const caption = typeof args.caption === "string" ? args.caption.trim().slice(0, 280) : undefined;
+      const actionLabel = typeof args.actionLabel === "string" ? args.actionLabel.trim().slice(0, 64) : undefined;
+      const openBrowser = args.openBrowser === true;
+
+      let safeActionUrl: string | undefined;
+      if (typeof args.actionUrl === "string" && args.actionUrl.trim()) {
+        const u = args.actionUrl.trim();
+        if (/^https?:\/\//i.test(u)) {
+          safeActionUrl = u.slice(0, 512);
+        }
+      }
+
+      const blockData: RichBlock = {
+        id: `vis_${crypto.randomBytes(6).toString("hex")}`,
+        kind,
+        ...(title ? { title } : {}),
+        ...(subtitle ? { subtitle } : {}),
+        ...(badge ? { badge } : {}),
+        ...(caption ? { caption } : {}),
+        ...(actionLabel ? { actionLabel } : {}),
+        ...(safeActionUrl ? { actionUrl: safeActionUrl } : {}),
+        ...(openBrowser ? { openBrowser: true } : {}),
+      };
+
+      if (kind === "metrics" && Array.isArray(args.metrics)) {
+        const metrics: RichBlockMetric[] = args.metrics
+          .slice(0, 6)
+          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+          .map((m) => ({
+            label: String(m.label || "").trim().slice(0, 60),
+            value: String(m.value || "").trim().slice(0, 60),
+            ...(typeof m.delta === "string" && m.delta.trim() ? { delta: m.delta.trim().slice(0, 32) } : {}),
+            tone: (
+              m.tone === "positive" || m.tone === "accent" || m.tone === "neutral"
+                ? m.tone
+                : "neutral"
+            ) as "positive" | "accent" | "neutral",
+          }))
+          .filter((m) => m.label && m.value);
+        if (metrics.length === 0) throw new Error("metrics doit contenir au moins un indicateur.");
+        blockData.metrics = metrics;
+      } else if (kind === "table") {
+        const headers = Array.isArray(args.headers)
+          ? args.headers.slice(0, 10).map((h) => String(h ?? "").trim().slice(0, 60))
+          : [];
+        const rows = Array.isArray(args.rows)
+          ? args.rows
+              .slice(0, 50)
+              .filter(Array.isArray)
+              .map((row) => row.slice(0, 10).map((c) => String(c ?? "").trim().slice(0, 160)))
+          : [];
+        if (headers.length === 0 && rows.length === 0) {
+          throw new Error("table requiert headers ou rows.");
+        }
+        blockData.headers = headers;
+        blockData.rows = rows;
+      } else if (kind === "chart" && Array.isArray(args.series)) {
+        const series: RichBlockChartPoint[] = args.series
+          .slice(0, 24)
+          .filter((pt): pt is Record<string, unknown> => Boolean(pt && typeof pt === "object"))
+          .map((pt) => ({
+            label: String(pt.label || "").trim().slice(0, 40),
+            value: Number(pt.value),
+            color: (
+              pt.color === "positive" || pt.color === "accent" || pt.color === "neutral"
+                ? pt.color
+                : "positive"
+            ) as "positive" | "accent" | "neutral",
+          }))
+          .filter((pt) => pt.label && Number.isFinite(pt.value));
+        if (series.length === 0) throw new Error("chart requiert au moins un point dans series.");
+        blockData.chartType =
+          args.chartType === "line" || args.chartType === "progress" ? args.chartType : "bar";
+        if (typeof args.unit === "string" && args.unit.trim()) {
+          blockData.unit = args.unit.trim().slice(0, 16);
+        }
+        blockData.series = series;
+      } else if (kind === "card") {
+        const items: RichBlockCardItem[] = Array.isArray(args.items)
+          ? args.items
+              .slice(0, 24)
+              .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === "object"))
+              .map((it) => ({
+                label: String(it.label || "").trim().slice(0, 120),
+                ...(typeof it.value === "string" && it.value.trim() ? { value: it.value.trim().slice(0, 120) } : {}),
+                ...(typeof it.detail === "string" && it.detail.trim() ? { detail: it.detail.trim().slice(0, 240) } : {}),
+                ...(typeof it.badge === "string" && it.badge.trim() ? { badge: it.badge.trim().slice(0, 32) } : {}),
+                ...(typeof it.checked === "boolean" ? { checked: it.checked } : {}),
+              }))
+              .filter((it) => it.label)
+          : [];
+        if (items.length === 0 && !title && !subtitle && !openBrowser && !safeActionUrl) {
+          throw new Error("card requiert au moins un titre, des items ou une action.");
+        }
+        if (items.length > 0) blockData.items = items;
+      } else if (kind === "html") {
+        const rawHtml = typeof args.html === "string" ? args.html.trim() : "";
+        if (!rawHtml) throw new Error("html requis pour kind='html'.");
+        if (rawHtml.length > 65_536) {
+          throw new Error("Le widget HTML dépasse la limite de 64 Ko.");
+        }
+        blockData.html = rawHtml;
+        const h = Number(args.height);
+        blockData.height = Number.isFinite(h) ? Math.max(140, Math.min(520, Math.round(h))) : 280;
+      }
+
+      const saved = this.db.addRichBlock(threadId, blockData);
+      this.hooks?.onRichBlockCreated?.(threadId, saved);
+      this.recordActivity("connector", "ui_show_card", `Visuel affiché · ${title || kind}`, kind, "ok");
+      return { ok: true, block: saved };
     }
 
     if (name === "web_fetch") {

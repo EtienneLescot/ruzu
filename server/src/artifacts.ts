@@ -145,6 +145,34 @@ export class ArtifactManager {
     return record;
   }
 
+  publishBuffer(input: {
+    bytes: Buffer;
+    filename: string;
+    title?: string;
+    threadId?: string;
+  }): ArtifactRecord {
+    if (!input.bytes || input.bytes.length === 0) {
+      throw new Error("Contenu média vide.");
+    }
+    if (input.bytes.length > MAX_ARTIFACT_BYTES) {
+      throw new Error("Fichier trop volumineux (limite : 50 Mo).");
+    }
+    const safeBase = path
+      .basename(input.filename || "media.png")
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 96) || "media.png";
+    const mediaDir = path.join(this.workspaceDir, ".ruzu-media");
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const uniqueName = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${safeBase}`;
+    const relPath = `.ruzu-media/${uniqueName}`;
+    fs.writeFileSync(path.join(mediaDir, uniqueName), input.bytes);
+    return this.publish({
+      filePath: relPath,
+      title: input.title || safeBase,
+      threadId: input.threadId,
+    });
+  }
+
   resolveDownload(id: string): {
     artifact: StoredArtifactRow;
     absPath: string;

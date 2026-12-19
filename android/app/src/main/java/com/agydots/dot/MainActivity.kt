@@ -40,6 +40,7 @@ import com.agydots.dot.notifications.DotNotifications
 import com.agydots.dot.permissions.PermissionsManager
 import com.agydots.dot.ui.DotViewModel
 import com.agydots.dot.ui.VoiceSpeaker
+import com.agydots.dot.ui.screens.ConnectorsAndVaultContent
 import com.agydots.dot.ui.screens.ExtensionsSheet
 import com.agydots.dot.ui.screens.FrictionReportSheet
 import com.agydots.dot.ui.screens.LiveBrowserDialog
@@ -301,6 +302,7 @@ class MainActivity : FragmentActivity() {
                         },
                         onRevokeSentinelSession = viewModel::revokeSentinelSession,
                         onFetchBrowserScreenshot = viewModel::fetchLiveBrowserScreenshotBytes,
+                        onFetchRichImageBytes = viewModel::fetchRichImageBytes,
                         onExitDemoToConnect = viewModel::exitToOnboarding,
                         onReportError = { errMsg ->
                             viewModel.openFrictionReport(tag = "Erreur", prefillNote = errMsg)
@@ -621,6 +623,8 @@ class MainActivity : FragmentActivity() {
                 }
 
                 if (state.isSettingsOpen) {
+                    val activeConnCount = state.connectors.count { it.id != "web_fetch" && it.connected && it.enabled } +
+                        state.connectedSites.size
                     SettingsSheet(
                         config = state.config,
                         health = state.health,
@@ -632,12 +636,23 @@ class MainActivity : FragmentActivity() {
                         isSavingEngineCredentials = state.isSavingEngineCredentials,
                         engineStatusMessage = state.engineStatusMessage,
                         permissionsSnapshot = permissionsSnapshot,
+                        initialTab = state.settingsInitialTab,
                         activeRoutinesCount = state.routines.count { it.enabled },
+                        activeConnectorsCount = activeConnCount,
+                        memoriesArtifactsCount = state.memories.size + state.artifacts.size,
                         focusEngines = state.settingsFocusEngines,
                         onSelectThemeMode = viewModel::setThemeMode,
                         onOpenRoutines = {
                             viewModel.setSettingsOpen(false)
                             viewModel.setRoutinesOpen(true)
+                        },
+                        onOpenMemoryActivity = {
+                            viewModel.setSettingsOpen(false)
+                            viewModel.setMemoryActivityOpen(true)
+                        },
+                        onOpenLiveBrowser = {
+                            viewModel.setSettingsOpen(false)
+                            viewModel.setLiveBrowserOpen(true)
                         },
                         onOpenFrictionReport = {
                             viewModel.setSettingsOpen(false)
@@ -667,6 +682,36 @@ class MainActivity : FragmentActivity() {
                         onOpenChromeSync = {
                             viewModel.setSettingsOpen(false)
                             viewModel.openGoogleSignInInLiveBrowser()
+                        },
+                        authAndVaultContent = {
+                            ConnectorsAndVaultContent(
+                                serverUrl = state.config.serverUrl,
+                                connectors = state.connectors,
+                                emailPresets = state.emailPresets,
+                                remoteMcpPresets = state.remoteMcpPresets,
+                                isBusyConnector = state.isBusyConnector,
+                                externalChannels = state.externalChannels,
+                                isBusyChannel = state.isBusyChannel,
+                                lastCreatedWebhookSecret = state.lastCreatedWebhookSecret,
+                                gpmConfig = state.gpmConfig,
+                                isActivatingGpm = state.isConnectingGoogle,
+                                connectedSites = state.connectedSites,
+                                statusMessage = state.extensionStatusMessage,
+                                onSetupTelegram = viewModel::setupTelegramChannel,
+                                onRegenerateTelegramPairingCode = viewModel::regenerateTelegramPairingCode,
+                                onSetupWebhook = viewModel::setupWebhookChannel,
+                                onUpdateChannel = viewModel::updateChannel,
+                                onDeleteChannel = viewModel::deleteChannel,
+                                onStartGoogleOAuth = viewModel::startGoogleConnector,
+                                onConfigureEmailImap = viewModel::configureEmailImap,
+                                onAddRemoteMcp = viewModel::addRemoteMcpConnector,
+                                onRefreshRemoteMcp = viewModel::refreshRemoteMcpConnector,
+                                onUpdateConnector = viewModel::updateConnector,
+                                onDisconnectConnector = viewModel::disconnectConnector,
+                                onActivateGpm = viewModel::activateGooglePasswordManager,
+                                onToggleGpmAuthorized = viewModel::setGpmAuthorized,
+                                onDisconnectSite = viewModel::disconnectSite
+                            )
                         }
                     )
                 }

@@ -113,7 +113,7 @@ describe("Sovereign Diagnostics & Dogfooding v1.5.1", () => {
     const healthRes = await fetch(`${base}/api/health`, { headers });
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as { serverVersion?: string };
-    expect(health.serverVersion).toBe("1.5.1");
+    expect(health.serverVersion).toBe("1.6.0");
 
     // 2. Trigger HTTP 404 to verify HTTP error recording
     const notFoundRes = await fetch(`${base}/api/threads/nonexistent_thread_42`, {
@@ -218,5 +218,108 @@ describe("Sovereign Diagnostics & Dogfooding v1.5.1", () => {
     const q = db.queryDiagnostics({ category: "connector", level: "error" });
     expect(q.total).toBe(1);
     db.close();
+  });
+
+  it("exposes ui_show_image & ui_show_card MCP tools, persists rich_blocks on messages, and guards SSRF/XSS URLs", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-visual-test-"));
+    cleanupDirs.push(tmp);
+    const mockAcp = path.join(tmp, "mock-acp.mjs");
+    writeDiagMockAcp(mockAcp);
+    const wsDir = path.join(tmp, "workspace");
+    fs.mkdirSync(wsDir, { recursive: true });
+    // Minimal 1x1 valid PNG
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    fs.writeFileSync(path.join(wsDir, "chart.png"), tinyPng);
+
+    const server = await createHubServer({
+      port: 0,
+      host: "127.0.0.1",
+      dbPath: path.join(tmp, "hub.sqlite"),
+      workspaceDir: wsDir,
+      authMode: "token",
+      authToken: "visual-test-bearer",
+      acpCommand: process.execPath,
+      acpArgs: [mockAcp],
+      captureBrowserScreenshot: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+    activeServers.push(server);
+
+    const base = `http://127.0.0.1:${server.port}`;
+    const internalHeaders = { "Content-Type": "application/json" };
+
+    // 1. Verify visual tools are listed
+    const toolsRes = await fetch(`${base}/internal/connectors/tools`);
+    const toolsData = (await toolsRes.json()) as { tools: Array<{ name: string }> };
+    expect(toolsData.tools.some((t) => t.name === "ui_show_image")).toBe(true);
+    expect(toolsData.tools.some((t) => t.name === "ui_show_card")).toBe(true);
+
+    // 2. Show workspace PNG image
+    const imgRes = await fetch(`${base}/internal/connectors/call`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        name: "ui_show_image",
+        arguments: { filePath: "chart.png", title: "Graphique ventes", caption: "T4 2026" },
+      }),
+    });
+    expect(imgRes.status).toBe(200);
+    const imgJson = (await imgRes.json()) as { ok: boolean; block: { kind: string; imageUrl: string } };
+    expect(imgJson.ok).toBe(true);
+    expect(imgJson.block.kind).toBe("image");
+    expect(imgJson.block.imageUrl).toContain("/api/artifacts/");
+
+    // 3. Capture browser image
+    const capRes = await fetch(`${base}/internal/connectors/call`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        name: "ui_show_image",
+        arguments: { captureBrowser: true, title: "Page live" },
+      }),
+    });
+    expect(capRes.status).toBe(200);
+    const capJson = (await capRes.json()) as { ok: boolean; block: { openBrowser?: boolean } };
+    expect(capJson.block.openBrowser).toBe(true);
+
+    // 4. Reject private SSRF image URL
+    const ssrfRes = await fetch(`${base}/internal/connectors/call`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        name: "ui_show_image",
+        arguments: { url: "http://127.0.0.1:8787/secret.png" },
+      }),
+    });
+    expect(ssrfRes.status).toBeGreaterThanOrEqual(400);
+
+    // 5. Show rich chart & card (and verify javascript: actionUrl is stripped)
+    const cardRes = await fetch(`${base}/internal/connectors/call`, {
+      method: "POST",
+      headers: internalHeaders,
+      body: JSON.stringify({
+        name: "ui_show_card",
+        arguments: {
+          kind: "chart",
+          title: "Dépenses mensuelles",
+          chartType: "bar",
+          unit: "€",
+          actionUrl: "javascript:alert(1)",
+          openBrowser: true,
+          series: [
+            { label: "Oct", value: 120, color: "positive" },
+            { label: "Nov", value: 185, color: "accent" },
+          ],
+        },
+      }),
+    });
+    expect(cardRes.status).toBe(200);
+    const cardJson = (await cardRes.json()) as { ok: boolean; block: { kind: string; actionUrl?: string; series?: unknown[] } };
+    expect(cardJson.ok).toBe(true);
+    expect(cardJson.block.kind).toBe("chart");
+    expect(cardJson.block.actionUrl).toBeUndefined();
+    expect(cardJson.block.series?.length).toBe(2);
   });
 });

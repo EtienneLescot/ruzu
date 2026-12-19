@@ -27,9 +27,11 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SettingsBrightness
@@ -126,10 +128,15 @@ fun SettingsSheet(
     isSavingEngineCredentials: Boolean,
     engineStatusMessage: String?,
     permissionsSnapshot: PermissionsSnapshot?,
+    initialTab: Int = 0,
     activeRoutinesCount: Int = 0,
+    activeConnectorsCount: Int = 0,
+    memoriesArtifactsCount: Int = 0,
     focusEngines: Boolean = false,
     onSelectThemeMode: (String) -> Unit = {},
     onOpenRoutines: () -> Unit = {},
+    onOpenMemoryActivity: () -> Unit = {},
+    onOpenLiveBrowser: () -> Unit = {},
     onOpenFrictionReport: () -> Unit = {},
     onOpenPermissions: () -> Unit,
     onSelectEngine: (String) -> Unit,
@@ -142,9 +149,11 @@ fun SettingsSheet(
     onScanQr: () -> Unit = {},
     onResetThread: () -> Unit,
     onSwitchVm: () -> Unit = {},
-    onOpenChromeSync: () -> Unit = {}
+    onOpenChromeSync: () -> Unit = {},
+    authAndVaultContent: (@Composable () -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab.coerceIn(0, 1)) }
     var serverUrl by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var authToken by remember(config.authToken) { mutableStateOf(config.authToken) }
     val effectiveEngines = remember(engines) { engines.ifEmpty { FALLBACK_ENGINES } }
@@ -170,7 +179,7 @@ fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "Réglages & VM Ruzu",
+                    "Paramètres",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi,
@@ -192,6 +201,44 @@ fun SettingsSheet(
                 }
             }
 
+            // ---- Clean 2-Tab Selector: Général | Comptes & Coffre ----
+            if (authAndVaultContent != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val tabs = listOf(
+                        0 to "Général",
+                        1 to if (activeConnectorsCount > 0) "Comptes & Coffre ($activeConnectorsCount)" else "Comptes & Coffre"
+                    )
+                    tabs.forEach { (idx, label) ->
+                        val active = selectedTab == idx
+                        Surface(
+                            color = if (active) RuzuTextHi else DotSurfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (active) RuzuTextHi else DotBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { selectedTab = idx }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) RuzuOnInk else DotText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedTab == 1 && authAndVaultContent != null) {
+                authAndVaultContent()
+                Spacer(Modifier.height(16.dp))
+            } else {
             // ---- Appearance (Auto OS by default, Light Paper / Dark Matsu) ----
             Surface(
                 color = DotSurfaceVariant,
@@ -381,6 +428,120 @@ fun SettingsSheet(
                         }
                     }
                     Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // ---- Discreet Memory, Activity & Files Audit Card ----
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenMemoryActivity)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = DotEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Mémoire, Activité & Fichiers",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Text(
+                            "Géré par chat · consulter, effacer ou exporter ici",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (memoriesArtifactsCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            color = RuzuPositiveTint,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                "$memoriesArtifactsCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DotEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // ---- Discreet Live Browser Fallback Entry ----
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DotBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenLiveBrowser)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Navigateur en direct (VM)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Text(
+                            "Aussi accessible directement dans le fil quand Ruzu navigue",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Icon(
                         Icons.Rounded.ChevronRight,
                         contentDescription = null,
@@ -631,6 +792,7 @@ fun SettingsSheet(
             }
 
             Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }
