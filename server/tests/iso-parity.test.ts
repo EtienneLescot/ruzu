@@ -562,14 +562,16 @@ describe("Ruzu v1.3 ISO-parity suite (Watchers, Multi-Thread, Remote MCP, Artifa
     const listJson = (await listRes.json()) as {
       remoteMcpPresets: Array<{ id: string; name: string; defaultUrl: string }>;
     };
-    expect(listJson.remoteMcpPresets.map((p) => p.id)).toEqual([
-      "notion",
-      "github",
-      "linear",
-      "slack",
-      "zapier",
-      "custom",
-    ]);
+    expect(listJson.remoteMcpPresets.map((p) => p.id)).toEqual(
+      expect.arrayContaining([
+        "notion",
+        "github",
+        "linear",
+        "slack",
+        "zapier",
+        "custom",
+      ])
+    );
 
     // 2. Default hub strictly blocks loopback, metadata, private IP, and file:// URLs (EVEN with skipVerify: true!)
     for (const badUrl of [

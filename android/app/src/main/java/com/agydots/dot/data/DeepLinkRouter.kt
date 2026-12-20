@@ -7,6 +7,7 @@ sealed interface RuzuDestination {
     data class Pair(val rawUri: String) : RuzuDestination
     data class OAuthCallback(
         val uri: String,
+        val provider: String = "google",
         val status: String = "",
         val code: String = "",
         val state: String = "",
@@ -75,6 +76,7 @@ object DeepLinkRouter {
 
             "oauth-callback" -> RuzuDestination.OAuthCallback(
                 uri = trimmed,
+                provider = query["provider"].orEmpty().trim().ifEmpty { "google" },
                 status = query["status"].orEmpty().trim(),
                 code = query["code"].orEmpty().trim(),
                 state = query["state"].orEmpty().trim(),

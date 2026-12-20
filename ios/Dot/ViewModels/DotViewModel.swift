@@ -55,6 +55,7 @@ public final class DotViewModel {
     public var connectors: [ConnectorView] = []
     public var emailPresets: [EmailPreset] = []
     public var remoteMcpPresets: [RemoteMcpPreset] = []
+    public var gatewayOverview: GatewayOverviewResponse?
     public var channels: [ExternalChannelView] = []
     public var isBusyConnector = false
     public var isBusyChannel = false
@@ -172,6 +173,7 @@ public final class DotViewModel {
         await refreshGpmExtension()
         await refreshConnections()
         await refreshConnectors()
+        await refreshGatewayOverview()
         await refreshChannels()
         await refreshMemories()
         await refreshProfile()
@@ -1573,12 +1575,78 @@ public final class DotViewModel {
         }
     }
 
+    public func startMcpOAuth(preset: String?, name: String?, url: String?, autonomy: String = "ask_before_write") async {
+        if config.isDemoMode {
+            extensionStatusMessage = "OAuth 2.1 MCP disponible dès que tu connectes ta VM Ruzu."
+            return
+        }
+        isBusyConnector = true
+        extensionStatusMessage = "Découverte OAuth 2.1…"
+        defer { isBusyConnector = false }
+        do {
+            let cleanPreset = (preset?.isEmpty == false && preset != "custom") ? preset : nil
+            let resp = try await client.startMcpOAuth(
+                McpOAuthStartRequest(
+                    preset: cleanPreset,
+                    name: name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    url: url?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    autonomy: autonomy
+                )
+            )
+            if let authUrl = URL(string: resp.authorizeUrl) {
+                extensionStatusMessage = "Autorisation \(resp.displayName ?? "MCP") ouverte…"
+                await UIApplication.shared.open(authUrl)
+            } else {
+                extensionStatusMessage = resp.error ?? "URL OAuth MCP invalide."
+            }
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshGatewayOverview() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        if let ov = try? await client.getGatewayOverview() {
+            gatewayOverview = ov
+        }
+    }
+
+    public func bridgeEngineMcp(engineId: String, mcpName: String) async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        isBusyConnector = true
+        defer { isBusyConnector = false }
+        do {
+            let resp = try await client.bridgeEngineMcp(engineId: engineId, mcpName: mcpName)
+            if let ov = resp.overview { gatewayOverview = ov }
+            extensionStatusMessage = "\(mcpName) partagé sur tous tes moteurs ACP."
+            await refreshConnectors()
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func removeBridgedStdio(id: String) async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        isBusyConnector = true
+        defer { isBusyConnector = false }
+        do {
+            let resp = try await client.removeBridgedStdio(id: id)
+            if let ov = resp.overview { gatewayOverview = ov }
+            extensionStatusMessage = "Connecteur partagé retiré."
+        } catch {
+            extensionStatusMessage = error.localizedDescription
+        }
+    }
+
     public func handleOAuthCallbackUrl(_ url: URL) async {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let map = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (String, String)? in
             guard let v = item.value else { return nil }
             return (item.name, v)
         })
+        let provider = (map["provider"] ?? "google").lowercased()
+        let isMcp = provider == "mcp"
+        let serviceLabel = isMcp ? "Connecteur MCP" : "Google Workspace"
         let status = map["status"] ?? ""
         let code = map["code"] ?? ""
         let state = map["state"] ?? ""
@@ -1586,13 +1654,16 @@ public final class DotViewModel {
 
         if status == "error" || !oauthError.isEmpty {
             isExtensionsOpen = true
-            extensionStatusMessage = "Connexion Google annulée\(oauthError.isEmpty ? "" : " (\(oauthError))")."
+            extensionStatusMessage = "Connexion \(serviceLabel) annulée\(oauthError.isEmpty ? "" : " (\(oauthError))")."
             return
         }
         if status == "connected" {
             isExtensionsOpen = true
-            extensionStatusMessage = "Google Workspace connecté directement sur ta VM."
+            extensionStatusMessage = isMcp
+                ? "Connecteur MCP connecté et partagé sur tous tes moteurs ACP."
+                : "Google Workspace connecté directement sur ta VM."
             await refreshConnectors()
+            await refreshGatewayOverview()
             return
         }
         if !code.isEmpty && !state.isEmpty {
@@ -1601,9 +1672,14 @@ public final class DotViewModel {
             extensionStatusMessage = "Finalisation sécurisée sur ta VM…"
             defer { isBusyConnector = false }
             do {
-                let resp = try await client.exchangeGoogleConnectorOAuth(state: state, code: code)
+                let resp = isMcp
+                    ? try await client.exchangeMcpOAuth(state: state, code: code)
+                    : try await client.exchangeGoogleConnectorOAuth(state: state, code: code)
                 if let list = resp.connectors { connectors = list }
-                extensionStatusMessage = "Google Workspace connecté · jetons chiffrés sur ta VM."
+                extensionStatusMessage = isMcp
+                    ? "\(resp.connector?.displayName ?? "Serveur MCP") connecté · partagé sur tous les agents ACP."
+                    : "Google Workspace connecté · jetons chiffrés sur ta VM."
+                await refreshGatewayOverview()
             } catch {
                 extensionStatusMessage = error.localizedDescription
             }

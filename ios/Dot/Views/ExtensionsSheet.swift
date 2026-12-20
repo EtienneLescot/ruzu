@@ -148,6 +148,36 @@ struct ExtensionsSheet: View {
                             }
                             .pickerStyle(.segmented)
 
+                            if selectedMcpPreset?.supportsOAuth != false {
+                                Button {
+                                    let nameToSave = remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let urlToSave = remoteMcpUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let presetId = selectedMcpPresetId
+                                    let autonomyToSave = remoteMcpAutonomy
+                                    Task {
+                                        await viewModel.startMcpOAuth(
+                                            preset: presetId,
+                                            name: nameToSave,
+                                            url: urlToSave,
+                                            autonomy: autonomyToSave
+                                        )
+                                        showRemoteMcpForm = false
+                                    }
+                                } label: {
+                                    Text("Connexion OAuth 2.1 (1-clic)")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(RuzuTheme.textHi)
+                                .disabled(
+                                    viewModel.isBusyConnector ||
+                                    remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                    !isValidRemoteMcpUrl(remoteMcpUrl)
+                                )
+                            }
+
                             Button {
                                 let nameToSave = remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines)
                                 let urlToSave = remoteMcpUrl.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -189,7 +219,76 @@ struct ExtensionsSheet: View {
                 } header: {
                     Text("Serveurs MCP distants")
                 } footer: {
-                    Text("Notion, GitHub, Linear, Slack, Zapier ou tout serveur MCP HTTPS. Les écritures sont protégées par Sentinel et chaque appel est journalisé.")
+                    Text("Notion, Linear, Figma, GitHub, Slack, Canva, Stripe, Vercel, Supabase, Cloudflare ou tout serveur MCP HTTPS — partagés sur tous tes moteurs ACP.")
+                }
+
+                if let gateway = viewModel.gatewayOverview {
+                    Section {
+                        ForEach(gateway.bridgedStdio) { bridged in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(bridged.name)
+                                        .font(.subheadline.weight(.medium))
+                                    Text("Source : \(bridged.sourceEngine) · partagé sur tous les agents")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Retirer", role: .destructive) {
+                                    Task { await viewModel.removeBridgedStdio(id: bridged.id) }
+                                }
+                                .font(.caption)
+                                .disabled(viewModel.isBusyConnector)
+                            }
+                        }
+
+                        ForEach(gateway.engines.filter { $0.installed || !$0.plugins.isEmpty || !$0.mcpServers.isEmpty }) { eng in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(eng.engineName)
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text(eng.active ? "Actif" : (eng.installed ? "Prêt (Multi-ACP)" : "Config"))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(eng.active ? RuzuTheme.jade : .secondary)
+                                }
+                                if !eng.plugins.isEmpty {
+                                    Text("Plugins : \(eng.plugins.map(\.name).joined(separator: ", "))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                ForEach(eng.mcpServers) { mcp in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(mcp.name)
+                                                .font(.caption.weight(.medium))
+                                            Text(mcp.transport == "http" ? (mcp.url ?? "HTTP") : "Local (\(mcp.command ?? "stdio"))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        if mcp.alreadyShared {
+                                            Text("Partagé ✓")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(RuzuTheme.jade)
+                                        } else {
+                                            Button("Partager") {
+                                                Task { await viewModel.bridgeEngineMcp(engineId: eng.engineId, mcpName: mcp.name) }
+                                            }
+                                            .font(.caption2.weight(.semibold))
+                                            .disabled(viewModel.isBusyConnector)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        Text("Passerelle ACP & Plugins moteurs")
+                    } footer: {
+                        Text("Partage tes connecteurs entre AGY, Claude, Codex et OpenCode · Routage Multi-ACP actif.")
+                    }
                 }
 
                 // MARK: - Omnichannel External Channels (Telegram, Webhook / WhatsApp)

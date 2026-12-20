@@ -16,7 +16,18 @@ import type {
   StoredConnectorRecord,
 } from "../db.js";
 import type { PreviewField, VaultManager } from "../vault-manager.js";
+import type { AcpEngineId } from "../engines.js";
+import type { MultiAcpRouter } from "../multi-acp-router.js";
+import type { AcpConnectorGateway, BridgedStdioRecord, EngineGatewayInventory } from "./acp-gateway.js";
 import { ConnectorSecretCipher } from "./crypto-store.js";
+import {
+  buildMcpAuthorizeUrl,
+  discoverMcpOAuthMetadata,
+  exchangeMcpOAuthCode,
+  generateMcpPkcePair,
+  refreshMcpOAuthToken,
+  registerMcpOAuthClient,
+} from "./mcp-oauth.js";
 import {
   EMAIL_PRESETS,
   emailRead,
@@ -75,7 +86,7 @@ export interface PublicConnectorView {
   enabled: boolean;
   autonomy: ConnectorAutonomy;
   accountLabel: string | null;
-  authMode?: "byo" | "relay" | "imap_smtp" | "remote_mcp" | "none";
+  authMode?: "byo" | "relay" | "imap_smtp" | "remote_mcp" | "oauth_mcp" | "none";
   remoteUrl?: string | null;
   capabilities: string[];
   toolsCount: number;
@@ -684,6 +695,123 @@ const VISUAL_TOOLS: McpToolSpec[] = [
   },
 ];
 
+const GATEWAY_TOOLS: McpToolSpec[] = [
+  {
+    name: "gateway_connectors_list",
+    description:
+      "Dresse l'inventaire unifié de la Passerelle ACP Ruzu : connecteurs partagés (Google Workspace, Email, MCP OAuth/Bearer, MCP stdio partagés) ET tous les moteurs ACP (AGY, Claude Code, Codex, OpenCode) avec leurs plugins natifs et serveurs MCP découverts.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "gateway_connect_mcp_oauth",
+    description:
+      "Lance une connexion OAuth 2.1 universelle (RFC 9728/8414 + DCR + PKCE) vers un serveur MCP (Notion, Linear, Figma, GitHub, Slack, Canva, Stripe, Vercel, Supabase, Cloudflare ou URL HTTPS personnalisée) et affiche dans le chat une carte 1-clic pour l'utilisateur. Une fois connecté, l'outil est partagé automatiquement entre TOUS les agents ACP.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        preset: {
+          type: "string",
+          description: "Preset optionnel : notion, linear, figma, github, slack, canva, stripe, vercel, supabase, cloudflare.",
+        },
+        name: { type: "string", description: "Nom d'affichage du service (ex: 'Notion')." },
+        url: { type: "string", description: "URL HTTPS du serveur MCP (optionnelle si preset fourni)." },
+        scope: { type: "string", description: "Scopes OAuth optionnels." },
+        clientId: { type: "string", description: "Client ID OAuth optionnel (si le serveur ne supporte pas DCR)." },
+        threadId: { type: "string", description: "Fil cible (défaut: 'main')." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "gateway_plugin_manage",
+    description:
+      "Installe, active, désactive ou désinstalle un plugin natif sur un moteur ACP (agy ou claude), recharge automatiquement les outils ACP, et détecte si une phase d'authentification est requise.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["install", "enable", "disable", "uninstall"] },
+        target: { type: "string", description: "Identifiant ou nom du plugin (ex: 'notion@marketplace' ou 'my-plugin')." },
+        engineId: {
+          type: "string",
+          enum: ["agy", "claude"],
+          description: "Moteur ACP cible (défaut: moteur actif).",
+        },
+        threadId: { type: "string" },
+      },
+      required: ["action", "target"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "gateway_bridge_mcp",
+    description:
+      "Partage un serveur MCP (HTTP ou stdio) découvert dans la configuration d'un agent (agy, claude, codex, opencode) vers la Passerelle Ruzu afin que TOUS les autres agents ACP y aient accès automatiquement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        engineId: { type: "string", enum: ["agy", "claude", "codex", "opencode"] },
+        mcpName: { type: "string", description: "Nom exact du serveur MCP tel que retourné par gateway_connectors_list." },
+      },
+      required: ["engineId", "mcpName"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "gateway_auth_relay",
+    description:
+      "Relaye une étape d'authentification externe (OAuth mobile, Device Code RFC 8628, ou callback localhost/127.0.0.1 ouvert directement dans le navigateur de la VM) en affichant une carte d'action claire dans le chat.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        service: { type: "string", description: "Nom du service ou plugin à authentifier." },
+        url: { type: "string", description: "URL HTTPS publique de connexion ou de vérification." },
+        userCode: { type: "string", description: "Code à saisir si flux Device Code (ex: 'WDJB-MJHT')." },
+        mode: {
+          type: "string",
+          enum: ["auto", "mobile_oauth", "device_code", "vm_browser"],
+          description: "'auto' détecte automatiquement si un redirect_uri localhost impose le navigateur VM.",
+        },
+        threadId: { type: "string" },
+      },
+      required: ["service"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "acp_delegate",
+    description:
+      "Routage Multi-ACP : délègue une sous-tâche précise à un autre moteur ACP installé sur la VM (ex: claude, codex, opencode, agy) afin d'exploiter un plugin cloud exclusif de cet agent ou un second avis spécialisé. Profondeur max = 1 (pas de récursion).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        targetEngine: { type: "string", enum: ["agy", "claude", "codex", "opencode"] },
+        task: { type: "string", description: "Consigne claire et autonome pour l'agent cible." },
+        context: { type: "string", description: "Contexte factuel utile (optionnel)." },
+        threadId: { type: "string" },
+      },
+      required: ["targetEngine", "task"],
+      additionalProperties: false,
+    },
+  },
+];
+
+interface PendingMcpOAuth {
+  state: string;
+  codeVerifier: string;
+  displayName: string;
+  mcpUrl: string;
+  tokenEndpoint: string;
+  clientId: string;
+  clientSecret?: string;
+  redirectUri: string;
+  autonomy: ConnectorAutonomy;
+  createdAt: number;
+}
+
 export interface ActiveSentinelSession {
   connectorId: string;
   displayName: string;
@@ -699,6 +827,11 @@ export interface ConnectorManagerHooks {
   onSentinelSessionsChanged?: () => void;
   onRichBlockCreated?: (threadId: string, block: RichBlock) => void;
   captureBrowserImage?: () => Promise<Buffer | null>;
+  openUrlInVmBrowser?: (url: string) => Promise<boolean>;
+  getPublicVmUrl?: () => string | null;
+  getActiveEngineId?: () => AcpEngineId;
+  gateway?: AcpConnectorGateway;
+  multiAcpRouter?: MultiAcpRouter;
   artifacts?: ArtifactManager;
   remoteMcpOptions?: RemoteMcpClientOptions;
   sessionApprovalTtlMs?: number;
@@ -709,6 +842,7 @@ const DEFAULT_SESSION_APPROVAL_TTL_MS = 30 * 60_000;
 export class ConnectorManager {
   private readonly cipher: ConnectorSecretCipher;
   private readonly pendingGoogleOAuth = new Map<string, PendingGoogleOAuth>();
+  private readonly pendingMcpOAuth = new Map<string, PendingMcpOAuth>();
   private readonly sessionApprovals = new Map<string, number>();
   private readonly sessionApprovalTtlMs: number;
 
@@ -766,11 +900,75 @@ export class ConnectorManager {
       return {
         url: typeof parsed.url === "string" ? parsed.url : "",
         headerName: typeof parsed.headerName === "string" ? parsed.headerName : "Authorization",
+        authType:
+          parsed.authType === "oauth" || parsed.authType === "bearer" || parsed.authType === "none"
+            ? parsed.authType
+            : undefined,
         tools: Array.isArray(parsed.tools) ? (parsed.tools as RemoteMcpToolDefinition[]) : [],
       };
     } catch {
       return { url: "", headerName: "Authorization", tools: [] };
     }
+  }
+
+  private async resolveRemoteMcpAuthToken(rec: StoredConnectorRecord): Promise<{
+    authToken?: string;
+    headerName?: string;
+  }> {
+    const cfg = this.parseRemoteConfig(rec);
+    const secrets = rec.secretsEnc ? this.cipher.decryptJson<RemoteMcpSecrets>(rec.secretsEnc) : null;
+    if (!secrets) {
+      return { headerName: cfg.headerName };
+    }
+    if (secrets.authType !== "oauth") {
+      return {
+        authToken: secrets.authToken || secrets.accessToken,
+        headerName: secrets.headerName || cfg.headerName,
+      };
+    }
+
+    const now = Date.now();
+    const currentAccess = secrets.accessToken || secrets.authToken;
+    const needsRefresh = Boolean(
+      secrets.refreshToken &&
+        secrets.tokenEndpoint &&
+        secrets.clientId &&
+        (!currentAccess || (typeof secrets.expiresAt === "number" && secrets.expiresAt - now < 60_000))
+    );
+    if (!needsRefresh) {
+      return { authToken: currentAccess, headerName: "Authorization" };
+    }
+
+    const refreshed = await refreshMcpOAuthToken(
+      {
+        tokenEndpoint: secrets.tokenEndpoint!,
+        refreshToken: secrets.refreshToken!,
+        clientId: secrets.clientId!,
+        clientSecret: secrets.clientSecret,
+        resourceUrl: secrets.resourceUrl || cfg.url,
+      },
+      this.hooks?.remoteMcpOptions
+    );
+    const updatedSecrets: RemoteMcpSecrets = {
+      ...secrets,
+      authType: "oauth",
+      accessToken: refreshed.accessToken,
+      authToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken || secrets.refreshToken,
+      expiresAt: refreshed.expiresAt ?? secrets.expiresAt,
+      scope: refreshed.scope ?? secrets.scope,
+    };
+    this.db.upsertConnector({
+      id: rec.id,
+      kind: rec.kind,
+      displayName: rec.displayName,
+      enabled: rec.enabled,
+      autonomy: rec.autonomy,
+      accountLabel: rec.accountLabel,
+      configJson: rec.configJson,
+      secretsEnc: this.cipher.encryptJson(updatedSecrets as unknown as Record<string, unknown>),
+    });
+    return { authToken: refreshed.accessToken, headerName: "Authorization" };
   }
 
   listPublicConnectors(): PublicConnectorView[] {
@@ -850,7 +1048,7 @@ export class ConnectorManager {
         enabled: rec.enabled,
         autonomy: rec.autonomy,
         accountLabel: hostLabel,
-        authMode: "remote_mcp",
+        authMode: cfg.authType === "oauth" ? "oauth_mcp" : "remote_mcp",
         remoteUrl: cfg.url || null,
         capabilities: cfg.tools.map((t) => t.name),
         toolsCount: cfg.tools.length,
@@ -1041,29 +1239,31 @@ export class ConnectorManager {
     if (!cfg.url) {
       throw new Error("URL du serveur MCP manquante.");
     }
-    const secrets = rec.secretsEnc ? this.cipher.decryptJson<RemoteMcpSecrets>(rec.secretsEnc) : null;
+    const resolvedAuth = await this.resolveRemoteMcpAuthToken(rec);
     const tools = await discoverRemoteMcpTools(
       {
         url: cfg.url,
-        authToken: secrets?.authToken,
-        headerName: secrets?.headerName || cfg.headerName,
+        authToken: resolvedAuth.authToken,
+        headerName: resolvedAuth.headerName || cfg.headerName,
       },
       this.hooks?.remoteMcpOptions
     );
     const updatedCfg: RemoteMcpConfig = {
       url: cfg.url,
       headerName: cfg.headerName,
+      authType: cfg.authType,
       tools,
     };
+    const latestRec = this.db.getConnector(rec.id) || rec;
     this.db.upsertConnector({
-      id: rec.id,
-      kind: rec.kind,
-      displayName: rec.displayName,
-      enabled: rec.enabled,
-      autonomy: rec.autonomy,
-      accountLabel: rec.accountLabel,
+      id: latestRec.id,
+      kind: latestRec.kind,
+      displayName: latestRec.displayName,
+      enabled: latestRec.enabled,
+      autonomy: latestRec.autonomy,
+      accountLabel: latestRec.accountLabel,
       configJson: JSON.stringify(updatedCfg),
-      secretsEnc: rec.secretsEnc,
+      secretsEnc: latestRec.secretsEnc,
     });
     this.recordActivity(
       "connector",
@@ -1184,10 +1384,411 @@ export class ConnectorManager {
     return this.listPublicConnectors().find((c) => c.id === "email_imap")!;
   }
 
+  // ---- Universal MCP OAuth 2.1 (RFC 9728 + RFC 8414 + DCR + PKCE) ----
+
+  async startMcpOAuth(input: {
+    preset?: string;
+    name?: string;
+    url?: string;
+    scope?: string;
+    clientId?: string;
+    clientSecret?: string;
+    autonomy?: ConnectorAutonomy;
+    publicVmUrl?: string | null;
+    useRelayFallback?: boolean;
+  }): Promise<{
+    authorizeUrl: string;
+    state: string;
+    mode: "direct_vm" | "relay";
+    displayName: string;
+    mcpUrl: string;
+    redirectUri: string;
+  }> {
+    const presetObj = input.preset
+      ? REMOTE_MCP_PRESETS.find((p) => p.id.toLowerCase() === input.preset!.trim().toLowerCase())
+      : undefined;
+    const rawUrl = (input.url || presetObj?.defaultUrl || "").trim();
+    if (!rawUrl) {
+      throw new Error("URL du serveur MCP requise (ou preset valide : notion, linear, figma, github, slack, etc.).");
+    }
+    const assertUrl = this.hooks?.remoteMcpOptions?.assertUrl ?? assertSafePublicUrl;
+    const parsedMcp = await assertUrl(rawUrl);
+    const displayName = (input.name || presetObj?.name || parsedMcp.hostname).trim().slice(0, 80);
+
+    const meta = await discoverMcpOAuthMetadata(parsedMcp.toString(), this.hooks?.remoteMcpOptions);
+
+    const cleanVmUrl = (input.publicVmUrl || this.hooks?.getPublicVmUrl?.() || "").trim().replace(/\/+$/, "");
+    const relayBase = (process.env.RUZU_AUTH_RELAY_URL || "https://auth.ruzu.me").trim().replace(/\/+$/, "");
+    const useDirectVm = Boolean(cleanVmUrl && /^https:\/\//i.test(cleanVmUrl) && !input.useRelayFallback);
+    const redirectUri = useDirectVm
+      ? `${cleanVmUrl}/api/connectors/mcp-oauth/callback`
+      : `${relayBase}/mcp/callback`;
+
+    let clientId = (input.clientId || "").trim();
+    let clientSecret = (input.clientSecret || "").trim() || undefined;
+    if (!clientId) {
+      if (!meta.registrationEndpoint) {
+        throw new Error(
+          `Le serveur OAuth de ${displayName} ne supporte pas l'enregistrement dynamique (DCR). Fournis un Client ID ou connecte-le en mode Clé API / Bearer.`
+        );
+      }
+      const reg = await registerMcpOAuthClient(
+        meta.registrationEndpoint,
+        redirectUri,
+        this.hooks?.remoteMcpOptions
+      );
+      clientId = reg.clientId;
+      clientSecret = reg.clientSecret;
+    }
+
+    const { codeVerifier, codeChallenge } = generateMcpPkcePair();
+    const state = crypto.randomBytes(24).toString("hex");
+    const effectiveScope = (input.scope || "").trim() || (meta.scopesSupported.length > 0 ? meta.scopesSupported.slice(0, 12).join(" ") : undefined);
+    const authorizeUrl = buildMcpAuthorizeUrl({
+      authorizationEndpoint: meta.authorizationEndpoint,
+      clientId,
+      redirectUri,
+      state,
+      codeChallenge,
+      resourceUrl: meta.resourceUrl,
+      scope: effectiveScope,
+    });
+
+    // Expire pending OAuth states older than 10 min
+    const cutoff = Date.now() - 10 * 60_000;
+    for (const [k, v] of this.pendingMcpOAuth.entries()) {
+      if (v.createdAt < cutoff) this.pendingMcpOAuth.delete(k);
+    }
+
+    this.pendingMcpOAuth.set(state, {
+      state,
+      codeVerifier,
+      displayName,
+      mcpUrl: meta.resourceUrl,
+      tokenEndpoint: meta.tokenEndpoint,
+      clientId,
+      clientSecret,
+      redirectUri,
+      autonomy: input.autonomy === "readonly" || input.autonomy === "autonomous" ? input.autonomy : "ask_before_write",
+      createdAt: Date.now(),
+    });
+
+    return {
+      authorizeUrl,
+      state,
+      mode: useDirectVm ? "direct_vm" : "relay",
+      displayName,
+      mcpUrl: meta.resourceUrl,
+      redirectUri,
+    };
+  }
+
+  async completeMcpOAuth(input: { state: string; code: string; skipVerify?: boolean }): Promise<PublicConnectorView> {
+    const pending = this.pendingMcpOAuth.get(input.state);
+    if (!pending) {
+      throw new Error("Session OAuth MCP expirée ou introuvable. Relance la connexion.");
+    }
+    this.pendingMcpOAuth.delete(input.state);
+
+    const tokens = await exchangeMcpOAuthCode(
+      {
+        tokenEndpoint: pending.tokenEndpoint,
+        code: input.code,
+        codeVerifier: pending.codeVerifier,
+        redirectUri: pending.redirectUri,
+        clientId: pending.clientId,
+        clientSecret: pending.clientSecret,
+        resourceUrl: pending.mcpUrl,
+      },
+      this.hooks?.remoteMcpOptions
+    );
+
+    let discoveredTools: RemoteMcpToolDefinition[] = [];
+    if (!input.skipVerify) {
+      discoveredTools = await discoverRemoteMcpTools(
+        {
+          url: pending.mcpUrl,
+          authToken: tokens.accessToken,
+          headerName: "Authorization",
+        },
+        this.hooks?.remoteMcpOptions
+      );
+    }
+
+    const hostLabel = (() => {
+      try {
+        return new URL(pending.mcpUrl).hostname;
+      } catch {
+        return pending.mcpUrl;
+      }
+    })();
+
+    // Reuse existing connector ID if same URL already connected
+    const normUrl = pending.mcpUrl.replace(/\/+$/, "").toLowerCase();
+    const existingSame = this.db
+      .listConnectors()
+      .find((c) => c.kind === "remote_mcp" && this.parseRemoteConfig(c).url.replace(/\/+$/, "").toLowerCase() === normUrl);
+
+    const baseSlug = slugifyRemoteMcpName(pending.displayName);
+    let id = existingSame?.id || `mcp_${baseSlug}`;
+    if (!existingSame && this.db.getConnector(id)) {
+      id = `mcp_${baseSlug}-${crypto.randomBytes(2).toString("hex")}`;
+    }
+
+    const secrets: RemoteMcpSecrets = {
+      authType: "oauth",
+      authToken: tokens.accessToken,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresAt: tokens.expiresAt,
+      tokenEndpoint: pending.tokenEndpoint,
+      clientId: pending.clientId,
+      clientSecret: pending.clientSecret,
+      scope: tokens.scope,
+      resourceUrl: pending.mcpUrl,
+      headerName: "Authorization",
+    };
+
+    const config: RemoteMcpConfig = {
+      url: pending.mcpUrl,
+      headerName: "Authorization",
+      authType: "oauth",
+      tools: discoveredTools,
+    };
+
+    this.db.upsertConnector({
+      id,
+      kind: "remote_mcp",
+      displayName: pending.displayName,
+      enabled: true,
+      autonomy: existingSame?.autonomy ?? pending.autonomy,
+      accountLabel: `${hostLabel} · OAuth`,
+      configJson: JSON.stringify(config),
+      secretsEnc: this.cipher.encryptJson(secrets as unknown as Record<string, unknown>),
+    });
+
+    this.recordActivity(
+      "connector",
+      "mcp_oauth_connect",
+      `MCP OAuth connecté · ${pending.displayName}`,
+      `${hostLabel} (${discoveredTools.length} outil(s), partagé sur tous les agents ACP)`,
+      "ok"
+    );
+    this.onChanged?.();
+    return this.listPublicConnectors().find((c) => c.id === id)!;
+  }
+
+  // ---- ACP Connector Gateway & Multi-ACP Helpers ----
+
+  async getGatewayOverview(): Promise<{
+    activeEngineId: AcpEngineId;
+    sharedConnectors: PublicConnectorView[];
+    engines: EngineGatewayInventory[];
+    bridgedStdio: BridgedStdioRecord[];
+    multiAcpActiveWorkers: AcpEngineId[];
+  }> {
+    const sharedConnectors = this.listPublicConnectors();
+    const sharedUrls = new Map<string, string>();
+    for (const c of sharedConnectors) {
+      if (c.kind === "remote_mcp" && c.remoteUrl) {
+        sharedUrls.set(c.id, c.remoteUrl);
+      }
+    }
+    const discovered = this.hooks?.gateway
+      ? await this.hooks.gateway.discoverAllEngines(sharedUrls)
+      : {
+          activeEngineId: (this.hooks?.getActiveEngineId?.() ?? "agy") as AcpEngineId,
+          engines: [],
+          bridgedStdio: [],
+        };
+    return {
+      activeEngineId: discovered.activeEngineId,
+      sharedConnectors,
+      engines: discovered.engines,
+      bridgedStdio: discovered.bridgedStdio,
+      multiAcpActiveWorkers: this.hooks?.multiAcpRouter?.activeWorkerEngines ?? [],
+    };
+  }
+
+  async manageGatewayPlugin(input: {
+    engineId?: AcpEngineId;
+    action: "install" | "enable" | "disable" | "uninstall";
+    target: string;
+    requireSentinel?: boolean;
+    threadId?: string;
+  }) {
+    if (!this.hooks?.gateway) {
+      throw new Error("Passerelle ACP non initialisée sur ce serveur.");
+    }
+    const engineId = input.engineId || this.hooks.getActiveEngineId?.() || "agy";
+    if (input.requireSentinel && (input.action === "install" || input.action === "uninstall")) {
+      const approval = await this.vault.requestActionApproval({
+        title: input.action === "install" ? `Installer le plugin ${input.target} ?` : `Désinstaller ${input.target} ?`,
+        message: `Moteur ACP : ${engineId}`,
+        previewFields: [
+          { label: "Moteur", value: engineId },
+          { label: "Action", value: input.action },
+          { label: "Plugin", value: input.target },
+        ],
+        options: [
+          { id: "approve", label: input.action === "install" ? "Installer" : "Désinstaller" },
+        ],
+        allowCancel: true,
+      });
+      if (!approval.ok || approval.status !== "choice_selected") {
+        this.recordActivity("sentinel", "gateway_plugin_manage", `Plugin ${input.action} refusé`, `${engineId}:${input.target}`, "denied");
+        return { ok: false, blocked: true, reason: "Action refusée par l'utilisateur." };
+      }
+    }
+
+    const res = await this.hooks.gateway.manageEnginePlugin({
+      engineId,
+      action: input.action,
+      target: input.target,
+    });
+    this.recordActivity(
+      "connector",
+      "gateway_plugin_manage",
+      `Plugin ${input.action} · ${input.target}`,
+      `Moteur ${engineId}`,
+      "ok"
+    );
+    this.onChanged?.();
+
+    if (res.detectedAuthUrl && input.threadId) {
+      await this.relayExternalAuth({
+        service: input.target,
+        url: res.detectedAuthUrl,
+        mode: res.detectedLocalhostAuth ? "vm_browser" : "auto",
+        threadId: input.threadId,
+      }).catch(() => {});
+    }
+    return res;
+  }
+
+  async bridgeGatewayMcp(input: {
+    engineId: AcpEngineId;
+    mcpName: string;
+    skipVerify?: boolean;
+  }) {
+    if (!this.hooks?.gateway) {
+      throw new Error("Passerelle ACP non initialisée sur ce serveur.");
+    }
+    const bridged = this.hooks.gateway.bridgeDiscoveredMcp({
+      engineId: input.engineId,
+      mcpName: input.mcpName,
+    });
+    if (bridged.kind === "http") {
+      const connector = await this.addRemoteMcpConnector({
+        name: bridged.name,
+        url: bridged.url,
+        skipVerify: Boolean(input.skipVerify),
+      });
+      this.recordActivity(
+        "connector",
+        "gateway_bridge_mcp",
+        `MCP partagé · ${bridged.name}`,
+        `Source ${input.engineId} → tous les agents ACP`,
+        "ok"
+      );
+      return { ok: true, kind: "http" as const, connector };
+    }
+    this.recordActivity(
+      "connector",
+      "gateway_bridge_mcp",
+      `MCP stdio partagé · ${bridged.record.name}`,
+      `Source ${input.engineId} → projeté sur tous les agents ACP`,
+      "ok"
+    );
+    this.onChanged?.();
+    return { ok: true, kind: "stdio" as const, record: bridged.record };
+  }
+
+  removeBridgedStdio(id: string): boolean {
+    if (!this.hooks?.gateway) return false;
+    const removed = this.hooks.gateway.removeBridgedStdio(id);
+    if (removed) {
+      this.recordActivity("connector", "gateway_bridge_remove", `MCP partagé retiré`, id, "ok");
+      this.onChanged?.();
+    }
+    return removed;
+  }
+
+  async relayExternalAuth(input: {
+    service: string;
+    url?: string;
+    userCode?: string;
+    mode?: "auto" | "mobile_oauth" | "device_code" | "vm_browser";
+    threadId?: string;
+  }) {
+    if (!this.hooks?.gateway) {
+      throw new Error("Passerelle ACP non initialisée sur ce serveur.");
+    }
+    const plan = await this.hooks.gateway.classifyAuthRelay(input);
+    const tid = (input.threadId || "main").trim() || "main";
+    let openedInVmBrowser = false;
+    if (plan.needsVmBrowser && plan.safeUrl && this.hooks.openUrlInVmBrowser) {
+      openedInVmBrowser = await this.hooks.openUrlInVmBrowser(plan.safeUrl).catch(() => false);
+    }
+
+    const items: RichBlockCardItem[] = [];
+    if (plan.userCode) {
+      items.push({ label: "Code à saisir", value: plan.userCode, badge: "Device Code" });
+    }
+    items.push({
+      label: "Mode",
+      value:
+        plan.mode === "vm_browser"
+          ? "Navigateur VM (callback localhost)"
+          : plan.mode === "device_code"
+            ? "Code d'appareil"
+            : "OAuth mobile",
+    });
+
+    const block: RichBlock = {
+      id: `rb_${crypto.randomBytes(6).toString("hex")}`,
+      kind: "card",
+      title: `Connexion requise · ${plan.service}`,
+      subtitle:
+        plan.mode === "vm_browser"
+          ? "Ce plugin utilise un callback local sur ta VM : valide directement dans le navigateur intégré."
+          : plan.mode === "device_code"
+            ? "Ouvre le lien ci-dessous et saisis le code affiché."
+            : "Autorise l'accès sur ton téléphone ; Ruzu reprendra automatiquement.",
+      badge: plan.mode === "vm_browser" ? "Navigateur VM" : "OAuth",
+      items,
+      actionLabel:
+        plan.mode === "vm_browser"
+          ? "Ouvrir le navigateur Ruzu"
+          : plan.mode === "device_code"
+            ? "Ouvrir la page de validation"
+            : `Autoriser ${plan.service}`,
+      ...(plan.safeUrl && !plan.needsVmBrowser ? { actionUrl: plan.safeUrl } : {}),
+      ...(plan.needsVmBrowser ? { openBrowser: true } : {}),
+      createdAt: Date.now(),
+    };
+    const saved = this.db.addRichBlock(tid, block);
+    this.hooks.onRichBlockCreated?.(tid, saved);
+    this.recordActivity("connector", "gateway_auth_relay", `Relais auth · ${plan.service}`, plan.mode, "ok");
+    return {
+      ok: true,
+      mode: plan.mode,
+      service: plan.service,
+      openedInVmBrowser,
+      block: saved,
+    };
+  }
+
   // ---- Dynamic MCP Tools Exposure (Zero Context Bloat) ----
 
   listActiveMcpTools(): McpToolSpec[] {
-    const tools: McpToolSpec[] = [...MEMORY_TOOLS, ...ROUTINE_TOOLS, ...ARTIFACT_TOOLS, ...VISUAL_TOOLS];
+    const tools: McpToolSpec[] = [
+      ...MEMORY_TOOLS,
+      ...ROUTINE_TOOLS,
+      ...ARTIFACT_TOOLS,
+      ...VISUAL_TOOLS,
+      ...GATEWAY_TOOLS,
+    ];
     const allRecords = this.db.listConnectors();
     const byId = new Map(allRecords.map((r) => [r.id, r]));
 
@@ -2017,6 +2618,122 @@ export class ConnectorManager {
       }
     }
 
+    // ---- ACP Connector Gateway & Multi-ACP Router Tools ----
+    if (name === "gateway_connectors_list") {
+      const overview = await this.getGatewayOverview();
+      return {
+        ok: true,
+        activeEngineId: overview.activeEngineId,
+        sharedConnectors: overview.sharedConnectors.map((c) => ({
+          id: c.id,
+          kind: c.kind,
+          displayName: c.displayName,
+          connected: c.connected,
+          enabled: c.enabled,
+          autonomy: c.autonomy,
+          accountLabel: c.accountLabel,
+          toolsCount: c.toolsCount,
+        })),
+        bridgedStdio: overview.bridgedStdio,
+        engines: overview.engines,
+        multiAcpActiveWorkers: overview.multiAcpActiveWorkers,
+        oauthPresets: REMOTE_MCP_PRESETS.filter((p) => p.supportsOAuth).map((p) => ({
+          id: p.id,
+          name: p.name,
+          url: p.defaultUrl,
+        })),
+      };
+    }
+
+    if (name === "gateway_connect_mcp_oauth") {
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      const started = await this.startMcpOAuth({
+        preset: typeof args.preset === "string" ? args.preset : undefined,
+        name: typeof args.name === "string" ? args.name : undefined,
+        url: typeof args.url === "string" ? args.url : undefined,
+        scope: typeof args.scope === "string" ? args.scope : undefined,
+        clientId: typeof args.clientId === "string" ? args.clientId : undefined,
+      });
+      const block: RichBlock = {
+        id: `rb_${crypto.randomBytes(6).toString("hex")}`,
+        kind: "card",
+        title: `Connecter ${started.displayName}`,
+        subtitle: "Connexion OAuth 2.1 partagée automatiquement entre tous tes moteurs ACP (AGY, Claude, Codex, OpenCode).",
+        badge: "OAuth 2.1",
+        items: [
+          { label: "Service", value: started.displayName },
+          { label: "Serveur MCP", value: new URL(started.mcpUrl).hostname },
+          { label: "Mode", value: started.mode === "direct_vm" ? "Direct vers ta VM" : "Relais sans stockage" },
+        ],
+        actionLabel: `Autoriser ${started.displayName}`,
+        actionUrl: started.authorizeUrl,
+        createdAt: Date.now(),
+      };
+      const saved = this.db.addRichBlock(threadId, block);
+      this.hooks?.onRichBlockCreated?.(threadId, saved);
+      this.recordActivity("connector", name, `OAuth MCP prêt · ${started.displayName}`, started.mcpUrl, "ok");
+      return {
+        ok: true,
+        displayName: started.displayName,
+        authorizeUrl: started.authorizeUrl,
+        mode: started.mode,
+        cardShownInChat: true,
+      };
+    }
+
+    if (name === "gateway_plugin_manage") {
+      const action = String(args.action || "").trim() as "install" | "enable" | "disable" | "uninstall";
+      if (!["install", "enable", "disable", "uninstall"].includes(action)) {
+        throw new Error("Action invalide (install, enable, disable, uninstall).");
+      }
+      const target = String(args.target || "").trim();
+      const engineId = typeof args.engineId === "string" && args.engineId.trim()
+        ? (args.engineId.trim() as AcpEngineId)
+        : undefined;
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      return await this.manageGatewayPlugin({
+        engineId,
+        action,
+        target,
+        requireSentinel: true,
+        threadId,
+      });
+    }
+
+    if (name === "gateway_bridge_mcp") {
+      const engineId = String(args.engineId || "").trim() as AcpEngineId;
+      const mcpName = String(args.mcpName || "").trim();
+      return await this.bridgeGatewayMcp({ engineId, mcpName });
+    }
+
+    if (name === "gateway_auth_relay") {
+      return await this.relayExternalAuth({
+        service: String(args.service || "Service"),
+        url: typeof args.url === "string" ? args.url : undefined,
+        userCode: typeof args.userCode === "string" ? args.userCode : undefined,
+        mode: typeof args.mode === "string" ? (args.mode as "auto" | "mobile_oauth" | "device_code" | "vm_browser") : "auto",
+        threadId: typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main",
+      });
+    }
+
+    if (name === "acp_delegate") {
+      if (!this.hooks?.multiAcpRouter) {
+        throw new Error("Le routeur Multi-ACP n'est pas actif sur ce serveur.");
+      }
+      const targetEngine = String(args.targetEngine || "").trim() as AcpEngineId;
+      const task = String(args.task || "").trim();
+      const context = typeof args.context === "string" ? args.context : undefined;
+      const threadId = typeof args.threadId === "string" && args.threadId.trim() ? args.threadId.trim() : "main";
+      const activeEngineId = this.hooks.getActiveEngineId?.() ?? "agy";
+      return await this.hooks.multiAcpRouter.delegate({
+        targetEngine,
+        task,
+        context,
+        threadId,
+        activeEngineId,
+      });
+    }
+
     // ---- Remote MCP Connectors (`mcp_<slug>__<toolName>`) ----
     if (name.startsWith("mcp_") && name.includes("__")) {
       const sepIdx = name.indexOf("__");
@@ -2072,13 +2789,13 @@ export class ConnectorManager {
         }
       }
 
-      const secrets = rec.secretsEnc ? this.cipher.decryptJson<RemoteMcpSecrets>(rec.secretsEnc) : null;
+      const resolvedAuth = await this.resolveRemoteMcpAuthToken(rec);
       try {
         const result = await callRemoteMcpTool(
           {
             url: cfg.url,
-            authToken: secrets?.authToken,
-            headerName: secrets?.headerName || cfg.headerName,
+            authToken: resolvedAuth.authToken,
+            headerName: resolvedAuth.headerName || cfg.headerName,
             toolName: remoteToolName,
             args,
           },

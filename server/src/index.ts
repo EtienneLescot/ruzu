@@ -24,10 +24,12 @@ import {
   type FindTabFn,
   type OpenUrlFn,
 } from "./cdp-injector.js";
+import { AcpConnectorGateway } from "./connectors/acp-gateway.js";
 import { ExternalChannelsManager, type ExternalChannelsManagerOptions } from "./connectors/channels.js";
 import { ConnectorSecretCipher } from "./connectors/crypto-store.js";
 import { ConnectorManager } from "./connectors/manager.js";
 import type { RemoteMcpClientOptions } from "./connectors/remote-mcp.js";
+import { MultiAcpRouter } from "./multi-acp-router.js";
 import {
   HubDatabase,
   type ActivityLogRecord,
@@ -111,6 +113,9 @@ export interface HubServerOptions {
   pushOptions?: SendPushOptions;
   sessionApprovalTtlMs?: number;
   captureBrowserScreenshot?: CdpScreenshotFn;
+  gatewayHomeDir?: string;
+  gatewayExecFile?: EngineExecFileFn;
+  multiAcpIdleTtlMs?: number;
 }
 
 export interface HubServerHandle {
@@ -277,8 +282,26 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   }
 
   const serverStartedAtMs = Date.now();
-  const SERVER_VERSION = "1.6.1";
+  const SERVER_VERSION = "1.7.0";
   let connectors!: ConnectorManager;
+  const acpGateway = new AcpConnectorGateway(db, secretCipher, {
+    homeDir: opts.gatewayHomeDir,
+    enginesDir,
+    detectEngines: opts.engineDetector,
+    execFileFn: opts.gatewayExecFile ?? opts.engineExecFile,
+    getActiveEngineId: () => activeEngineId,
+  });
+  const multiAcpRouter = new MultiAcpRouter(db, secretCipher, {
+    workspaceDir,
+    systemPromptPath,
+    enginesDir,
+    detectEngines: opts.engineDetector,
+    idleTtlMs: opts.multiAcpIdleTtlMs,
+    getBridgedStdioServers: (engId) => acpGateway.listBridgedStdioForAcp(engId),
+    onActivity: () => {
+      broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    },
+  });
 
   function buildActiveConnectorsSummaryForAgent(): string {
     try {
@@ -321,6 +344,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
     getActiveEngineId: () => activeEngineId,
     getActiveConnectorsSummary: () => buildActiveConnectorsSummaryForAgent(),
+    getExtraMcpServers: () => acpGateway.listBridgedStdioForAcp(activeEngineId),
     onActivity: () => {
       broadcast({ type: "activity:updated", items: db.listActivity(80) });
     },
@@ -508,6 +532,29 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         const captureFn = opts.captureBrowserScreenshot ?? captureActivePageScreenshot;
         return await captureFn(cdpTarget);
       },
+      openUrlInVmBrowser: async (targetUrl: string) => {
+        if (opts.vaultOpenUrl) {
+          await opts.vaultOpenUrl(cdpTarget, targetUrl);
+          return true;
+        }
+        const endpoint = `${cdpTarget.replace(/\/+$/, "")}/json/new?${encodeURIComponent(targetUrl)}`;
+        try {
+          const putRes = await fetch(endpoint, { method: "PUT" });
+          if (putRes.ok) return true;
+        } catch {
+          // Fallback to GET below
+        }
+        try {
+          const getRes = await fetch(endpoint, { method: "GET" });
+          return getRes.ok;
+        } catch {
+          return false;
+        }
+      },
+      getPublicVmUrl: () => configuredPublicUrl || null,
+      getActiveEngineId: () => activeEngineId,
+      gateway: acpGateway,
+      multiAcpRouter,
       artifacts,
       remoteMcpOptions: opts.remoteMcpOptions,
       sessionApprovalTtlMs: opts.sessionApprovalTtlMs,
@@ -2315,6 +2362,198 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     res.json({ ok: true, connectors: connectors.listPublicConnectors() });
   });
 
+  // ---- Universal MCP OAuth 2.1 & ACP Connector Gateway API ----
+
+  app.get("/api/gateway/overview", requireAuth, async (_req, res) => {
+    try {
+      const overview = await connectors.getGatewayOverview();
+      res.json({ ok: true, ...overview });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/connectors/mcp-oauth/start", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      preset?: string;
+      name?: string;
+      url?: string;
+      scope?: string;
+      clientId?: string;
+      clientSecret?: string;
+      autonomy?: ConnectorAutonomy;
+      useRelayFallback?: boolean;
+    };
+    try {
+      const publicVmUrl = resolveEffectivePublicUrl(req);
+      const started = await connectors.startMcpOAuth({
+        preset: body.preset,
+        name: body.name,
+        url: body.url,
+        scope: body.scope,
+        clientId: body.clientId,
+        clientSecret: body.clientSecret,
+        autonomy: body.autonomy,
+        publicVmUrl,
+        useRelayFallback: Boolean(body.useRelayFallback),
+      });
+      res.json({ ok: true, ...started });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/connectors/mcp-oauth/exchange", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { state?: string; code?: string; skipVerify?: boolean };
+    if (!body.state || !body.code) {
+      res.status(400).json({ ok: false, error: "state et code requis." });
+      return;
+    }
+    try {
+      const connector = await connectors.completeMcpOAuth({
+        state: body.state.trim(),
+        code: body.code.trim(),
+        skipVerify: Boolean(body.skipVerify),
+      });
+      res.json({ ok: true, connector, connectors: connectors.listPublicConnectors() });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/connectors/mcp-oauth/callback", async (req, res) => {
+    const state = typeof req.query.state === "string" ? req.query.state.trim() : "";
+    const code = typeof req.query.code === "string" ? req.query.code.trim() : "";
+    const oauthErr = typeof req.query.error === "string" ? req.query.error.trim() : "";
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    if (oauthErr || !state || !code) {
+      const reason = esc(oauthErr || "Paramètres OAuth MCP incomplets.");
+      res.status(400).type("html").send(
+        `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ruzu · Connexion annulée</title><body style="margin:0;background:#101a12;color:#eef0e6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px"><div style="max-width:420px;background:#18241b;border:1px solid rgba(236,240,228,.12);border-radius:16px;padding:24px;text-align:center"><h2 style="margin:0 0 8px">Connexion annulée</h2><p style="color:#acb5a6">${reason}</p><a href="ruzu://oauth-callback?provider=mcp&status=error" style="display:inline-block;margin-top:14px;padding:10px 18px;border-radius:10px;background:#eef0e6;color:#101a12;text-decoration:none;font-weight:600">Retourner dans Ruzu</a></div></body></html>`
+      );
+      return;
+    }
+    try {
+      const connector = await connectors.completeMcpOAuth({ state, code });
+      const deepLink = `ruzu://oauth-callback?provider=mcp&status=connected&connectorId=${encodeURIComponent(connector.id)}`;
+      res.status(200).type("html").send(
+        `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${deepLink}"><title>Ruzu · ${esc(connector.displayName)} connecté</title><body style="margin:0;background:#101a12;color:#eef0e6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px"><div style="max-width:420px;background:#18241b;border:1px solid rgba(236,240,228,.12);border-radius:16px;padding:24px;text-align:center"><h2 style="margin:0 0 8px">${esc(connector.displayName)} connecté</h2><p style="color:#acb5a6">Partagé automatiquement entre tous tes moteurs ACP. Tes jetons restent chiffrés sur ta VM.</p><a href="${deepLink}" style="display:inline-block;margin-top:14px;padding:10px 18px;border-radius:10px;background:#eef0e6;color:#101a12;text-decoration:none;font-weight:600">Ouvrir Ruzu</a></div></body></html>`
+      );
+    } catch (err) {
+      const msg = esc(err instanceof Error ? err.message : String(err));
+      res.status(400).type("html").send(
+        `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ruzu · Erreur OAuth MCP</title><body style="margin:0;background:#101a12;color:#eef0e6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px"><div style="max-width:420px;background:#18241b;border:1px solid rgba(236,240,228,.12);border-radius:16px;padding:24px;text-align:center"><h2 style="margin:0 0 8px">Échec de la connexion</h2><p style="color:#acb5a6">${msg}</p></div></body></html>`
+      );
+    }
+  });
+
+  app.post("/api/gateway/plugins/action", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      engineId?: AcpEngineId;
+      action?: "install" | "enable" | "disable" | "uninstall";
+      target?: string;
+    };
+    if (!body.action || !body.target) {
+      res.status(400).json({ ok: false, error: "action et target requis." });
+      return;
+    }
+    try {
+      const result = await connectors.manageGatewayPlugin({
+        engineId: body.engineId,
+        action: body.action,
+        target: body.target,
+        requireSentinel: false,
+      });
+      const overview = await connectors.getGatewayOverview();
+      res.json({ ok: true, result, overview });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/gateway/bridge-mcp", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      engineId?: AcpEngineId;
+      mcpName?: string;
+      skipVerify?: boolean;
+    };
+    if (!body.engineId || !body.mcpName) {
+      res.status(400).json({ ok: false, error: "engineId et mcpName requis." });
+      return;
+    }
+    try {
+      const bridged = await connectors.bridgeGatewayMcp({
+        engineId: body.engineId,
+        mcpName: body.mcpName,
+        skipVerify: Boolean(body.skipVerify),
+      });
+      const overview = await connectors.getGatewayOverview();
+      res.json({ ok: true, bridged, overview });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/gateway/bridged-stdio/:id", requireAuth, async (req, res) => {
+    const id = decodeURIComponent(paramStr(req.params.id)).trim();
+    const removed = connectors.removeBridgedStdio(id);
+    if (!removed) {
+      res.status(404).json({ ok: false, error: "Connecteur partagé introuvable." });
+      return;
+    }
+    const overview = await connectors.getGatewayOverview();
+    res.json({ ok: true, overview });
+  });
+
+  app.post("/api/gateway/auth-relay", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      service?: string;
+      url?: string;
+      userCode?: string;
+      mode?: "auto" | "mobile_oauth" | "device_code" | "vm_browser";
+      threadId?: string;
+    };
+    try {
+      const result = await connectors.relayExternalAuth({
+        service: body.service || "Service",
+        url: body.url,
+        userCode: body.userCode,
+        mode: body.mode,
+        threadId: body.threadId,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/gateway/delegate", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as {
+      targetEngine?: AcpEngineId;
+      task?: string;
+      context?: string;
+      threadId?: string;
+    };
+    if (!body.targetEngine || !VALID_ENGINE_IDS.has(body.targetEngine) || !body.task?.trim()) {
+      res.status(400).json({ ok: false, error: "targetEngine valide et task requis." });
+      return;
+    }
+    try {
+      const result = await multiAcpRouter.delegate({
+        targetEngine: body.targetEngine,
+        task: body.task,
+        context: body.context,
+        threadId: body.threadId || "main",
+        activeEngineId,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post("/api/connectors/google/start", requireAuth, (req, res) => {
     const body = (req.body || {}) as { clientId?: string; clientSecret?: string };
     const publicVmUrl = resolveEffectivePublicUrl(req);
@@ -3151,6 +3390,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       channels.stop();
       vault.close();
       scheduler.stop();
+      multiAcpRouter.closeAll();
       acp.close();
       wss.close();
       browserProxy.close();

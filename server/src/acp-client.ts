@@ -101,6 +101,12 @@ export function buildHumanToolSummary(name: string, url?: string, status?: strin
   if (n.includes("artifact_publish")) return "Préparation d'un fichier téléchargeable";
   if (n.includes("ui_show_image")) return "Préparation d'un visuel";
   if (n.includes("ui_show_card")) return "Mise en forme visuelle";
+  if (n.includes("gateway_connectors_list")) return "Inventaire de tes connecteurs & agents";
+  if (n.includes("gateway_connect_mcp_oauth")) return "Préparation de la connexion OAuth";
+  if (n.includes("gateway_plugin_manage")) return "Gestion d'un plugin d'agent";
+  if (n.includes("gateway_bridge_mcp")) return "Partage d'un connecteur entre agents";
+  if (n.includes("gateway_auth_relay")) return "Relais d'authentification sécurisé";
+  if (n.includes("acp_delegate")) return "Délégation vers un autre moteur ACP";
   if (n.includes("vault_") || n.includes("gpm_")) return "Accès sécurisé au coffre-fort";
   if (n.includes("ask_user_choice")) return "En attente de ton choix";
   if (n.startsWith("mcp_")) {
@@ -206,6 +212,12 @@ export class AcpClient {
       requestTimeoutMs?: number;
       getActiveEngineId?: () => string;
       getActiveConnectorsSummary?: () => string;
+      getExtraMcpServers?: () => Array<{
+        name: string;
+        command: string;
+        args: string[];
+        env: Array<{ name: string; value: string }>;
+      }>;
       onActivity?: () => void;
     }
   ) {}
@@ -278,8 +290,9 @@ export class AcpClient {
   private getAcpMcpServers(): Array<{ name: string; command: string; args: string[]; env: Array<{ name: string; value: string }> }> {
     const forcePass = process.env.RUZU_ACP_PASS_MCP_SERVERS === "true";
     const isAgy = /(?:^|[/\\])agy(?:\.exe)?$/i.test(this.command);
+    const extra = this.opts.getExtraMcpServers?.() ?? [];
     if (isAgy && !forcePass) {
-      return [];
+      return extra;
     }
     const cdpTarget = process.env.CDP_TARGET || "http://browser:9223";
     const hubPort = process.env.AGY_HUB_PORT || "8787";
@@ -288,6 +301,7 @@ export class AcpClient {
       { name: "cua-driver", command: "/home/node/.local/bin/cua-driver", args: ["mcp", "--socket", "/run/cua/cua-driver.sock"], env: [] },
       { name: "vault", command: "node", args: ["/app/dist/vault-mcp.js"], env: [{ name: "AGY_HUB_PORT", value: hubPort }] },
       { name: "connectors", command: "node", args: ["/app/dist/connectors-mcp.js"], env: [{ name: "AGY_HUB_PORT", value: hubPort }] },
+      ...extra,
     ];
   }
 

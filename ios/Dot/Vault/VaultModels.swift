@@ -179,9 +179,10 @@ public struct RemoteMcpPreset: Codable, Equatable, Identifiable, Sendable {
     public let defaultUrl: String
     public let authHint: String
     public let docsUrl: String?
+    public let supportsOAuth: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, defaultUrl, authHint, docsUrl
+        case id, name, description, defaultUrl, authHint, docsUrl, supportsOAuth
     }
 
     public init(
@@ -190,7 +191,8 @@ public struct RemoteMcpPreset: Codable, Equatable, Identifiable, Sendable {
         description: String,
         defaultUrl: String,
         authHint: String,
-        docsUrl: String? = nil
+        docsUrl: String? = nil,
+        supportsOAuth: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -198,6 +200,7 @@ public struct RemoteMcpPreset: Codable, Equatable, Identifiable, Sendable {
         self.defaultUrl = defaultUrl
         self.authHint = authHint
         self.docsUrl = docsUrl
+        self.supportsOAuth = supportsOAuth
     }
 
     public init(from decoder: Decoder) throws {
@@ -208,7 +211,79 @@ public struct RemoteMcpPreset: Codable, Equatable, Identifiable, Sendable {
         self.defaultUrl = try c.decodeIfPresent(String.self, forKey: .defaultUrl) ?? ""
         self.authHint = try c.decodeIfPresent(String.self, forKey: .authHint) ?? ""
         self.docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
+        self.supportsOAuth = try c.decodeIfPresent(Bool.self, forKey: .supportsOAuth)
     }
+}
+
+public struct McpOAuthStartRequest: Encodable, Sendable {
+    public let preset: String?
+    public let name: String?
+    public let url: String?
+    public let autonomy: String
+
+    public init(preset: String? = nil, name: String? = nil, url: String? = nil, autonomy: String = "ask_before_write") {
+        self.preset = preset
+        self.name = name
+        self.url = url
+        self.autonomy = autonomy
+    }
+}
+
+public struct McpOAuthStartResponse: Codable, Sendable {
+    public let ok: Bool?
+    public let authorizeUrl: String
+    public let state: String?
+    public let mode: String?
+    public let displayName: String?
+    public let error: String?
+}
+
+public struct EnginePluginEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(engineId):\(name)" }
+    public let engineId: String
+    public let name: String
+    public let enabled: Bool
+    public let version: String?
+}
+
+public struct EngineMcpEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(engineId):\(name)" }
+    public let engineId: String
+    public let name: String
+    public let transport: String
+    public let url: String?
+    public let command: String?
+    public let alreadyShared: Bool
+}
+
+public struct EngineGatewayInventory: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { engineId }
+    public let engineId: String
+    public let engineName: String
+    public let installed: Bool
+    public let active: Bool
+    public let plugins: [EnginePluginEntry]
+    public let mcpServers: [EngineMcpEntry]
+}
+
+public struct BridgedStdioRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let sourceEngine: String
+    public let command: String
+}
+
+public struct GatewayOverviewResponse: Codable, Equatable, Sendable {
+    public let ok: Bool?
+    public let activeEngineId: String
+    public let engines: [EngineGatewayInventory]
+    public let bridgedStdio: [BridgedStdioRecord]
+}
+
+public struct GatewayActionResponse: Codable, Sendable {
+    public let ok: Bool?
+    public let overview: GatewayOverviewResponse?
+    public let error: String?
 }
 
 public struct ConnectorsListResponse: Codable, Equatable, Sendable {

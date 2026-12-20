@@ -113,7 +113,7 @@ describe("Sovereign Diagnostics & Dogfooding v1.5.1", () => {
     const healthRes = await fetch(`${base}/api/health`, { headers });
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as { serverVersion?: string };
-    expect(health.serverVersion).toBe("1.6.1");
+    expect(health.serverVersion).toBe("1.7.0");
 
     // 2. Trigger HTTP 404 to verify HTTP error recording
     const notFoundRes = await fetch(`${base}/api/threads/nonexistent_thread_42`, {

@@ -446,6 +446,30 @@ public final class HubClient: @unchecked Sendable {
         return try await requestJson("/api/connectors/remote-mcp/\(encoded)/refresh", method: "POST", body: Data("{}".utf8))
     }
 
+    public func startMcpOAuth(_ request: McpOAuthStartRequest) async throws -> McpOAuthStartResponse {
+        let body = try JSONEncoder().encode(request)
+        return try await requestJson("/api/connectors/mcp-oauth/start", method: "POST", body: body)
+    }
+
+    public func exchangeMcpOAuth(state: String, code: String) async throws -> ConnectorMutationResponse {
+        let body = try JSONEncoder().encode(GoogleOAuthExchangeRequest(state: state, code: code))
+        return try await requestJson("/api/connectors/mcp-oauth/exchange", method: "POST", body: body)
+    }
+
+    public func getGatewayOverview() async throws -> GatewayOverviewResponse {
+        try await requestJson("/api/gateway/overview", method: "GET")
+    }
+
+    public func bridgeEngineMcp(engineId: String, mcpName: String) async throws -> GatewayActionResponse {
+        let body = try JSONSerialization.data(withJSONObject: ["engineId": engineId, "mcpName": mcpName])
+        return try await requestJson("/api/gateway/bridge-mcp", method: "POST", body: body)
+    }
+
+    public func removeBridgedStdio(id: String) async throws -> GatewayActionResponse {
+        let encoded = encodePathSegment(id)
+        return try await requestJson("/api/gateway/bridged-stdio/\(encoded)", method: "DELETE")
+    }
+
     // MARK: - Artifacts & Files
 
     public func getArtifacts(threadId: String? = nil) async throws -> [ArtifactRecord] {

@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "1.6.1"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: "13"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
 
@@ -35,8 +35,8 @@ targets:
         DEVELOPMENT_ASSET_PATHS: ""
         SUPPORTS_MACCATALYST: "NO"
         GENERATE_INFOPLIST_FILE: "NO"
-        MARKETING_VERSION: "1.6.1"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
 
   RuzuShareExtension:
     type: app-extension
@@ -51,8 +51,8 @@ targets:
         INFOPLIST_FILE: RuzuShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: RuzuShareExtension/RuzuShareExtension.entitlements
         GENERATE_INFOPLIST_FILE: "NO"
-        MARKETING_VERSION: "1.6.1"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
         APPLICATION_EXTENSION_API_ONLY: "YES"
         SKIP_INSTALL: "YES"
         SUPPORTS_MACCATALYST: "NO"
@@ -73,8 +73,8 @@ targets:
         INFOPLIST_FILE: RuzuWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: RuzuWidget/RuzuWidget.entitlements
         GENERATE_INFOPLIST_FILE: "NO"
-        MARKETING_VERSION: "1.6.1"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
         APPLICATION_EXTENSION_API_ONLY: "YES"
         SKIP_INSTALL: "YES"
         SUPPORTS_MACCATALYST: "NO"
@@ -90,8 +90,8 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"
-        MARKETING_VERSION: "1.6.1"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
 
 schemes:
   Dot:

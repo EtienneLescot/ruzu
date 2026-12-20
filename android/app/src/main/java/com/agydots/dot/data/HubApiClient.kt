@@ -1,6 +1,7 @@
 package com.agydots.dot.data
 
 import com.agydots.dot.vault.ActivateGpmResponse
+import com.agydots.dot.vault.BridgeMcpRequest
 import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectionsResponse
 import com.agydots.dot.vault.ConnectorMutationResponse
@@ -8,12 +9,16 @@ import com.agydots.dot.vault.ConnectorPatchRequest
 import com.agydots.dot.vault.ConnectorsListResponse
 import com.agydots.dot.vault.DisconnectSiteResponse
 import com.agydots.dot.vault.EmailImapConfigRequest
+import com.agydots.dot.vault.GatewayActionResponse
+import com.agydots.dot.vault.GatewayOverviewResponse
 import com.agydots.dot.vault.GoogleOAuthExchangeRequest
 import com.agydots.dot.vault.GoogleOAuthStartRequest
 import com.agydots.dot.vault.GoogleOAuthStartResponse
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.GpmExtensionPatchRequest
 import com.agydots.dot.vault.GpmExtensionResponse
+import com.agydots.dot.vault.McpOAuthStartRequest
+import com.agydots.dot.vault.McpOAuthStartResponse
 import com.agydots.dot.vault.RemoteMcpConfigRequest
 import com.agydots.dot.vault.SingleApprovalResponse
 import com.agydots.dot.vault.StartAgentConnectionResponse
@@ -661,6 +666,32 @@ class HubApiClient {
                 .post("{}".toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         )
+    }
+
+    suspend fun startMcpOAuth(request: McpOAuthStartRequest): McpOAuthStartResponse {
+        val body = hubJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/mcp-oauth/start").post(body).build())
+    }
+
+    suspend fun exchangeMcpOAuth(state: String, code: String): ConnectorMutationResponse {
+        val body = hubJson.encodeToString(
+            GoogleOAuthExchangeRequest(state = state.trim(), code = code.trim())
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/connectors/mcp-oauth/exchange").post(body).build())
+    }
+
+    suspend fun getGatewayOverview(): GatewayOverviewResponse =
+        executeJson(requestBuilder("/api/gateway/overview").get().build())
+
+    suspend fun bridgeEngineMcp(engineId: String, mcpName: String): GatewayActionResponse {
+        val body = hubJson.encodeToString(BridgeMcpRequest(engineId = engineId, mcpName = mcpName))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/gateway/bridge-mcp").post(body).build())
+    }
+
+    suspend fun removeBridgedStdio(id: String): GatewayActionResponse {
+        val encoded = encodeQueryComponent(id.trim())
+        return executeJson(requestBuilder("/api/gateway/bridged-stdio/$encoded").delete().build())
     }
 
     // ---- Artifacts & Files ----

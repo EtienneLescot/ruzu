@@ -47,6 +47,7 @@ export default {
         service: "ruzu-auth-relay",
         zeroStorage: true,
         googleConfigured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+        mcpCallbackEnabled: true,
       });
     }
 
@@ -98,6 +99,33 @@ export default {
         "Ruzu · Retour vers l'application",
         "Autorisation reçue",
         "Ruzu transmet maintenant le code directement à ta VM (auth.ruzu.me ne stocke aucun jeton).",
+        deepLink,
+        "Ouvrir Ruzu",
+        deepLink
+      );
+    }
+
+    // Stateless MCP OAuth 2.1 callback relay (for private/Tailscale VMs without public HTTPS)
+    if (request.method === "GET" && url.pathname === "/mcp/callback") {
+      const code = url.searchParams.get("code")?.trim() || "";
+      const state = url.searchParams.get("state")?.trim() || "";
+      const err = url.searchParams.get("error")?.trim() || "";
+      const errDesc = url.searchParams.get("error_description")?.trim() || "";
+      if (err || !code || !state) {
+        const deepLink = `ruzu://oauth-callback?provider=mcp&status=error&error=${encodeURIComponent(err || "cancelled")}`;
+        return htmlPage(
+          "Ruzu · Connexion MCP annulée",
+          "Connexion annulée",
+          errDesc || "Aucune autorisation n'a été enregistrée.",
+          deepLink,
+          "Retourner dans Ruzu"
+        );
+      }
+      const deepLink = `ruzu://oauth-callback?provider=mcp&code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`;
+      return htmlPage(
+        "Ruzu · Retour vers l'application",
+        "Connecteur autorisé",
+        "Ruzu transmet maintenant le code d'autorisation directement à ta VM (auth.ruzu.me ne stocke aucun jeton).",
         deepLink,
         "Ouvrir Ruzu",
         deepLink

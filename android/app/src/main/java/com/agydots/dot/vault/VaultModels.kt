@@ -141,7 +141,8 @@ data class RemoteMcpPreset(
     val description: String = "",
     val defaultUrl: String = "",
     val authHint: String = "",
-    val docsUrl: String? = null
+    val docsUrl: String? = null,
+    val supportsOAuth: Boolean = false
 )
 
 @Serializable
@@ -206,6 +207,89 @@ data class GoogleOAuthStartResponse(
 data class GoogleOAuthExchangeRequest(
     val state: String,
     val code: String
+)
+
+@Serializable
+data class McpOAuthStartRequest(
+    val preset: String? = null,
+    val name: String? = null,
+    val url: String? = null,
+    val autonomy: String = "ask_before_write"
+)
+
+@Serializable
+data class McpOAuthStartResponse(
+    val ok: Boolean = true,
+    val authorizeUrl: String = "",
+    val state: String = "",
+    val mode: String = "direct_vm",
+    val displayName: String = "",
+    val mcpUrl: String = "",
+    val error: String? = null
+)
+
+@Serializable
+data class EnginePluginEntry(
+    val engineId: String = "",
+    val name: String = "",
+    val enabled: Boolean = true,
+    val version: String? = null,
+    val description: String? = null
+)
+
+@Serializable
+data class EngineMcpEntry(
+    val engineId: String = "",
+    val name: String = "",
+    val transport: String = "http",
+    val url: String? = null,
+    val command: String? = null,
+    val bridgeable: Boolean = true,
+    val alreadyShared: Boolean = false,
+    val sharedConnectorId: String? = null
+)
+
+@Serializable
+data class EngineGatewayInventory(
+    val engineId: String = "",
+    val engineName: String = "",
+    val installed: Boolean = false,
+    val active: Boolean = false,
+    val hasCredentials: Boolean = false,
+    val supportsPluginCli: Boolean = false,
+    val plugins: List<EnginePluginEntry> = emptyList(),
+    val mcpServers: List<EngineMcpEntry> = emptyList()
+)
+
+@Serializable
+data class BridgedStdioRecord(
+    val id: String = "",
+    val name: String = "",
+    val sourceEngine: String = "",
+    val command: String = "",
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class GatewayOverviewResponse(
+    val ok: Boolean = true,
+    val activeEngineId: String = "agy",
+    val engines: List<EngineGatewayInventory> = emptyList(),
+    val bridgedStdio: List<BridgedStdioRecord> = emptyList(),
+    val multiAcpActiveWorkers: List<String> = emptyList()
+)
+
+@Serializable
+data class BridgeMcpRequest(
+    val engineId: String,
+    val mcpName: String
+)
+
+@Serializable
+data class GatewayActionResponse(
+    val ok: Boolean = true,
+    val overview: GatewayOverviewResponse? = null,
+    val error: String? = null
 )
 
 @Serializable

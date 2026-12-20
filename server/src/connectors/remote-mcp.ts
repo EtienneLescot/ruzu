@@ -9,6 +9,7 @@ export interface RemoteMcpPreset {
   defaultUrl: string;
   authHint: string;
   docsUrl: string;
+  supportsOAuth?: boolean;
 }
 
 export const REMOTE_MCP_PRESETS: RemoteMcpPreset[] = [
@@ -17,32 +18,90 @@ export const REMOTE_MCP_PRESETS: RemoteMcpPreset[] = [
     name: "Notion",
     description: "Pages, bases de données et notes Notion",
     defaultUrl: "https://mcp.notion.com/mcp",
-    authHint: "Token d'intégration Notion (Bearer)",
+    authHint: "Connexion OAuth 1-clic ou Token Notion",
     docsUrl: "https://developers.notion.com/docs/mcp",
-  },
-  {
-    id: "github",
-    name: "GitHub",
-    description: "Dépôts, issues, pull requests et code GitHub",
-    defaultUrl: "https://api.githubcopilot.com/mcp/",
-    authHint: "Personal Access Token GitHub (ghp_...)",
-    docsUrl: "https://github.com/github/github-mcp-server",
+    supportsOAuth: true,
   },
   {
     id: "linear",
     name: "Linear",
     description: "Tickets, cycles et projets Linear",
     defaultUrl: "https://mcp.linear.app/mcp",
-    authHint: "Clé API Linear (lin_api_...)",
+    authHint: "Connexion OAuth 1-clic ou clé API Linear",
     docsUrl: "https://linear.app/docs/mcp",
+    supportsOAuth: true,
+  },
+  {
+    id: "figma",
+    name: "Figma",
+    description: "Maquettes, composants et design systems Figma",
+    defaultUrl: "https://mcp.figma.com/mcp",
+    authHint: "Connexion OAuth 1-clic Figma",
+    docsUrl: "https://developers.figma.com/docs/figma-mcp-server/",
+    supportsOAuth: true,
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    description: "Dépôts, issues, pull requests et code GitHub",
+    defaultUrl: "https://api.githubcopilot.com/mcp/",
+    authHint: "OAuth GitHub ou Personal Access Token (ghp_...)",
+    docsUrl: "https://github.com/github/github-mcp-server",
+    supportsOAuth: true,
   },
   {
     id: "slack",
     name: "Slack",
     description: "Messages, canaux et recherche Slack",
     defaultUrl: "https://mcp.slack.com/mcp",
-    authHint: "Token Bot ou Utilisateur Slack (xoxb-...)",
+    authHint: "Connexion OAuth 1-clic ou Token Slack",
     docsUrl: "https://api.slack.com/",
+    supportsOAuth: true,
+  },
+  {
+    id: "canva",
+    name: "Canva",
+    description: "Designs, présentations et exports Canva",
+    defaultUrl: "https://mcp.canva.com/mcp",
+    authHint: "Connexion OAuth 1-clic Canva",
+    docsUrl: "https://www.canva.dev/",
+    supportsOAuth: true,
+  },
+  {
+    id: "stripe",
+    name: "Stripe",
+    description: "Clients, factures, abonnements et paiements Stripe",
+    defaultUrl: "https://mcp.stripe.com/",
+    authHint: "Connexion OAuth 1-clic ou clé restreinte Stripe",
+    docsUrl: "https://docs.stripe.com/mcp",
+    supportsOAuth: true,
+  },
+  {
+    id: "vercel",
+    name: "Vercel",
+    description: "Déploiements, projets et logs Vercel",
+    defaultUrl: "https://mcp.vercel.com/",
+    authHint: "Connexion OAuth 1-clic Vercel",
+    docsUrl: "https://vercel.com/docs/mcp",
+    supportsOAuth: true,
+  },
+  {
+    id: "supabase",
+    name: "Supabase",
+    description: "Bases Postgres, tables et projets Supabase",
+    defaultUrl: "https://mcp.supabase.com/mcp",
+    authHint: "Connexion OAuth 1-clic Supabase",
+    docsUrl: "https://supabase.com/docs/guides/getting-started/mcp",
+    supportsOAuth: true,
+  },
+  {
+    id: "cloudflare",
+    name: "Cloudflare",
+    description: "Workers, DNS, D1, R2 et observabilité Cloudflare",
+    defaultUrl: "https://bindings.mcp.cloudflare.com/mcp",
+    authHint: "Connexion OAuth 1-clic Cloudflare",
+    docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/",
+    supportsOAuth: true,
   },
   {
     id: "zapier",
@@ -51,14 +110,16 @@ export const REMOTE_MCP_PRESETS: RemoteMcpPreset[] = [
     defaultUrl: "https://mcp.zapier.com/api/mcp/mcp",
     authHint: "Clé ou URL secrète Zapier MCP",
     docsUrl: "https://zapier.com/mcp",
+    supportsOAuth: false,
   },
   {
     id: "custom",
     name: "Serveur MCP personnalisé",
-    description: "Tout serveur MCP distant compatible Streamable HTTP (JSON-RPC 2.0)",
+    description: "Tout serveur MCP distant compatible Streamable HTTP (OAuth 2.1 ou Bearer)",
     defaultUrl: "",
-    authHint: "Token Bearer ou en-tête personnalisé (optionnel)",
+    authHint: "OAuth 2.1 auto-découvert ou Token Bearer",
     docsUrl: "https://modelcontextprotocol.io/",
+    supportsOAuth: true,
   },
 ];
 
@@ -78,12 +139,22 @@ export interface RemoteMcpToolDefinition {
 export interface RemoteMcpConfig {
   url: string;
   headerName?: string;
+  authType?: "none" | "bearer" | "oauth";
   tools: RemoteMcpToolDefinition[];
 }
 
 export interface RemoteMcpSecrets {
   authToken?: string;
   headerName?: string;
+  authType?: "bearer" | "oauth";
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  tokenEndpoint?: string;
+  clientId?: string;
+  clientSecret?: string;
+  scope?: string;
+  resourceUrl?: string;
 }
 
 export interface RemoteMcpClientOptions {

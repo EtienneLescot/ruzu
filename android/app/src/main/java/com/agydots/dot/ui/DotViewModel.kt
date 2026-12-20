@@ -60,8 +60,10 @@ import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.EmailImapConfigRequest
 import com.agydots.dot.vault.EmailPreset
+import com.agydots.dot.vault.GatewayOverviewResponse
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.GpmExtensionPatchRequest
+import com.agydots.dot.vault.McpOAuthStartRequest
 import com.agydots.dot.vault.RemoteMcpConfigRequest
 import com.agydots.dot.vault.RemoteMcpPreset
 import com.agydots.dot.vault.VaultApprovalRequest
@@ -141,6 +143,7 @@ data class DotUiState(
     val connectors: List<ConnectorView> = emptyList(),
     val emailPresets: List<EmailPreset> = emptyList(),
     val remoteMcpPresets: List<RemoteMcpPreset> = emptyList(),
+    val gatewayOverview: GatewayOverviewResponse? = null,
     val isBusyConnector: Boolean = false,
     val externalChannels: List<ExternalChannelView> = emptyList(),
     val isBusyChannel: Boolean = false,
@@ -642,6 +645,113 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+            runCatching { apiClient.getGatewayOverview() }
+                .onSuccess { ov ->
+                    _uiState.update { it.copy(gatewayOverview = ov) }
+                }
+        }
+    }
+
+    fun startMcpOAuth(
+        preset: String?,
+        name: String?,
+        url: String?,
+        autonomy: String = "ask_before_write"
+    ) {
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update {
+                it.copy(extensionStatusMessage = "OAuth 2.1 MCP disponible dès que tu connectes ta VM Ruzu.")
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = "Découverte OAuth 2.1…") }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.startMcpOAuth(
+                    McpOAuthStartRequest(
+                        preset = preset?.takeIf { it.isNotBlank() && it != "custom" },
+                        name = name?.trim()?.ifEmpty { null },
+                        url = url?.trim()?.ifEmpty { null },
+                        autonomy = autonomy
+                    )
+                )
+            }.onSuccess { resp ->
+                if (resp.authorizeUrl.isBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = resp.error ?: "URL OAuth MCP indisponible."
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = "Autorisation ${resp.displayName} ouverte…",
+                            pendingOAuthLaunchUrl = resp.authorizeUrl
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                reportClientError("mcp_oauth_start", err.message ?: "startMcpOAuth failed")
+                _uiState.update {
+                    it.copy(
+                        isBusyConnector = false,
+                        extensionStatusMessage = err.message ?: "Ce serveur MCP nécessite peut-être une clé API."
+                    )
+                }
+            }
+        }
+    }
+
+    fun bridgeEngineMcp(engineId: String, mcpName: String) {
+        if (!canCallLiveHub()) return
+        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = "Partage de $mcpName vers tous les agents…") }
+        viewModelScope.launch {
+            runCatching { apiClient.bridgeEngineMcp(engineId, mcpName) }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            gatewayOverview = resp.overview ?: it.gatewayOverview,
+                            extensionStatusMessage = "$mcpName partagé sur tous tes moteurs ACP."
+                        )
+                    }
+                    refreshConnectors()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = err.message ?: "Impossible de partager $mcpName."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun removeBridgedStdio(id: String) {
+        if (!canCallLiveHub()) return
+        _uiState.update { it.copy(isBusyConnector = true) }
+        viewModelScope.launch {
+            runCatching { apiClient.removeBridgedStdio(id) }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            gatewayOverview = resp.overview ?: it.gatewayOverview,
+                            extensionStatusMessage = "Connecteur partagé retiré."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusyConnector = false,
+                            extensionStatusMessage = err.message ?: "Impossible de retirer le connecteur."
+                        )
+                    }
+                }
         }
     }
 
@@ -703,6 +813,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleOAuthCallbackUri(uri: Uri) {
         handleOAuthCallback(
+            provider = uri.getQueryParameter("provider")?.trim().orEmpty().ifEmpty { "google" },
             status = uri.getQueryParameter("status")?.trim().orEmpty(),
             code = uri.getQueryParameter("code")?.trim().orEmpty(),
             state = uri.getQueryParameter("state")?.trim().orEmpty(),
@@ -714,8 +825,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         status: String,
         code: String,
         state: String,
-        oauthError: String
+        oauthError: String,
+        provider: String = "google"
     ) {
+        val isMcp = provider.equals("mcp", ignoreCase = true)
+        val serviceLabel = if (isMcp) "Connecteur MCP" else "Google Workspace"
 
         if (status == "error" || oauthError.isNotEmpty()) {
             _uiState.update {
@@ -724,7 +838,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
                     settingsInitialTab = 1,
-                    extensionStatusMessage = "Connexion Google annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
+                    extensionStatusMessage = "Connexion $serviceLabel annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
                 )
             }
             return
@@ -737,7 +851,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
                     settingsInitialTab = 1,
-                    extensionStatusMessage = "Google Workspace connecté directement sur ta VM."
+                    extensionStatusMessage = if (isMcp) {
+                        "Connecteur MCP connecté et partagé sur tous tes moteurs ACP."
+                    } else {
+                        "Google Workspace connecté directement sur ta VM."
+                    }
                 )
             }
             refreshConnectors()
@@ -755,15 +873,26 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             viewModelScope.launch {
-                runCatching { apiClient.exchangeGoogleConnectorOAuth(state, code) }
+                runCatching {
+                    if (isMcp) {
+                        apiClient.exchangeMcpOAuth(state, code)
+                    } else {
+                        apiClient.exchangeGoogleConnectorOAuth(state, code)
+                    }
+                }
                     .onSuccess { resp ->
                         _uiState.update {
                             it.copy(
                                 isBusyConnector = false,
                                 connectors = resp.connectors.ifEmpty { it.connectors },
-                                extensionStatusMessage = "Google Workspace connecté · jetons chiffrés sur ta VM."
+                                extensionStatusMessage = if (isMcp) {
+                                    "${resp.connector?.displayName ?: "Serveur MCP"} connecté · partagé sur tous les agents ACP."
+                                } else {
+                                    "Google Workspace connecté · jetons chiffrés sur ta VM."
+                                }
                             )
                         }
+                        refreshConnectors()
                     }
                     .onFailure { err ->
                         _uiState.update {
@@ -2759,7 +2888,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     status = destination.status,
                     code = destination.code,
                     state = destination.state,
-                    oauthError = destination.error
+                    oauthError = destination.error,
+                    provider = destination.provider
                 )
                 return
             }
@@ -2805,7 +2935,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 status = destination.status,
                 code = destination.code,
                 state = destination.state,
-                oauthError = destination.error
+                oauthError = destination.error,
+                provider = destination.provider
             )
             is RuzuDestination.Thread -> selectThread(destination.threadId)
             is RuzuDestination.Threads -> setThreadsOpen(true, openCreateGoal = destination.openCreateGoal)

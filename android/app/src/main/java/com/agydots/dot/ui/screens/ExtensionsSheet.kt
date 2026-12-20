@@ -90,17 +90,19 @@ import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.EmailImapConfigRequest
 import com.agydots.dot.vault.EmailPreset
+import com.agydots.dot.vault.GatewayOverviewResponse
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.RemoteMcpConfigRequest
 import com.agydots.dot.vault.RemoteMcpPreset
 
 private val FALLBACK_REMOTE_MCP_PRESETS = listOf(
-    RemoteMcpPreset("notion", "Notion", "Pages et bases Notion", "https://mcp.notion.com/mcp", "Jeton d'intégration Notion"),
-    RemoteMcpPreset("github", "GitHub", "Issues, PR et dépôts", "https://api.githubcopilot.com/mcp/", "Personal Access Token GitHub"),
-    RemoteMcpPreset("linear", "Linear", "Tickets et feuilles de route", "https://mcp.linear.app/mcp", "Clé API Linear"),
-    RemoteMcpPreset("slack", "Slack", "Canaux et messages d'équipe", "https://mcp.slack.com/mcp", "Jeton Slack"),
-    RemoteMcpPreset("zapier", "Zapier", "Automatisations tierces", "https://mcp.zapier.com/api/mcp/mcp", "Clé MCP Zapier"),
-    RemoteMcpPreset("custom", "Personnalisé", "Tout serveur MCP HTTPS", "", "Jeton Bearer optionnel")
+    RemoteMcpPreset("notion", "Notion", "Pages et bases Notion", "https://mcp.notion.com/mcp", "OAuth 1-clic ou Token Notion", supportsOAuth = true),
+    RemoteMcpPreset("linear", "Linear", "Tickets et feuilles de route", "https://mcp.linear.app/mcp", "OAuth 1-clic ou clé API Linear", supportsOAuth = true),
+    RemoteMcpPreset("figma", "Figma", "Maquettes et design systems", "https://mcp.figma.com/mcp", "OAuth 1-clic Figma", supportsOAuth = true),
+    RemoteMcpPreset("github", "GitHub", "Issues, PR et dépôts", "https://api.githubcopilot.com/mcp/", "OAuth GitHub ou Token", supportsOAuth = true),
+    RemoteMcpPreset("slack", "Slack", "Canaux et messages d'équipe", "https://mcp.slack.com/mcp", "OAuth 1-clic ou Token Slack", supportsOAuth = true),
+    RemoteMcpPreset("zapier", "Zapier", "Automatisations tierces", "https://mcp.zapier.com/api/mcp/mcp", "Clé MCP Zapier", supportsOAuth = false),
+    RemoteMcpPreset("custom", "Personnalisé", "Tout serveur MCP HTTPS", "", "OAuth 2.1 ou Bearer", supportsOAuth = true)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -127,9 +129,13 @@ fun ExtensionsSheet(
     onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
     onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
     onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onStartMcpOAuth: (preset: String?, name: String?, url: String?, autonomy: String) -> Unit = { _, _, _, _ -> },
     onRefreshRemoteMcp: (id: String) -> Unit,
     onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
     onDisconnectConnector: (id: String) -> Unit,
+    gatewayOverview: GatewayOverviewResponse? = null,
+    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit = { _, _ -> },
+    onRemoveBridgedStdio: (id: String) -> Unit = {},
     onActivateGpm: () -> Unit,
     onToggleGpmAuthorized: (Boolean) -> Unit,
     onDisconnectSite: (domain: String) -> Unit
@@ -199,9 +205,13 @@ fun ExtensionsSheet(
                 onStartGoogleOAuth = onStartGoogleOAuth,
                 onConfigureEmailImap = onConfigureEmailImap,
                 onAddRemoteMcp = onAddRemoteMcp,
+                onStartMcpOAuth = onStartMcpOAuth,
                 onRefreshRemoteMcp = onRefreshRemoteMcp,
                 onUpdateConnector = onUpdateConnector,
                 onDisconnectConnector = onDisconnectConnector,
+                gatewayOverview = gatewayOverview,
+                onBridgeEngineMcp = onBridgeEngineMcp,
+                onRemoveBridgedStdio = onRemoveBridgedStdio,
                 onActivateGpm = onActivateGpm,
                 onToggleGpmAuthorized = onToggleGpmAuthorized,
                 onDisconnectSite = onDisconnectSite
@@ -234,9 +244,13 @@ fun ConnectorsAndVaultContent(
     onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
     onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
     onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onStartMcpOAuth: (preset: String?, name: String?, url: String?, autonomy: String) -> Unit = { _, _, _, _ -> },
     onRefreshRemoteMcp: (id: String) -> Unit,
     onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
     onDisconnectConnector: (id: String) -> Unit,
+    gatewayOverview: GatewayOverviewResponse? = null,
+    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit = { _, _ -> },
+    onRemoveBridgedStdio: (id: String) -> Unit = {},
     onActivateGpm: () -> Unit,
     onToggleGpmAuthorized: (Boolean) -> Unit,
     onDisconnectSite: (domain: String) -> Unit
@@ -351,17 +365,28 @@ fun ConnectorsAndVaultContent(
 
             HorizontalDivider(color = DotBorder)
 
-            // ---- Remote MCP Connectors Ecosystem ----
+            // ---- Remote MCP Connectors Ecosystem (Universal OAuth 2.1 + Bearer) ----
             RemoteMcpSection(
                 connectors = remoteMcpConnectors,
                 presets = effectiveMcpPresets,
                 isBusy = isBusyConnector,
                 onAddRemoteMcp = onAddRemoteMcp,
+                onStartMcpOAuth = onStartMcpOAuth,
                 onRefreshRemoteMcp = onRefreshRemoteMcp,
                 onToggleEnabled = { id, enabled -> onUpdateConnector(id, enabled, null) },
                 onSelectAutonomy = { id, autonomy -> onUpdateConnector(id, null, autonomy) },
                 onDisconnect = onDisconnectConnector
             )
+
+            if (gatewayOverview != null) {
+                HorizontalDivider(color = DotBorder)
+                AcpGatewayBridgeSection(
+                    overview = gatewayOverview,
+                    isBusy = isBusyConnector,
+                    onBridgeEngineMcp = onBridgeEngineMcp,
+                    onRemoveBridgedStdio = onRemoveBridgedStdio
+                )
+            }
 
             HorizontalDivider(color = DotBorder)
 
@@ -1065,6 +1090,7 @@ private fun RemoteMcpSection(
     presets: List<RemoteMcpPreset>,
     isBusy: Boolean,
     onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onStartMcpOAuth: (preset: String?, name: String?, url: String?, autonomy: String) -> Unit,
     onRefreshRemoteMcp: (id: String) -> Unit,
     onToggleEnabled: (id: String, enabled: Boolean) -> Unit,
     onSelectAutonomy: (id: String, autonomy: String) -> Unit,
@@ -1323,7 +1349,33 @@ private fun RemoteMcpSection(
                         serverName.trim().isNotEmpty() &&
                         serverUrl.trim().startsWith("https://", ignoreCase = true)
 
-                    Button(
+                    if (selectedPreset?.supportsOAuth != false) {
+                        Button(
+                            onClick = {
+                                if (canSubmit) {
+                                    onStartMcpOAuth(
+                                        selectedPresetId,
+                                        serverName.trim(),
+                                        serverUrl.trim(),
+                                        autonomy
+                                    )
+                                    showAddForm = false
+                                }
+                            },
+                            enabled = canSubmit,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RuzuTextHi,
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurface,
+                                disabledContentColor = DotTextMuted
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Connexion OAuth 2.1 (1-clic)", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    OutlinedButton(
                         onClick = {
                             if (canSubmit) {
                                 onAddRemoteMcp(
@@ -1339,10 +1391,9 @@ private fun RemoteMcpSection(
                             }
                         },
                         enabled = canSubmit,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DotEmerald,
-                            contentColor = RuzuOnInk,
-                            disabledContainerColor = DotSurface,
+                        border = BorderStroke(1.dp, DotBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = RuzuTextHi,
                             disabledContentColor = DotTextMuted
                         ),
                         modifier = Modifier.fillMaxWidth()
@@ -1351,11 +1402,163 @@ private fun RemoteMcpSection(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = RuzuOnInk
+                                color = RuzuTextHi
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text("Connecter le serveur MCP", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (authToken.isNotBlank()) "Connecter avec ce jeton API" else "Connecter en mode direct / clé API",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AcpGatewayBridgeSection(
+    overview: GatewayOverviewResponse,
+    isBusy: Boolean,
+    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit,
+    onRemoveBridgedStdio: (id: String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "Passerelle ACP & Plugins moteurs",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = DotTextMuted
+            )
+            Text(
+                "Partage tes connecteurs entre AGY, Claude, Codex et OpenCode · Routage Multi-ACP actif.",
+                style = MaterialTheme.typography.labelSmall,
+                color = DotTextMuted
+            )
+        }
+
+        if (overview.bridgedStdio.isNotEmpty()) {
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Connecteurs locaux partagés sur tous les agents",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DotEmerald
+                    )
+                    overview.bridgedStdio.forEach { b ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(b.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = DotText)
+                                Text("Source : ${b.sourceEngine}", style = MaterialTheme.typography.labelSmall, color = DotTextMuted)
+                            }
+                            TextButton(onClick = { onRemoveBridgedStdio(b.id) }, enabled = !isBusy) {
+                                Text("Retirer", color = RuzuAccent, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        overview.engines.filter { it.installed || it.plugins.isNotEmpty() || it.mcpServers.isNotEmpty() }.forEach { eng ->
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (eng.active) DotEmerald.copy(alpha = 0.5f) else DotBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            eng.engineName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Surface(
+                            color = if (eng.active) RuzuPositiveTint else DotSurface,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                if (eng.active) "Actif" else if (eng.installed) "Prêt (Multi-ACP)" else "Config détectée",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (eng.active) DotEmerald else DotTextMuted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (eng.plugins.isEmpty() && eng.mcpServers.isEmpty()) {
+                        Text(
+                            "Aucun plugin natif installé · demande directement dans le chat pour en installer.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextMuted
+                        )
+                    } else {
+                        if (eng.plugins.isNotEmpty()) {
+                            Text(
+                                "Plugins : ${eng.plugins.joinToString(", ") { it.name }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DotText
+                            )
+                        }
+                        eng.mcpServers.forEach { mcp ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        mcp.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = DotText
+                                    )
+                                    Text(
+                                        if (mcp.transport == "http") (mcp.url ?: "HTTP") else "Local (${mcp.command ?: "stdio"})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DotTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (mcp.alreadyShared) {
+                                    Text(
+                                        "Partagé ✓",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DotEmerald,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                } else {
+                                    TextButton(
+                                        onClick = { onBridgeEngineMcp(eng.engineId, mcp.name) },
+                                        enabled = !isBusy
+                                    ) {
+                                        Text("Partager", color = DotEmerald, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
