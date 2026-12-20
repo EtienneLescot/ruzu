@@ -227,7 +227,10 @@ data class ChatMessage(
 
 @Serializable
 data class MessagesResponse(
-    val messages: List<ChatMessage> = emptyList()
+    val messages: List<ChatMessage> = emptyList(),
+    val threadId: String = "main",
+    val hasMore: Boolean = false,
+    val nextBeforeId: Long? = null
 )
 
 @Serializable

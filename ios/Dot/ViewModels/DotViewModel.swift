@@ -13,6 +13,10 @@ public final class DotViewModel {
     public var wsState: WsConnectionState = .disconnected
     public var health: HealthResponse?
     public var messages: [ChatMessage] = []
+    public var hasLoadedMessages: Bool = false
+    public var hasMoreMessages: Bool = false
+    public var oldestLoadedMessageId: Int64?
+    public var isLoadingOlderMessages: Bool = false
     public var threads: [ThreadRecord] = []
     public var activeThreadId: String = "main"
     public var streamingRunId: String?
@@ -91,6 +95,8 @@ public final class DotViewModel {
     public var errorMessage: String?
 
     private let store = KeychainStore()
+    private let messageCache = LocalMessageCache()
+    private let messagesPageSize = 40
     private var demoMessagesByThread: [String: [ChatMessage]] = [:]
     private var pendingDestination: RuzuDestination?
     private var latestApnsToken: String?
@@ -144,6 +150,13 @@ public final class DotViewModel {
         if loaded.isDemoMode {
             applyDemoSeed()
         } else if loaded.isConfigured {
+            if let cached = messageCache.load(serverUrl: loaded.serverUrl, threadId: "main"),
+               !cached.messages.isEmpty {
+                self.messages = cached.messages
+                self.hasLoadedMessages = true
+                self.hasMoreMessages = cached.hasMore
+                self.oldestLoadedMessageId = cached.nextBeforeId ?? cached.messages.first?.id
+            }
             client.startWebSocket()
             Task { await refreshAll() }
         }
@@ -190,10 +203,35 @@ public final class DotViewModel {
         resetStreaming()
         if config.isDemoMode {
             messages = demoMessagesByThread[id] ?? []
+            hasLoadedMessages = true
+            hasMoreMessages = false
+            oldestLoadedMessageId = messages.first?.id
+            isLoadingOlderMessages = false
             return
         }
+        if id == "main",
+           let cached = messageCache.load(serverUrl: config.serverUrl, threadId: id),
+           !cached.messages.isEmpty {
+            messages = cached.messages
+            hasLoadedMessages = true
+            hasMoreMessages = cached.hasMore
+            oldestLoadedMessageId = cached.nextBeforeId ?? cached.messages.first?.id
+        } else {
+            messages = []
+            hasLoadedMessages = false
+            hasMoreMessages = false
+            oldestLoadedMessageId = nil
+        }
+        isLoadingOlderMessages = false
         do {
-            messages = try await client.getMessages(threadId: id)
+            let page = try await client.getMessagesPage(threadId: id, limit: messagesPageSize)
+            if activeThreadId == id {
+                messages = page.messages
+                hasLoadedMessages = true
+                hasMoreMessages = page.hasMore ?? false
+                oldestLoadedMessageId = page.nextBeforeId ?? page.messages.first?.id
+                persistActiveMainCache()
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -2047,13 +2085,107 @@ public final class DotViewModel {
         try? await client.rejectVaultApproval(id: approval.id)
     }
 
+    private func persistActiveMainCache() {
+        guard !config.isDemoMode, !config.serverUrl.isEmpty, activeThreadId == "main" else { return }
+        let url = config.serverUrl
+        let snapshot = messages
+        let hasMore = hasMoreMessages
+        let oldest = oldestLoadedMessageId
+        let cache = messageCache
+        Task.detached(priority: .utility) {
+            cache.save(
+                serverUrl: url,
+                threadId: "main",
+                messages: snapshot,
+                hasMore: hasMore,
+                nextBeforeId: oldest
+            )
+        }
+    }
+
+    private func mergeRecentMessagesPage(_ page: MessagesResponse) {
+        let incoming = page.messages
+        if incoming.isEmpty {
+            messages = []
+            hasLoadedMessages = true
+            hasMoreMessages = false
+            oldestLoadedMessageId = nil
+            return
+        }
+        if messages.isEmpty {
+            messages = incoming
+            hasLoadedMessages = true
+            hasMoreMessages = page.hasMore ?? false
+            oldestLoadedMessageId = page.nextBeforeId ?? incoming.first?.id
+            return
+        }
+        let oldestIncomingId = incoming[0].id
+        let overlaps = messages.contains(where: { $0.id >= oldestIncomingId })
+        if !overlaps {
+            messages = incoming
+            hasLoadedMessages = true
+            hasMoreMessages = page.hasMore ?? false
+            oldestLoadedMessageId = page.nextBeforeId ?? incoming.first?.id
+            return
+        }
+        let olderPreserved = messages.filter { $0.id < oldestIncomingId }
+        var seen = Set<Int64>()
+        var combined: [ChatMessage] = []
+        for m in olderPreserved + incoming {
+            if seen.insert(m.id).inserted {
+                combined.append(m)
+            }
+        }
+        combined.sort { $0.id < $1.id }
+        messages = combined
+        hasLoadedMessages = true
+        if !olderPreserved.isEmpty {
+            oldestLoadedMessageId = oldestLoadedMessageId ?? olderPreserved.first?.id
+        } else {
+            hasMoreMessages = page.hasMore ?? false
+            oldestLoadedMessageId = page.nextBeforeId ?? combined.first?.id
+        }
+    }
+
     public func refreshHealthAndMessages() async {
         guard !config.isDemoMode && config.isConfigured else { return }
+        let tid = activeThreadId
         do {
             health = try await client.getHealth()
-            messages = try await client.getMessages(threadId: activeThreadId)
+            let page = try await client.getMessagesPage(threadId: tid, limit: messagesPageSize)
+            if activeThreadId == tid {
+                mergeRecentMessagesPage(page)
+                persistActiveMainCache()
+            }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    public func loadOlderMessages() async {
+        guard !config.isDemoMode && config.isConfigured else { return }
+        guard !isLoadingOlderMessages && hasMoreMessages else { return }
+        guard let cursor = oldestLoadedMessageId ?? messages.first?.id else { return }
+        let tid = activeThreadId
+        isLoadingOlderMessages = true
+        defer { isLoadingOlderMessages = false }
+        do {
+            let page = try await client.getMessagesPage(threadId: tid, limit: messagesPageSize, beforeId: cursor)
+            guard activeThreadId == tid else { return }
+            var seen = Set<Int64>()
+            var combined: [ChatMessage] = []
+            for m in page.messages + messages {
+                if seen.insert(m.id).inserted {
+                    combined.append(m)
+                }
+            }
+            combined.sort { $0.id < $1.id }
+            messages = combined
+            let nextMore = (page.hasMore ?? false) && !page.messages.isEmpty
+            hasMoreMessages = nextMore
+            oldestLoadedMessageId = nextMore ? (page.nextBeforeId ?? combined.first?.id) : nil
+        } catch {
+            // Non-blocking: user can scroll up again to retry
         }
     }
 
@@ -2287,7 +2419,12 @@ public final class DotViewModel {
         let fresh = store.load()
         config = fresh
         client.config = fresh
+        messageCache.clear()
         messages = []
+        hasLoadedMessages = false
+        hasMoreMessages = false
+        oldestLoadedMessageId = nil
+        isLoadingOlderMessages = false
         threads = []
         activeThreadId = "main"
         demoMessagesByThread = [:]
@@ -2319,6 +2456,10 @@ public final class DotViewModel {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         wsState = .connected
         activeThreadId = "main"
+        hasLoadedMessages = true
+        hasMoreMessages = false
+        oldestLoadedMessageId = nil
+        isLoadingOlderMessages = false
         lastSpokenTriggerMessage = nil
         health = HealthResponse(
             ok: true,
@@ -2951,6 +3092,13 @@ public final class DotViewModel {
         do {
             try await client.resetThread(threadId: tid)
             messages = []
+            hasLoadedMessages = true
+            hasMoreMessages = false
+            oldestLoadedMessageId = nil
+            isLoadingOlderMessages = false
+            if tid == "main" {
+                messageCache.clear()
+            }
             isSettingsOpen = false
             await refreshThreads()
         } catch {
@@ -3224,6 +3372,13 @@ public final class DotViewModel {
         case let .threadReset(threadId):
             if threadId == activeThreadId {
                 messages = []
+                hasLoadedMessages = true
+                hasMoreMessages = false
+                oldestLoadedMessageId = nil
+                isLoadingOlderMessages = false
+                if threadId == "main" {
+                    messageCache.clear()
+                }
                 isSending = false
                 resetStreaming()
             }
@@ -3283,6 +3438,11 @@ public final class DotViewModel {
     private func appendUnique(_ message: ChatMessage) {
         if !messages.contains(where: { $0.id == message.id }) {
             messages.append(message)
+            hasLoadedMessages = true
+            if oldestLoadedMessageId == nil {
+                oldestLoadedMessageId = message.id
+            }
+            persistActiveMainCache()
         }
     }
 

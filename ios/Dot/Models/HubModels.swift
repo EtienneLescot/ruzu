@@ -297,6 +297,21 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
 
 public struct MessagesResponse: Codable, Sendable {
     public let messages: [ChatMessage]
+    public let threadId: String?
+    public let hasMore: Bool?
+    public let nextBeforeId: Int64?
+
+    public init(
+        messages: [ChatMessage],
+        threadId: String? = nil,
+        hasMore: Bool? = nil,
+        nextBeforeId: Int64? = nil
+    ) {
+        self.messages = messages
+        self.threadId = threadId
+        self.hasMore = hasMore
+        self.nextBeforeId = nextBeforeId
+    }
 }
 
 public struct SendMessageRequest: Codable, Sendable {

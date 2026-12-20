@@ -75,10 +75,19 @@ class HubApiClient {
         return executeJson(req)
     }
 
-    suspend fun getMessages(threadId: String = "main"): List<ChatMessage> {
-        val encoded = encodeQueryComponent(threadId.ifBlank { "main" })
-        val resp: MessagesResponse = executeJson(requestBuilder("/api/messages?threadId=$encoded").get().build())
-        return resp.messages
+    suspend fun getMessages(
+        threadId: String = "main",
+        limit: Int = 40,
+        beforeId: Long? = null
+    ): MessagesResponse {
+        val params = buildList {
+            add("threadId=${encodeQueryComponent(threadId.ifBlank { "main" })}")
+            add("limit=${limit.coerceIn(1, 200)}")
+            if (beforeId != null && beforeId > 0L) {
+                add("before=$beforeId")
+            }
+        }.joinToString("&")
+        return executeJson(requestBuilder("/api/messages?$params").get().build())
     }
 
     suspend fun searchMessagesCrossThread(

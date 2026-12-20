@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -70,6 +73,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -89,9 +93,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,7 +150,11 @@ import com.agydots.dot.ui.theme.RuzuTextHi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -172,11 +182,13 @@ fun ThreadScreen(
     onRevokeSentinelSession: (String) -> Unit = {},
     onFetchBrowserScreenshot: suspend () -> ByteArray? = { null },
     onFetchRichImageBytes: suspend (String) -> ByteArray? = { null },
+    onLoadOlderMessages: () -> Unit = {},
     onExitDemoToConnect: () -> Unit = {},
     onReportError: (String) -> Unit = {},
     onClearError: () -> Unit
 ) {
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -185,6 +197,9 @@ fun ThreadScreen(
         keyboardController?.hide()
         focusManager.clearFocus()
         onSend(text)
+        coroutineScope.launch {
+            runCatching { listState.scrollToItem(0) }
+        }
     }
 
     LaunchedEffect(state.errorMessage) {
@@ -200,10 +215,33 @@ fun ThreadScreen(
         }
     }
 
-    LaunchedEffect(state.messages.size, state.streamingText.length, state.isSending) {
-        val targetIndex = (state.messages.size + if (state.isSending) 1 else 0) - 1
-        if (targetIndex >= 0) {
-            runCatching { listState.animateScrollToItem(targetIndex) }
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 2 }
+    }
+
+    val shouldLoadOlder by remember(state.hasMoreMessages, state.isLoadingOlderMessages) {
+        derivedStateOf {
+            if (!state.hasMoreMessages || state.isLoadingOlderMessages) return@derivedStateOf false
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) return@derivedStateOf false
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisibleIndex >= (total - 6).coerceAtLeast(0)
+        }
+    }
+
+    LaunchedEffect(shouldLoadOlder) {
+        if (shouldLoadOlder) {
+            onLoadOlderMessages()
+        }
+    }
+
+    // With reverseLayout = true, index 0 is already anchored at the bottom on frame 0.
+    // Only snap to index 0 when a brand-new message arrives and the user is already near the bottom.
+    val latestMessageId = state.messages.lastOrNull()?.id
+    LaunchedEffect(latestMessageId, state.isSending) {
+        if (!showScrollToBottom && (latestMessageId != null || state.isSending)) {
+            runCatching { listState.scrollToItem(0) }
         }
     }
 
@@ -381,51 +419,203 @@ fun ThreadScreen(
                 )
             }
 
-            if (state.messages.isEmpty() && !state.isSending) {
-                EmptyStateWelcome(
-                    modifier = Modifier.fillMaxSize(),
-                    onStarterPrompt = sendAndDismissKeyboard
-                )
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    items(state.messages, key = { it.id }) { msg ->
-                        if (msg.role == "user") {
-                            UserMessageBubble(msg)
-                        } else {
-                            AssistantMessageCard(
-                                msg = msg,
-                                isSpeaking = speakingMessageId == msg.id,
-                                onToggleSpeak = { onToggleSpeakMessage(msg) },
-                                onOpenArtifact = onOpenArtifact,
-                                onFetchRichImageBytes = onFetchRichImageBytes,
-                                onOpenLiveBrowser = onOpenLiveBrowser
-                            )
-                        }
+            when {
+                state.messages.isEmpty() && !state.isSending && !state.hasLoadedMessages -> {
+                    // Calm initial sync placeholder: never flash empty-state suggestions while loading
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RuzuOrb(size = 38.dp, thinking = true, showSealBackground = false)
                     }
+                }
+                state.messages.isEmpty() && !state.isSending -> {
+                    EmptyStateWelcome(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        onStarterPrompt = sendAndDismissKeyboard
+                    )
+                }
+                else -> {
+                    val reversedMessages = remember(state.messages) { state.messages.asReversed() }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        LazyColumn(
+                            state = listState,
+                            reverseLayout = true,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)
+                        ) {
+                            if (state.isSending) {
+                                item(key = "streaming") {
+                                    StreamingCard(
+                                        text = state.streamingText,
+                                        thought = state.streamingThought,
+                                        activeTools = state.streamingTools,
+                                        richBlocks = state.streamingRichBlocks,
+                                        vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
+                                        onFetchBrowserScreenshot = onFetchBrowserScreenshot,
+                                        onFetchRichImageBytes = onFetchRichImageBytes,
+                                        onOpenLiveBrowser = onOpenLiveBrowser
+                                    )
+                                }
+                            }
 
-                    if (state.isSending) {
-                        item(key = "streaming") {
-                            StreamingCard(
-                                text = state.streamingText,
-                                thought = state.streamingThought,
-                                activeTools = state.streamingTools,
-                                richBlocks = state.streamingRichBlocks,
-                                vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
-                                onFetchBrowserScreenshot = onFetchBrowserScreenshot,
-                                onFetchRichImageBytes = onFetchRichImageBytes,
-                                onOpenLiveBrowser = onOpenLiveBrowser
-                            )
+                            itemsIndexed(
+                                items = reversedMessages,
+                                key = { _, msg -> msg.id }
+                            ) { revIdx, msg ->
+                                val chronIdx = state.messages.lastIndex - revIdx
+                                val prevMsg = state.messages.getOrNull(chronIdx - 1)
+                                val showDayHeader = msg.createdAt > 0L &&
+                                    (prevMsg == null || prevMsg.createdAt <= 0L || !isSameCalendarDay(prevMsg.createdAt, msg.createdAt))
+
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (showDayHeader) {
+                                        ConversationDaySeparator(timestampMs = msg.createdAt)
+                                        Spacer(Modifier.height(14.dp))
+                                    }
+                                    if (msg.role == "user") {
+                                        UserMessageBubble(msg)
+                                    } else {
+                                        AssistantMessageCard(
+                                            msg = msg,
+                                            isSpeaking = speakingMessageId == msg.id,
+                                            onToggleSpeak = { onToggleSpeakMessage(msg) },
+                                            onOpenArtifact = onOpenArtifact,
+                                            onFetchRichImageBytes = onFetchRichImageBytes,
+                                            onOpenLiveBrowser = onOpenLiveBrowser
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (state.isLoadingOlderMessages) {
+                                item(key = "older_loading") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = DotTextMuted
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Chargement des messages précédents…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DotTextMuted
+                                        )
+                                    }
+                                }
+                            } else if (!state.hasMoreMessages && state.messages.size >= 15) {
+                                item(key = "conversation_start") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "Début de la conversation",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DotTextMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showScrollToBottom,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = 12.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        runCatching { listState.animateScrollToItem(0) }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = DotSurface,
+                                border = BorderStroke(1.dp, DotBorder),
+                                shadowElevation = 4.dp
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ArrowDownward,
+                                    contentDescription = "Revenir en bas",
+                                    tint = RuzuTextHi,
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ConversationDaySeparator(timestampMs: Long) {
+    val label = remember(timestampMs) { formatConversationDayLabel(timestampMs) }
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = DotSurfaceVariant,
+            shape = RoundedCornerShape(999.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = DotTextMuted,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+private fun isSameCalendarDay(tsA: Long, tsB: Long): Boolean {
+    val calA = Calendar.getInstance().apply { timeInMillis = tsA }
+    val calB = Calendar.getInstance().apply { timeInMillis = tsB }
+    return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
+        calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
+}
+
+private fun formatConversationDayLabel(timestampMs: Long): String {
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = timestampMs }
+    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    if (sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)) {
+        return "Aujourd'hui"
+    }
+    val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+    if (yesterday.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
+        yesterday.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    ) {
+        return "Hier"
+    }
+    val pattern = if (sameYear) "d MMM" else "d MMM yyyy"
+    return SimpleDateFormat(pattern, Locale.FRENCH).format(Date(timestampMs))
 }
 
 @Composable

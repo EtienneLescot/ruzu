@@ -955,13 +955,18 @@ export class HubDatabase {
     };
   }
 
-  listMessages(threadId = "main", limit = 200): ChatMessage[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at
-         FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`
-      )
-      .all(threadId, limit) as Array<{
+  listMessagesPage(
+    threadId = "main",
+    opts?: { limit?: number; beforeId?: number }
+  ): { messages: ChatMessage[]; hasMore: boolean; nextBeforeId: number | null } {
+    const safeLimit = Math.max(1, Math.min(Math.floor(opts?.limit ?? 50), 200));
+    const beforeId =
+      typeof opts?.beforeId === "number" && Number.isFinite(opts.beforeId) && opts.beforeId > 0
+        ? Math.floor(opts.beforeId)
+        : null;
+    const queryLimit = safeLimit + 1;
+
+    type MessageRow = {
       id: number;
       thread_id: string;
       role: "user" | "assistant" | "routine";
@@ -973,9 +978,27 @@ export class HubDatabase {
       browser_url: string | null;
       takeover_requested: number;
       created_at: number;
-    }>;
+    };
 
-    return rows.reverse().map((r) => {
+    const rows = (
+      beforeId !== null
+        ? this.db
+            .prepare(
+              `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at
+               FROM messages WHERE thread_id = ? AND id < ? ORDER BY id DESC LIMIT ?`
+            )
+            .all(threadId, beforeId, queryLimit)
+        : this.db
+            .prepare(
+              `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at
+               FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`
+            )
+            .all(threadId, queryLimit)
+    ) as MessageRow[];
+
+    const hasMore = rows.length > safeLimit;
+    const sliced = hasMore ? rows.slice(0, safeLimit) : rows;
+    const messages = sliced.reverse().map((r) => {
       const parsedArtifacts = r.artifacts_json
         ? (JSON.parse(r.artifacts_json) as ArtifactRecord[])
         : [];
@@ -996,6 +1019,16 @@ export class HubDatabase {
         created_at: r.created_at,
       };
     });
+
+    return {
+      messages,
+      hasMore,
+      nextBeforeId: hasMore && messages.length > 0 ? messages[0].id : null,
+    };
+  }
+
+  listMessages(threadId = "main", limit = 200): ChatMessage[] {
+    return this.listMessagesPage(threadId, { limit }).messages;
   }
 
   addRichBlock(threadId: string, block: RichBlock): RichBlock {

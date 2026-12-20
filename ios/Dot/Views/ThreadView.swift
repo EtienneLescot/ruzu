@@ -51,18 +51,66 @@ struct ThreadView: View {
                         .padding(.top, 8)
                 }
 
-                if viewModel.messages.isEmpty && !viewModel.isSending {
+                if viewModel.messages.isEmpty && !viewModel.isSending && !viewModel.hasLoadedMessages {
+                    VStack {
+                        Spacer()
+                        RuzuOrb(size: 38, thinking: true, showSealBackground: false)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if viewModel.messages.isEmpty && !viewModel.isSending {
                     welcomeView
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 12) {
-                                ForEach(viewModel.messages) { msg in
-                                    if msg.role == "user" {
-                                        userBubble(msg).id(msg.id)
-                                    } else {
-                                        assistantCard(msg).id(msg.id)
+                                if viewModel.hasMoreMessages {
+                                    HStack(spacing: 8) {
+                                        if viewModel.isLoadingOlderMessages {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                            Text("Chargement des messages précédents…")
+                                                .font(.caption2)
+                                                .foregroundStyle(RuzuTheme.textMuted)
+                                        } else {
+                                            Color.clear.frame(height: 1)
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .id("load-older-sentinel")
+                                    .onAppear {
+                                        Task { await viewModel.loadOlderMessages() }
+                                    }
+                                } else if viewModel.messages.count >= 15 {
+                                    Text("Début de la conversation")
+                                        .font(.caption2)
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                        .padding(.vertical, 6)
+                                }
+
+                                ForEach(Array(viewModel.messages.enumerated()), id: \.element.id) { idx, msg in
+                                    let prevMsg: ChatMessage? = idx > 0 ? viewModel.messages[idx - 1] : nil
+                                    let showDayHeader = msg.createdAt > 0 && (
+                                        prevMsg == nil || prevMsg!.createdAt <= 0 || !Self.isSameCalendarDay(prevMsg!.createdAt, msg.createdAt)
+                                    )
+                                    VStack(spacing: 10) {
+                                        if showDayHeader {
+                                            Text(Self.formatDayLabel(msg.createdAt))
+                                                .font(.caption2)
+                                                .foregroundStyle(RuzuTheme.textMuted)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 3)
+                                                .background(surfaceVariant)
+                                                .clipShape(Capsule())
+                                        }
+                                        if msg.role == "user" {
+                                            userBubble(msg)
+                                        } else {
+                                            assistantCard(msg)
+                                        }
+                                    }
+                                    .id(msg.id)
                                 }
                                 if viewModel.isSending {
                                     streamingCard.id("streaming")
@@ -71,8 +119,14 @@ struct ThreadView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
                         }
-                        .onChange(of: viewModel.messages.count) { _, _ in
+                        .defaultScrollAnchor(.bottom)
+                        .onChange(of: viewModel.messages.last?.id) { _, _ in
                             scrollToBottom(proxy)
+                        }
+                        .onChange(of: viewModel.isSending) { _, sending in
+                            if sending {
+                                scrollToBottom(proxy)
+                            }
                         }
                         .onChange(of: viewModel.streamingText) { _, _ in
                             scrollToBottom(proxy)
@@ -682,6 +736,24 @@ struct ThreadView: View {
         let mins = clamped / 60
         let secs = clamped % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+
+    static func isSameCalendarDay(_ tsA: Int64, _ tsB: Int64) -> Bool {
+        let dateA = Date(timeIntervalSince1970: Double(tsA) / 1000.0)
+        let dateB = Date(timeIntervalSince1970: Double(tsB) / 1000.0)
+        return Calendar.current.isDate(dateA, inSameDayAs: dateB)
+    }
+
+    static func formatDayLabel(_ tsMs: Int64) -> String {
+        let date = Date(timeIntervalSince1970: Double(tsMs) / 1000.0)
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Aujourd'hui" }
+        if cal.isDateInYesterday(date) { return "Hier" }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "fr_FR")
+        let sameYear = cal.component(.year, from: date) == cal.component(.year, from: Date())
+        df.dateFormat = sameYear ? "d MMM" : "d MMM yyyy"
+        return df.string(from: date)
     }
 
     private var composerBar: some View {

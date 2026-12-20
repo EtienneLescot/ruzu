@@ -277,7 +277,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   }
 
   const serverStartedAtMs = Date.now();
-  const SERVER_VERSION = "1.6.0";
+  const SERVER_VERSION = "1.6.1";
   let connectors!: ConnectorManager;
 
   function buildActiveConnectorsSummaryForAgent(): string {
@@ -1041,7 +1041,22 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       typeof req.query.threadId === "string" && req.query.threadId.trim()
         ? req.query.threadId.trim()
         : "main";
-    res.json({ messages: db.listMessages(threadId), threadId });
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      req.query.limit !== undefined && Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.max(1, Math.min(Math.floor(rawLimit), 200))
+        : 50;
+    const rawBefore = req.query.before ?? req.query.beforeId;
+    const parsedBefore = rawBefore !== undefined ? Number(rawBefore) : NaN;
+    const beforeId =
+      Number.isFinite(parsedBefore) && parsedBefore > 0 ? Math.floor(parsedBefore) : undefined;
+    const page = db.listMessagesPage(threadId, { limit, beforeId });
+    res.json({
+      messages: page.messages,
+      threadId,
+      hasMore: page.hasMore,
+      nextBeforeId: page.nextBeforeId,
+    });
   });
 
   app.delete("/api/messages", requireAuth, async (req, res) => {

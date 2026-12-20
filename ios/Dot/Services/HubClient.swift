@@ -78,9 +78,22 @@ public final class HubClient: @unchecked Sendable {
         return try JSONDecoder().decode(PairExchangeResponse.self, from: data)
     }
 
+    public func getMessagesPage(
+        threadId: String = "main",
+        limit: Int = 40,
+        beforeId: Int64? = nil
+    ) async throws -> MessagesResponse {
+        let encoded = encodeQueryValue(threadId.isEmpty ? "main" : threadId)
+        let clampedLimit = max(1, min(limit, 200))
+        var path = "/api/messages?threadId=\(encoded)&limit=\(clampedLimit)"
+        if let beforeId, beforeId > 0 {
+            path += "&before=\(beforeId)"
+        }
+        return try await requestJson(path, method: "GET")
+    }
+
     public func getMessages(threadId: String = "main") async throws -> [ChatMessage] {
-        let encoded = encodeQueryValue(threadId)
-        let resp: MessagesResponse = try await requestJson("/api/messages?threadId=\(encoded)", method: "GET")
+        let resp = try await getMessagesPage(threadId: threadId)
         return resp.messages
     }
 

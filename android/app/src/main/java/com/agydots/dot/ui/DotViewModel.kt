@@ -26,7 +26,9 @@ import com.agydots.dot.data.HubConfig
 import com.agydots.dot.data.HubConfigStore
 import com.agydots.dot.data.HubWebSocketClient
 import com.agydots.dot.data.ImageAttachment
+import com.agydots.dot.data.LocalMessageCache
 import com.agydots.dot.data.MemoryRecord
+import com.agydots.dot.data.MessagesResponse
 import com.agydots.dot.data.PairingUriParser
 import com.agydots.dot.data.PatchThreadRequest
 import com.agydots.dot.data.QuietHoursConfig
@@ -93,6 +95,10 @@ data class DotUiState(
     val activeThreadId: String = "main",
     val threads: List<ThreadRecord> = emptyList(),
     val messages: List<ChatMessage> = emptyList(),
+    val hasLoadedMessages: Boolean = false,
+    val hasMoreMessages: Boolean = false,
+    val oldestLoadedMessageId: Long? = null,
+    val isLoadingOlderMessages: Boolean = false,
     val streamingRunId: String? = null,
     val streamingText: String = "",
     val streamingThought: String = "",
@@ -178,6 +184,7 @@ data class DotUiState(
 
 class DotViewModel(application: Application) : AndroidViewModel(application) {
     private val configStore = HubConfigStore(application)
+    private val messageCache = LocalMessageCache(application)
     val apiClient = HubApiClient().apply {
         config = configStore.load()
     }
@@ -189,7 +196,26 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private val _uiState = MutableStateFlow(DotUiState(config = apiClient.config))
+    private fun buildInitialUiState(cfg: HubConfig): DotUiState {
+        if (!cfg.isDemoMode && cfg.isConfigured && cfg.serverUrl.isNotBlank()) {
+            val cached = messageCache.load(cfg.serverUrl, "main")
+            if (cached != null && cached.messages.isNotEmpty()) {
+                return DotUiState(
+                    config = cfg,
+                    messages = cached.messages,
+                    hasLoadedMessages = true,
+                    hasMoreMessages = cached.hasMore,
+                    oldestLoadedMessageId = cached.nextBeforeId ?: cached.messages.firstOrNull()?.id
+                )
+            }
+        }
+        return DotUiState(
+            config = cfg,
+            hasLoadedMessages = cfg.isDemoMode
+        )
+    }
+
+    private val _uiState = MutableStateFlow(buildInitialUiState(apiClient.config))
     val uiState: StateFlow<DotUiState> = _uiState.asStateFlow()
     private val pendingClientDiagnostics = mutableListOf<ClientDiagnosticRequest>()
     private val lastDiagnosticSentAt = mutableMapOf<String, Long>()
@@ -334,6 +360,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         state.copy(
                             messages = nextMessages,
+                            hasLoadedMessages = true,
+                            oldestLoadedMessageId = state.oldestLoadedMessageId ?: nextMessages.firstOrNull()?.id,
                             streamingRunId = null,
                             streamingText = "",
                             streamingThought = "",
@@ -343,6 +371,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             pendingAutoReadMessage = if (shouldAutoRead) event.message else state.pendingAutoReadMessage
                         )
                     }
+                    persistActiveMainCache()
                 }
                 refreshBrowserTabs()
                 refreshThreads()
@@ -383,8 +412,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         state.messages
                     }
-                    state.copy(messages = nextMessages)
+                    state.copy(
+                        messages = nextMessages,
+                        hasLoadedMessages = if (belongsToActive) true else state.hasLoadedMessages,
+                        oldestLoadedMessageId = if (belongsToActive) {
+                            state.oldestLoadedMessageId ?: nextMessages.firstOrNull()?.id
+                        } else {
+                            state.oldestLoadedMessageId
+                        }
+                    )
                 }
+                persistActiveMainCache()
                 refreshRoutines()
                 refreshThreads()
                 if (!isAppInForeground) {
@@ -542,12 +580,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             messages = emptyList(),
+                            hasLoadedMessages = true,
+                            hasMoreMessages = false,
+                            oldestLoadedMessageId = null,
+                            isLoadingOlderMessages = false,
                             streamingRunId = null,
                             streamingText = "",
                             streamingThought = "",
                             streamingTools = emptyList(),
                             isSending = false
                         )
+                    }
+                    if (event.threadId == "main") {
+                        viewModelScope.launch(Dispatchers.IO) { messageCache.clear() }
                     }
                 }
                 refreshThreads()
@@ -1664,21 +1709,125 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun persistActiveMainCache() {
+        val state = _uiState.value
+        val cfg = state.config
+        if (cfg.isDemoMode || cfg.serverUrl.isBlank() || state.activeThreadId != "main") return
+        val snapshotMsgs = state.messages
+        val hasMore = state.hasMoreMessages
+        val oldest = state.oldestLoadedMessageId
+        val url = cfg.serverUrl
+        viewModelScope.launch(Dispatchers.IO) {
+            messageCache.save(
+                serverUrl = url,
+                threadId = "main",
+                messages = snapshotMsgs,
+                hasMore = hasMore,
+                nextBeforeId = oldest
+            )
+        }
+    }
+
+    private fun mergeRecentMessagesPage(
+        existing: List<ChatMessage>,
+        existingHasMore: Boolean,
+        existingNextBefore: Long?,
+        page: MessagesResponse
+    ): Triple<List<ChatMessage>, Boolean, Long?> {
+        val incoming = page.messages
+        if (incoming.isEmpty()) {
+            return Triple(emptyList(), false, null)
+        }
+        if (existing.isEmpty()) {
+            return Triple(incoming, page.hasMore, page.nextBeforeId ?: incoming.firstOrNull()?.id)
+        }
+        val oldestIncomingId = incoming.first().id
+        val overlaps = existing.any { it.id >= oldestIncomingId }
+        if (!overlaps) {
+            return Triple(incoming, page.hasMore, page.nextBeforeId ?: incoming.firstOrNull()?.id)
+        }
+        val olderPreserved = existing.filter { it.id < oldestIncomingId }
+        val merged = (olderPreserved + incoming).distinctBy { it.id }.sortedBy { it.id }
+        val hasMore = if (olderPreserved.isNotEmpty()) existingHasMore else page.hasMore
+        val nextBefore = if (olderPreserved.isNotEmpty()) {
+            existingNextBefore ?: olderPreserved.firstOrNull()?.id
+        } else {
+            page.nextBeforeId ?: merged.firstOrNull()?.id
+        }
+        return Triple(merged, hasMore, nextBefore)
+    }
+
     fun refreshHealthAndMessages() {
         if (!canCallLiveHub()) return
         val threadId = _uiState.value.activeThreadId
         viewModelScope.launch {
             runCatching { apiClient.getHealth() }
                 .onSuccess { h -> _uiState.update { it.copy(health = h) } }
-            runCatching { apiClient.getMessages(threadId) }
-                .onSuccess { msgs ->
+            runCatching { apiClient.getMessages(threadId = threadId, limit = MESSAGES_PAGE_SIZE) }
+                .onSuccess { page ->
                     if (_uiState.value.activeThreadId == threadId) {
-                        _uiState.update { it.copy(messages = msgs) }
+                        _uiState.update { cur ->
+                            val (merged, hasMore, nextBefore) = mergeRecentMessagesPage(
+                                existing = cur.messages,
+                                existingHasMore = cur.hasMoreMessages,
+                                existingNextBefore = cur.oldestLoadedMessageId,
+                                page = page
+                            )
+                            cur.copy(
+                                messages = merged,
+                                hasLoadedMessages = true,
+                                hasMoreMessages = hasMore,
+                                oldestLoadedMessageId = nextBefore
+                            )
+                        }
+                        persistActiveMainCache()
                     }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(errorMessage = err.message) }
                 }
+        }
+    }
+
+    fun loadOlderMessages() {
+        if (!canCallLiveHub()) return
+        val snapshot = _uiState.value
+        if (snapshot.isLoadingOlderMessages || !snapshot.hasMoreMessages) return
+        val cursor = snapshot.oldestLoadedMessageId ?: snapshot.messages.firstOrNull()?.id ?: return
+        val threadId = snapshot.activeThreadId
+        _uiState.update { it.copy(isLoadingOlderMessages = true) }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.getMessages(
+                    threadId = threadId,
+                    limit = MESSAGES_PAGE_SIZE,
+                    beforeId = cursor
+                )
+            }.onSuccess { page ->
+                if (_uiState.value.activeThreadId == threadId) {
+                    _uiState.update { cur ->
+                        val combined = (page.messages + cur.messages)
+                            .distinctBy { it.id }
+                            .sortedBy { it.id }
+                        val nextHasMore = page.hasMore && page.messages.isNotEmpty()
+                        val nextCursor = if (nextHasMore) {
+                            page.nextBeforeId ?: combined.firstOrNull()?.id
+                        } else {
+                            null
+                        }
+                        cur.copy(
+                            messages = combined,
+                            hasMoreMessages = nextHasMore,
+                            oldestLoadedMessageId = nextCursor,
+                            isLoadingOlderMessages = false
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isLoadingOlderMessages = false) }
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingOlderMessages = false) }
+            }
         }
     }
 
@@ -1786,6 +1935,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     activeThreadId = targetId,
                     messages = msgs,
+                    hasLoadedMessages = true,
+                    hasMoreMessages = false,
+                    oldestLoadedMessageId = msgs.firstOrNull()?.id,
+                    isLoadingOlderMessages = false,
                     streamingRunId = null,
                     streamingText = "",
                     streamingThought = "",
@@ -1796,10 +1949,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val cached = if (targetId == "main") {
+            messageCache.load(_uiState.value.config.serverUrl, targetId)
+        } else null
         _uiState.update {
             it.copy(
                 activeThreadId = targetId,
-                messages = emptyList(),
+                messages = cached?.messages.orEmpty(),
+                hasLoadedMessages = cached != null && cached.messages.isNotEmpty(),
+                hasMoreMessages = cached?.hasMore ?: false,
+                oldestLoadedMessageId = cached?.nextBeforeId ?: cached?.messages?.firstOrNull()?.id,
+                isLoadingOlderMessages = false,
                 streamingRunId = null,
                 streamingText = "",
                 streamingThought = "",
@@ -1809,10 +1969,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            runCatching { apiClient.getMessages(targetId) }
-                .onSuccess { msgs ->
+            runCatching { apiClient.getMessages(threadId = targetId, limit = MESSAGES_PAGE_SIZE) }
+                .onSuccess { page ->
                     if (_uiState.value.activeThreadId == targetId) {
-                        _uiState.update { it.copy(messages = msgs) }
+                        _uiState.update {
+                            it.copy(
+                                messages = page.messages,
+                                hasLoadedMessages = true,
+                                hasMoreMessages = page.hasMore,
+                                oldestLoadedMessageId = page.nextBeforeId ?: page.messages.firstOrNull()?.id,
+                                isLoadingOlderMessages = false
+                            )
+                        }
+                        persistActiveMainCache()
                     }
                 }
                 .onFailure { err ->
@@ -2023,6 +2192,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         if (next.none { it.id == resp.assistantMessage.id }) next = next + resp.assistantMessage
                         state.copy(
                             messages = next,
+                            hasLoadedMessages = true,
+                            oldestLoadedMessageId = state.oldestLoadedMessageId ?: next.firstOrNull()?.id,
                             isSending = false,
                             streamingRunId = null,
                             streamingText = "",
@@ -2032,6 +2203,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             pendingAutoReadMessage = if (shouldAutoRead) resp.assistantMessage else state.pendingAutoReadMessage
                         )
                     }
+                    persistActiveMainCache()
                 }
                 refreshBrowserTabs()
                 refreshConnections()
@@ -3860,9 +4032,14 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         isSettingsOpen = false,
                         onboardingStatus = null,
                         messages = emptyList(),
+                        hasLoadedMessages = false,
+                        hasMoreMessages = false,
+                        oldestLoadedMessageId = null,
+                        isLoadingOlderMessages = false,
                         errorMessage = null
                     )
                 }
+                viewModelScope.launch(Dispatchers.IO) { messageCache.clear() }
                 wsClient.start()
                 wsClient.restart()
                 refreshAll()
@@ -3901,8 +4078,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching {
                 probeApi.getHealth()
-                probeApi.getMessages()
-            }.onSuccess {
+                probeApi.getMessages(limit = MESSAGES_PAGE_SIZE)
+            }.onSuccess { initialPage ->
                 configStore.save(normalized, authToken)
                 val saved = configStore.load()
                 apiClient.config = saved
@@ -3911,10 +4088,15 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         config = saved,
                         isPairing = false,
                         onboardingStatus = null,
-                        messages = emptyList(),
+                        messages = initialPage.messages,
+                        hasLoadedMessages = true,
+                        hasMoreMessages = initialPage.hasMore,
+                        oldestLoadedMessageId = initialPage.nextBeforeId ?: initialPage.messages.firstOrNull()?.id,
+                        isLoadingOlderMessages = false,
                         errorMessage = null
                     )
                 }
+                persistActiveMainCache()
                 wsClient.start()
                 wsClient.restart()
                 refreshAll()
@@ -3943,6 +4125,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun exitToOnboarding() {
         wsClient.stop()
         configStore.clearToOnboarding()
+        viewModelScope.launch(Dispatchers.IO) { messageCache.clear() }
         val fresh = configStore.load()
         apiClient.config = fresh
         _uiState.update {
@@ -4368,6 +4551,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 remoteMcpPresets = demoRemoteMcpPresets,
                 externalChannels = demoExternalChannels,
                 messages = listOf(mainWelcome),
+                hasLoadedMessages = true,
+                hasMoreMessages = false,
+                oldestLoadedMessageId = mainWelcome.id,
                 routinePresets = demoRoutinePresets,
                 routines = listOf(
                     RoutineRecord(
@@ -4783,7 +4969,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { apiClient.resetThread(activeTid) }
                 .onSuccess {
-                    _uiState.update { it.copy(messages = emptyList(), isSettingsOpen = false) }
+                    _uiState.update {
+                        it.copy(
+                            messages = emptyList(),
+                            hasLoadedMessages = true,
+                            hasMoreMessages = false,
+                            oldestLoadedMessageId = null,
+                            isLoadingOlderMessages = false,
+                            isSettingsOpen = false
+                        )
+                    }
+                    if (activeTid == "main") {
+                        viewModelScope.launch(Dispatchers.IO) { messageCache.clear() }
+                    }
                     refreshThreads()
                 }
                 .onFailure { err ->
@@ -5185,5 +5383,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         wsClient.stop()
         super.onCleared()
+    }
+
+    companion object {
+        private const val MESSAGES_PAGE_SIZE = 40
     }
 }

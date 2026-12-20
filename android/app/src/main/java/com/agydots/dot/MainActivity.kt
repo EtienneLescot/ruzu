@@ -303,6 +303,7 @@ class MainActivity : FragmentActivity() {
                         onRevokeSentinelSession = viewModel::revokeSentinelSession,
                         onFetchBrowserScreenshot = viewModel::fetchLiveBrowserScreenshotBytes,
                         onFetchRichImageBytes = viewModel::fetchRichImageBytes,
+                        onLoadOlderMessages = viewModel::loadOlderMessages,
                         onExitDemoToConnect = viewModel::exitToOnboarding,
                         onReportError = { errMsg ->
                             viewModel.openFrictionReport(tag = "Erreur", prefillNote = errMsg)

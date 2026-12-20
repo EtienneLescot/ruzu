@@ -113,7 +113,7 @@ describe("Sovereign Diagnostics & Dogfooding v1.5.1", () => {
     const healthRes = await fetch(`${base}/api/health`, { headers });
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as { serverVersion?: string };
-    expect(health.serverVersion).toBe("1.6.0");
+    expect(health.serverVersion).toBe("1.6.1");
 
     // 2. Trigger HTTP 404 to verify HTTP error recording
     const notFoundRes = await fetch(`${base}/api/threads/nonexistent_thread_42`, {
@@ -321,5 +321,81 @@ describe("Sovereign Diagnostics & Dogfooding v1.5.1", () => {
     expect(cardJson.block.kind).toBe("chart");
     expect(cardJson.block.actionUrl).toBeUndefined();
     expect(cardJson.block.series?.length).toBe(2);
+  });
+
+  it("paginates GET /api/messages backward with before cursor, limit, hasMore and nextBeforeId", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-pagination-test-"));
+    cleanupDirs.push(tmp);
+    const dbPath = path.join(tmp, "hub.sqlite");
+    const seedDb = new HubDatabase(dbPath);
+    const createdIds: number[] = [];
+    for (let i = 1; i <= 7; i += 1) {
+      const m = seedDb.addMessage({
+        threadId: "main",
+        role: i % 2 === 1 ? "user" : "assistant",
+        text: `Message numéro ${i}`,
+      });
+      createdIds.push(m.id);
+    }
+    seedDb.close();
+
+    const mockAcp = path.join(tmp, "mock-acp.mjs");
+    writeDiagMockAcp(mockAcp);
+    const server = await createHubServer({
+      port: 0,
+      host: "127.0.0.1",
+      dbPath,
+      workspaceDir: path.join(tmp, "workspace"),
+      authMode: "token",
+      authToken: "pagination-test-bearer",
+      acpCommand: process.execPath,
+      acpArgs: [mockAcp],
+    });
+    activeServers.push(server);
+
+    const base = `http://127.0.0.1:${server.port}`;
+    const headers = { Authorization: "Bearer pagination-test-bearer" };
+
+    // Page 1: newest 3 -> [5, 6, 7]
+    const p1Res = await fetch(`${base}/api/messages?threadId=main&limit=3`, { headers });
+    expect(p1Res.status).toBe(200);
+    const p1 = (await p1Res.json()) as {
+      messages: Array<{ id: number; text: string }>;
+      hasMore: boolean;
+      nextBeforeId: number | null;
+    };
+    expect(p1.messages.map((m) => m.id)).toEqual(createdIds.slice(4, 7));
+    expect(p1.hasMore).toBe(true);
+    expect(p1.nextBeforeId).toBe(createdIds[4]);
+
+    // Page 2: older 3 before id[4] -> [2, 3, 4]
+    const p2Res = await fetch(
+      `${base}/api/messages?threadId=main&limit=3&before=${p1.nextBeforeId}`,
+      { headers }
+    );
+    expect(p2Res.status).toBe(200);
+    const p2 = (await p2Res.json()) as {
+      messages: Array<{ id: number; text: string }>;
+      hasMore: boolean;
+      nextBeforeId: number | null;
+    };
+    expect(p2.messages.map((m) => m.id)).toEqual(createdIds.slice(1, 4));
+    expect(p2.hasMore).toBe(true);
+    expect(p2.nextBeforeId).toBe(createdIds[1]);
+
+    // Page 3: remaining 1 before id[1] -> [1], hasMore = false
+    const p3Res = await fetch(
+      `${base}/api/messages?threadId=main&limit=3&before=${p2.nextBeforeId}`,
+      { headers }
+    );
+    expect(p3Res.status).toBe(200);
+    const p3 = (await p3Res.json()) as {
+      messages: Array<{ id: number; text: string }>;
+      hasMore: boolean;
+      nextBeforeId: number | null;
+    };
+    expect(p3.messages.map((m) => m.id)).toEqual(createdIds.slice(0, 1));
+    expect(p3.hasMore).toBe(false);
+    expect(p3.nextBeforeId).toBeNull();
   });
 });

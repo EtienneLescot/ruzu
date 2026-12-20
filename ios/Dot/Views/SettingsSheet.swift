@@ -14,8 +14,8 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 Section("Version") {
-                    let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
-                    let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "11"
+                    let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.1"
+                    let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "12"
                     HStack {
                         Text("Application Ruzu")
                         Spacer()
@@ -192,7 +192,7 @@ struct SettingsSheet: View {
                         Task { await viewModel.resetThread() }
                     }
                 } footer: {
-                    Text("Ruzu iOS v1.6.0 (11)")
+                    Text("Ruzu iOS v1.6.1 (12)")
                 }
             }
             .navigationTitle("Réglages Ruzu")
