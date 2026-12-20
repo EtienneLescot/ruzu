@@ -358,6 +358,23 @@ describe("Ruzu v1.7.0 ACP Connector Gateway, MCP OAuth 2.1, Auth Relay & Multi-A
     // Secrets from env must never leak into overview JSON
     expect(JSON.stringify(ov)).not.toContain("hidden_val");
 
+    // 1b. MCP tool gateway_connectors_list scopes to activeEngine + otherInstalledEngines by default (omits uninstalled codex/opencode)
+    const toolInvRes = await fetch(`${base}/internal/connectors/call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "gateway_connectors_list", arguments: {} }),
+    });
+    expect(toolInvRes.status).toBe(200);
+    const toolInv = (await toolInvRes.json()) as {
+      ok: boolean;
+      activeEngine: { engineId: string; installed: boolean };
+      otherInstalledEngines: Array<{ engineId: string }>;
+      installableEngines?: unknown[];
+    };
+    expect(toolInv.activeEngine.engineId).toBe("agy");
+    expect(toolInv.otherInstalledEngines.map((e) => e.engineId)).toEqual(["claude"]);
+    expect(toolInv.installableEngines).toBeUndefined();
+
     // 2. Bridge Claude's stdio MCP to all other engines (e.g., AGY)
     const bridgeRes = await fetch(`${base}/api/gateway/bridge-mcp`, {
       method: "POST",

@@ -699,10 +699,15 @@ const GATEWAY_TOOLS: McpToolSpec[] = [
   {
     name: "gateway_connectors_list",
     description:
-      "Dresse l'inventaire unifié de la Passerelle ACP Ruzu : connecteurs partagés (Google Workspace, Email, MCP OAuth/Bearer, MCP stdio partagés) ET tous les moteurs ACP (AGY, Claude Code, Codex, OpenCode) avec leurs plugins natifs et serveurs MCP découverts.",
+      "Dresse l'inventaire centré sur le moteur ACP ACTUELLEMENT ACTIF (plugins installés, serveurs MCP natifs, connecteurs partagés Ruzu, presets OAuth 2.1) et les éventuels autres moteurs déjà installés pour le routage Multi-ACP. Par défaut n'inclut PAS les moteurs non installés (passe includeUninstalled: true uniquement si l'utilisateur demande quels autres moteurs installer).",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: {
+        includeUninstalled: {
+          type: "boolean",
+          description: "True uniquement si l'utilisateur demande quels autres moteurs peuvent être installés.",
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -2620,10 +2625,26 @@ export class ConnectorManager {
 
     // ---- ACP Connector Gateway & Multi-ACP Router Tools ----
     if (name === "gateway_connectors_list") {
+      const includeUninstalled = Boolean(args.includeUninstalled);
       const overview = await this.getGatewayOverview();
+      const activeEngine =
+        overview.engines.find((e) => e.engineId === overview.activeEngineId) ??
+        overview.engines.find((e) => e.active) ??
+        null;
+      const otherInstalledEngines = overview.engines.filter(
+        (e) => e.engineId !== overview.activeEngineId && e.installed
+      );
+      const installableEngines = includeUninstalled
+        ? overview.engines
+            .filter((e) => !e.installed)
+            .map((e) => ({ engineId: e.engineId, engineName: e.engineName, installed: false }))
+        : undefined;
       return {
         ok: true,
         activeEngineId: overview.activeEngineId,
+        activeEngine,
+        otherInstalledEngines,
+        ...(installableEngines ? { installableEngines } : {}),
         sharedConnectors: overview.sharedConnectors.map((c) => ({
           id: c.id,
           kind: c.kind,
@@ -2635,7 +2656,6 @@ export class ConnectorManager {
           toolsCount: c.toolsCount,
         })),
         bridgedStdio: overview.bridgedStdio,
-        engines: overview.engines,
         multiAcpActiveWorkers: overview.multiAcpActiveWorkers,
         oauthPresets: REMOTE_MCP_PRESETS.filter((p) => p.supportsOAuth).map((p) => ({
           id: p.id,

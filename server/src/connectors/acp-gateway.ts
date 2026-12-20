@@ -43,6 +43,7 @@ export interface EngineGatewayInventory {
   active: boolean;
   hasCredentials: boolean;
   supportsPluginCli: boolean;
+  pluginEcosystemHint: string;
   plugins: EnginePluginEntry[];
   mcpServers: EngineMcpEntry[];
 }
@@ -348,7 +349,37 @@ export class AcpConnectorGateway {
 
   // ---- Multi-Engine Discovery (AGY, Claude, Codex, OpenCode) ----
 
+  private discoverAgyDiskPlugins(): EnginePluginEntry[] {
+    const pluginsRoot = path.join(this.homeDir, ".gemini", "config", "plugins");
+    if (!fs.existsSync(pluginsRoot)) return [];
+    const cfg = readJsonFileSafe(path.join(this.homeDir, ".gemini", "config", "config.json"));
+    const pluginState =
+      cfg?.plugins && typeof cfg.plugins === "object"
+        ? (cfg.plugins as Record<string, { enabled?: boolean }>)
+        : {};
+    const out: EnginePluginEntry[] = [];
+    try {
+      for (const entry of fs.readdirSync(pluginsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const manifest = readJsonFileSafe(path.join(pluginsRoot, entry.name, "plugin.json"));
+        const name = typeof manifest?.name === "string" ? manifest.name : entry.name;
+        const st = pluginState[entry.name] || pluginState[name];
+        out.push({
+          engineId: "agy",
+          name,
+          enabled: st?.enabled === undefined ? true : Boolean(st.enabled),
+          version: typeof manifest?.version === "string" ? manifest.version : undefined,
+          description: typeof manifest?.description === "string" ? manifest.description : undefined,
+        });
+      }
+    } catch {
+      // Ignore unreadable dir
+    }
+    return out;
+  }
+
   private async discoverAgyPlugins(agyCommand: string): Promise<EnginePluginEntry[]> {
+    const byName = new Map<string, EnginePluginEntry>();
     try {
       const { stdout } = await this.execFileFn(agyCommand, ["plugin", "list", "--json"], {
         timeout: 6_000,
@@ -356,20 +387,30 @@ export class AcpConnectorGateway {
         shell: false,
       });
       const parsed = JSON.parse(stdout.trim() || "[]");
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
-        .map((x) => ({
-          engineId: "agy" as const,
-          name: String(x.name || x.id || "plugin"),
-          enabled: x.enabled === undefined ? true : Boolean(x.enabled),
-          version: typeof x.version === "string" ? x.version : undefined,
-          description: typeof x.description === "string" ? x.description : undefined,
-          source: typeof x.marketplace === "string" ? x.marketplace : typeof x.source === "string" ? x.source : undefined,
-        }));
+      if (Array.isArray(parsed)) {
+        for (const x of parsed) {
+          if (!x || typeof x !== "object") continue;
+          const rec = x as Record<string, unknown>;
+          const item: EnginePluginEntry = {
+            engineId: "agy",
+            name: String(rec.name || rec.id || "plugin"),
+            enabled: rec.enabled === undefined ? true : Boolean(rec.enabled),
+            version: typeof rec.version === "string" ? rec.version : undefined,
+            description: typeof rec.description === "string" ? rec.description : undefined,
+            source: typeof rec.marketplace === "string" ? rec.marketplace : typeof rec.source === "string" ? rec.source : undefined,
+          };
+          byName.set(item.name.toLowerCase(), item);
+        }
+      }
     } catch {
-      return [];
+      // Fallback to disk discovery below
     }
+    for (const diskItem of this.discoverAgyDiskPlugins()) {
+      if (!byName.has(diskItem.name.toLowerCase())) {
+        byName.set(diskItem.name.toLowerCase(), diskItem);
+      }
+    }
+    return Array.from(byName.values());
   }
 
   private discoverClaudePlugins(): EnginePluginEntry[] {
@@ -498,6 +539,15 @@ export class AcpConnectorGateway {
         };
       });
 
+      const pluginEcosystemHint =
+        eng.id === "agy"
+          ? "Plugins Antigravity (dossier/URL/marketplace) + connecteurs OAuth 2.1 Ruzu partagés"
+          : eng.id === "claude"
+            ? "Plugins Claude Code + serveurs MCP locaux/distants + connecteurs OAuth 2.1 Ruzu partagés"
+            : eng.id === "codex"
+              ? "Serveurs MCP Codex (config.toml) + connecteurs OAuth 2.1 Ruzu partagés"
+              : "Serveurs MCP OpenCode (opencode.json) + connecteurs OAuth 2.1 Ruzu partagés";
+
       inventories.push({
         engineId: eng.id,
         engineName: eng.name,
@@ -505,6 +555,7 @@ export class AcpConnectorGateway {
         active: eng.id === active,
         hasCredentials: eng.hasCredentials,
         supportsPluginCli: eng.id === "agy" || eng.id === "claude",
+        pluginEcosystemHint,
         plugins,
         mcpServers,
       });
