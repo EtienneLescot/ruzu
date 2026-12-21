@@ -1,0 +1,27 @@
+name: Android Play Store Listing Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      promote_closed_version:
+        description: "Optional versionCode to publish on Closed Testing (alpha) track (e.g. 13)"
+        type: string
+        default: ""
+
+jobs:
+  sync-listing:
+    name: Sync Play Store Metadata & Graphics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Sync Google Play Store listing and visual assets
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_PACKAGE_NAME: me.ruzu.app
+          PROMOTE_CLOSED_VERSION: ${{ github.event.inputs.promote_closed_version }}
+        run: node store/scripts/sync-play-listing.mjs

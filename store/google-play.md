@@ -16,15 +16,15 @@ Ruzu est ton assistant personnel autonome, souverain et sans friction — héber
 Contrairement aux assistants cloud classiques, Ruzu ne stocke ni tes conversations, ni tes sessions web, ni tes mots de passe sur un serveur tiers. Tu déploies ton serveur privé en 3 minutes (Hetzner, OVH, Scaleway ou tout VPS Ubuntu), tu scannes ton QR code dans l’application, et ton assistant est prêt.
 
 CE QUE RUZU FAIT POUR TOI
-• Navigation autonome en arrière-plan : Ruzu ouvre des sites, recherche, récupère des documents et exécute tes routines programmées.
-• Connexions en 1 tap sans exposer tes mots de passe : intégration avec Google Password Manager et tunnel chiffré de bout en bout (ECDH P-256 + AES-256-GCM) validé par empreinte digitale.
-• Zéro bruit technique : interface épurée conçue pour mobile, modales de choix 1-tap et codes 2FA qui survivent au multitâche.
-• Dictée vocale et partage d’images : parle naturellement à Ruzu ou envoie une capture d’écran.
-• Essai immédiat sans serveur : utilise le bouton « Essayer la démo » dès l’ouverture pour découvrir l’interface.
+• Un seul fil conversationnel continu : pose tes questions, dicte à la voix, envoie des captures d’écran et reçois des réponses enrichies (tableaux, indicateurs clés, graphiques et captures interactives) directement dans la conversation.
+• Connecteurs natifs & OAuth 2.1 en 1 clic : Google Workspace (Gmail, Agenda, Drive, Docs, Sheets), Email IMAP/SMTP, Notion, Linear, Figma, GitHub, Slack, Stripe, Supabase, Cloudflare ou tout serveur MCP HTTPS — partagés entre tous tes moteurs d’agent (AGY, Claude Code, Codex, OpenCode).
+• Navigation autonome & coffre chiffré : Ruzu navigue pour toi en arrière-plan, remplit tes accès via Google Password Manager ou un tunnel biométrique chiffré de bout en bout (ECDH P-256 + AES-256-GCM) — l’IA ne voit jamais tes mots de passe.
+• Veilles proactives & rappels : programme en une phrase des briefs quotidiens ou des alertes silencieuses (notifications chiffrées de bout en bout).
+• Essai immédiat sans serveur : appuie sur « Essayer la démo » dès l’ouverture pour explorer l’interface complète.
 
 CONFIDENTIALITÉ & SOUVERAINETÉ
 • 100 % auto-hébergé (Bring Your Own Server).
-• Jetons d’appareil chiffrés localement dans Android Keystore et révocables individuellement.
+• Jetons chiffrés localement dans Android Keystore et révocables individuellement.
 • Zéro publicité, zéro traceur, zéro revente de données.
 
 Guide de déploiement VM en 3 clics : https://ruzu.me
@@ -39,14 +39,14 @@ Guide de déploiement VM en 3 clics : https://ruzu.me
 ```text
 Ruzu is your private, zero-friction autonomous personal assistant — running entirely on your own VM.
 
-Deploy your personal server in 3 minutes on Hetzner, OVHcloud, Scaleway, or any Ubuntu VPS, scan your one-time QR pairing code in the Ruzu app, and start delegating web tasks, logins, and routines from your phone.
+Deploy your personal server in 3 minutes on Hetzner, OVHcloud, Scaleway, or any Ubuntu VPS, scan your one-time QR pairing code in the Ruzu app, and start delegating web tasks, connectors, and routines from your phone.
 
 KEY FEATURES
-• Autonomous web tasks & scheduled routines running on your own private VM.
-• 1-tap secure logins with Google Password Manager and end-to-end encrypted biometric credential handoff (ECDH P-256 + AES-256-GCM) — the AI never sees your passwords.
-• Clean, distraction-free native mobile UI with multitasking-safe 2FA & choice modals.
-• Voice dictation and image attachments.
-• Built-in interactive Demo Mode ("Essayer la démo") to explore the app right away without a server.
+• One continuous minimalist chat thread with rich inline visuals (KPI cards, tables, native charts, images, and contextual live browser access).
+• 1-tap OAuth 2.1 & native connectors: Google Workspace (Gmail, Calendar, Drive, Docs, Sheets), IMAP/SMTP email, Notion, Linear, Figma, GitHub, Slack, Stripe, Supabase, Cloudflare, or any HTTPS MCP server — bridged across all your ACP engines (AGY, Claude Code, Codex, OpenCode).
+• Autonomous web tasks & zero-exposure logins with Google Password Manager and end-to-end encrypted biometric credential handoff (ECDH P-256 + AES-256-GCM) — the AI never sees your passwords.
+• Proactive silent watchers, reminders, voice dictation, and adaptive Light/Dark theme.
+• Built-in interactive Demo Mode ("Essayer la démo") to explore the full app immediately without a server.
 
 PRIVACY FIRST
 • Bring Your Own Server — no central cloud storing your history or credentials.
@@ -72,7 +72,7 @@ Setup guide: https://ruzu.me
 
 | Section Google Play Console | Réponse à cocher |
 | :--- | :--- |
-| **Accès à l’application (App Access)** | *Une partie ou la totalité des fonctionnalités est soumise à des restrictions* → Ajouter une instruction **« Mode Démo intégré »** : *« Sur l’écran d’accueil « Connecte ton Ruzu », appuyez sur « Essayer la démo » en bas de l’écran. Aucune VM, aucun compte et aucun code 2FA requis. Une fois dans le fil, envoyez « Connecte-moi à ElevenLabs » pour tester la modale native 1-Tap et ouvrez l’icône Bouclier pour tester la gestion des connexions. »* |
+| **Accès à l’application (App Access)** | *Une partie ou la totalité des fonctionnalités est soumise à des restrictions* → Ajouter une instruction **« Mode Démo intégré »** : *« Sur l’écran d’accueil « Connecte ton Ruzu », appuyez sur « Essayer la démo » en bas de l’écran. Aucune VM, aucun compte et aucun code 2FA requis. Une fois dans le fil, envoyez « Connecte-moi à ElevenLabs » pour tester la modale native 1-Tap, ou ouvrez l’icône Paramètres (en haut à droite) puis l’onglet « Comptes & Coffre » pour explorer les connecteurs et le coffre-fort. »* |
 | **Annonces (Ads)** | **Non**, mon application ne contient pas d’annonces. |
 | **Classification du contenu (IARC)** | Utilitaire / Productivité — aucune violence, aucun contenu sexuel, aucun jeu d’argent, aucun achat intégré → **PEGI 3 / Everyone**. |
 | **Public cible** | **18 ans et plus** (évite les exigences Familles / COPPA). |
@@ -86,5 +86,5 @@ Setup guide: https://ruzu.me
 
 - **Icône Play Store (512 × 512 PNG) :** `store/assets/play-icon-512.png`
 - **Image de présentation / Feature Graphic (1024 × 500 PNG) :** `store/assets/play-feature-1024x500.png`
-- **Captures téléphone (1080 × 1920 PNG) :** `store/assets/screenshot-1-onboarding.png`, `screenshot-2-choice.png`, `screenshot-3-shield.png`
+- **Captures téléphone (1080 × 1920 PNG) :** `store/assets/screenshot-1-onboarding.png`, `screenshot-2-choice.png`, `screenshot-3-shield.png`, `screenshot-4-visuals.png`
 - **Bundle signé Google Play (`.aab`) :** `android/app/build/outputs/bundle/release/app-release.aab`

@@ -5,6 +5,7 @@ const ANDROID_ASSETLINKS = [
       namespace: "android_app",
       package_name: "me.ruzu.app",
       sha256_cert_fingerprints: [
+        "F6:C8:49:35:80:B3:88:BB:3F:54:04:88:7E:4E:08:CD:41:02:D2:5C:78:EB:0C:65:F7:F1:E6:3A:5F:F8:C7:02",
         "83:46:E7:DB:B9:5D:C8:30:EF:83:98:0F:EF:A2:C9:D3:8B:DF:45:D3:AA:32:E1:8C:8F:26:E8:86:FB:C3:6B:40",
       ],
     },
