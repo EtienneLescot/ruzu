@@ -29,7 +29,7 @@
   "vars": {
     "APPLE_TEAM_ID": "M4LK7C6S84",
     "ANDROID_BETA_URL": "https://play.google.com/apps/testing/me.ruzu.app",
-    "ANDROID_GROUP_URL": ""
+    "ANDROID_GROUP_URL": "https://groups.google.com/g/ruzu-beta"
   },
   "routes": [
     { "pattern": "ruzu.me", "custom_domain": true },
