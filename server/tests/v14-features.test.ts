@@ -961,7 +961,9 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
     );
     expect(alRes.status).toBe(200);
     expect(alRes.headers.get("content-type")).toContain("application/json");
-    expect(await alRes.text()).toContain("83:46:E7:DB:B9:5D:C8:30");
+    const alBody = await alRes.text();
+    expect(alBody).toContain("83:46:E7:DB:B9:5D:C8:30");
+    expect(alBody).toContain("F6:C8:49:35:80:B3:88:BB");
 
     const aasaRes = await workerMod.default.fetch(
       new Request("https://ruzu.me/.well-known/apple-app-site-association"),
@@ -971,16 +973,27 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
     expect(aasaRes.headers.get("content-type")).toContain("application/json");
     expect(await aasaRes.text()).toContain("ABC1234567.me.ruzu.app");
 
-    // Smart fallback HTML for /open/routines and XSS escaping check
-    const openRes = await workerMod.default.fetch(
+    // Smart fallback HTML for /open/routines (EN default + FR Accept-Language) and XSS escaping check
+    const openResEn = await workerMod.default.fetch(
       new Request('https://ruzu.me/open/routines?x="><script>alert(1)</script>'),
       { ASSETS: { fetch: async () => new Response("fallback") } }
     );
-    expect(openRes.status).toBe(200);
-    expect(openRes.headers.get("content-type")).toContain("text/html");
-    const html = await openRes.text();
-    expect(html).toContain("Ouvrir dans Ruzu");
-    expect(html).toContain("ruzu://routines");
-    expect(html).not.toContain("<script>");
+    expect(openResEn.status).toBe(200);
+    expect(openResEn.headers.get("content-type")).toContain("text/html");
+    const htmlEn = await openResEn.text();
+    expect(htmlEn).toContain("Open in Ruzu");
+    expect(htmlEn).toContain("ruzu://routines");
+    expect(htmlEn).not.toContain("<script>");
+
+    const openResFr = await workerMod.default.fetch(
+      new Request('https://ruzu.me/open/routines?x="><script>alert(1)</script>', {
+        headers: { "Accept-Language": "fr-FR,fr;q=0.9" },
+      }),
+      { ASSETS: { fetch: async () => new Response("fallback") } }
+    );
+    expect(openResFr.status).toBe(200);
+    const htmlFr = await openResFr.text();
+    expect(htmlFr).toContain("Ouvrir dans Ruzu");
+    expect(htmlFr).not.toContain("<script>");
   });
 });
