@@ -1,6 +1,11 @@
 name: Android Play Store Listing Sync
 
 on:
+  push:
+    branches: ["main"]
+    paths:
+      - "store/**"
+      - ".github/workflows/android-play-store-listing.yml"
   workflow_dispatch:
     inputs:
       promote_closed_version:
