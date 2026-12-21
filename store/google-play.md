@@ -1,59 +1,61 @@
 # Fiche Google Play Console — **Ruzu** (`me.ruzu.app`)
 
-Tout est prêt à copier-coller directement dans **Google Play Console** (`https://play.google.com/console`).
+Tout est prêt et synchronisé automatiquement via `.github/workflows/android-play-store-listing.yml` (`store/scripts/sync-play-listing.mjs`).
 
 ---
 
 ## 1. Informations principales (Français — `fr-FR`)
 
-- **Nom de l’application (≤ 30 car.) :** `Ruzu — Assistant IA Souverain` *(29 car.)*
-- **Brève description (≤ 80 car.) :** `Connecte ta propre VM et pilote ton assistant personnel autonome en 1 tap.` *(74 car.)*
+- **Nom de l’application (≤ 30 car.) :** `Ruzu — Ton gardien IA` *(21 car.)*
+- **Brève description (≤ 80 car.) :** `Ta maison numérique privée : branche l’IA de ton choix, Ruzu veille et agit.` *(76 car.)*
 - **Description complète (≤ 4000 car.) :**
 
 ```text
-Ruzu est ton assistant personnel autonome, souverain et sans friction — hébergé directement sur ta propre VM.
+Ruzu est ton gardien IA — ta maison numérique privée qui veille sur tes outils et agit pour toi pendant que tu vis.
 
-Contrairement aux assistants cloud classiques, Ruzu ne stocke ni tes conversations, ni tes sessions web, ni tes mots de passe sur un serveur tiers. Tu déploies ton serveur privé en 3 minutes (Hetzner, OVH, Scaleway ou tout VPS Ubuntu), tu scannes ton QR code dans l’application, et ton assistant est prêt.
+Contrairement aux assistants cloud qui gardent tes mails, tes cookies et ta mémoire sur leurs serveurs, Ruzu reste chez toi et te laisse brancher l’IA de ton choix.
 
-CE QUE RUZU FAIT POUR TOI
-• Un seul fil conversationnel continu : pose tes questions, dicte à la voix, envoie des captures d’écran et reçois des réponses enrichies (tableaux, indicateurs clés, graphiques et captures interactives) directement dans la conversation.
-• Connecteurs natifs & OAuth 2.1 en 1 clic : Google Workspace (Gmail, Agenda, Drive, Docs, Sheets), Email IMAP/SMTP, Notion, Linear, Figma, GitHub, Slack, Stripe, Supabase, Cloudflare ou tout serveur MCP HTTPS — partagés entre tous tes moteurs d’agent (AGY, Claude Code, Codex, OpenCode).
-• Navigation autonome & coffre chiffré : Ruzu navigue pour toi en arrière-plan, remplit tes accès via Google Password Manager ou un tunnel biométrique chiffré de bout en bout (ECDH P-256 + AES-256-GCM) — l’IA ne voit jamais tes mots de passe.
-• Veilles proactives & rappels : programme en une phrase des briefs quotidiens ou des alertes silencieuses (notifications chiffrées de bout en bout).
-• Essai immédiat sans serveur : appuie sur « Essayer la démo » dès l’ouverture pour explorer l’interface complète.
+POURQUOI RUZU EST DIFFÉRENT
+• Libre de ton IA : utilise l’IA que tu connais déjà (Gemini, Claude, ChatGPT et autres moteurs compatibles) et change-en quand tu veux — tu gardes ta mémoire, ton fil et toutes tes connexions.
+• Un seul fil simple qui agit vraiment : écris, dicte à la voix, envoie des captures d’écran et reçois des réponses visuelles claires (tableaux, chiffres clés, graphiques) directement dans la conversation.
+• Tes vrais outils connectés en 1 tap : Gmail, Agenda, Drive, Docs, Sheets, e-mails IMAP/SMTP, Notion, Linear, Figma, GitHub, Slack, Stripe… Ruzu consulte, prépare, organise et agit en arrière-plan.
+• Veilles proactives & rappels : demande en une phrase un brief quotidien ou une alerte silencieuse dès qu’un message important arrive.
+• Mots de passe protégés : Ruzu se connecte avec Google Password Manager ou via validation biométrique chiffrée de bout en bout — l’IA ne voit jamais tes mots de passe.
+• Essai immédiat sans rien configurer : touche « Essayer la démo » dès l’ouverture pour explorer toute l’application.
 
-CONFIDENTIALITÉ & SOUVERAINETÉ
-• 100 % auto-hébergé (Bring Your Own Server).
-• Jetons chiffrés localement dans Android Keystore et révocables individuellement.
+PRIVÉ PAR CONCEPTION
+• Tes conversations, fichiers et sessions restent dans ton espace privé (serveur personnel déployé en 3 minutes).
+• Jetons chiffrés sur ton téléphone (Android Keystore) et révocables en 1 tap.
 • Zéro publicité, zéro traceur, zéro revente de données.
 
-Guide de déploiement VM en 3 clics : https://ruzu.me
+Pour les profils techniques : compatible avec tout VPS Ubuntu, connecteurs MCP et agents ACP (AGY, Claude Code, Codex, OpenCode). Guide : https://ruzu.me
 ```
 
 ## 2. Informations principales (English — `en-US`)
 
-- **App name (≤ 30 chars):** `Ruzu — Self-Hosted AI` *(21 chars)*
-- **Short description (≤ 80 chars):** `Connect your own VM and run your private autonomous personal assistant in 1 tap.` *(80 chars)*
+- **App name (≤ 30 chars):** `Ruzu — Your AI Keeper` *(21 chars)*
+- **Short description (≤ 80 chars):** `Your private digital home: plug in your AI of choice, Ruzu watches and acts.` *(76 chars)*
 - **Full description:**
 
 ```text
-Ruzu is your private, zero-friction autonomous personal assistant — running entirely on your own VM.
+Ruzu is your AI Keeper — your private digital home that watches over your tools and gets things done while you live your life.
 
-Deploy your personal server in 3 minutes on Hetzner, OVHcloud, Scaleway, or any Ubuntu VPS, scan your one-time QR pairing code in the Ruzu app, and start delegating web tasks, connectors, and routines from your phone.
+Unlike cloud assistants that keep your emails, sessions, and memory on their servers, Ruzu stays yours and lets you plug in the AI you already love.
 
-KEY FEATURES
-• One continuous minimalist chat thread with rich inline visuals (KPI cards, tables, native charts, images, and contextual live browser access).
-• 1-tap OAuth 2.1 & native connectors: Google Workspace (Gmail, Calendar, Drive, Docs, Sheets), IMAP/SMTP email, Notion, Linear, Figma, GitHub, Slack, Stripe, Supabase, Cloudflare, or any HTTPS MCP server — bridged across all your ACP engines (AGY, Claude Code, Codex, OpenCode).
-• Autonomous web tasks & zero-exposure logins with Google Password Manager and end-to-end encrypted biometric credential handoff (ECDH P-256 + AES-256-GCM) — the AI never sees your passwords.
-• Proactive silent watchers, reminders, voice dictation, and adaptive Light/Dark theme.
-• Built-in interactive Demo Mode ("Essayer la démo") to explore the full app immediately without a server.
+WHAT MAKES RUZU DIFFERENT
+• Powered by the AI you choose: bring your favorite AI (Gemini, Claude, ChatGPT, and other compatible engines) and switch anytime without losing your memory, chat history, or connected apps.
+• One calm thread that actually takes action: type, speak, share screenshots, and get rich inline visuals (KPI cards, tables, native charts) right inside your conversation.
+• 1-tap connections to your real tools: Gmail, Calendar, Drive, Docs, Sheets, IMAP/SMTP email, Notion, Linear, Figma, GitHub, Slack, Stripe, and more — working together in one place.
+• Proactive watchers & gentle alerts: ask in plain language for daily briefs or quiet notifications whenever something important arrives.
+• Zero-exposure logins: Ruzu signs in with Google Password Manager or biometric end-to-end encrypted handoff — the AI never sees your passwords.
+• Try it right away: tap "Try the demo" on launch to explore the full experience with zero setup.
 
-PRIVACY FIRST
-• Bring Your Own Server — no central cloud storing your history or credentials.
-• Revocable per-device tokens encrypted in Android Keystore.
-• No ads, no analytics trackers.
+PRIVATE BY DESIGN
+• Your conversations, files, and sessions stay in your own private space (3-minute personal server setup).
+• Per-device tokens encrypted in Android Keystore and revocable in 1 tap.
+• No ads, no trackers, no data resale.
 
-Setup guide: https://ruzu.me
+For power users: runs on any Ubuntu VPS and bridges MCP connectors and ACP agents (AGY, Claude Code, Codex, OpenCode). Setup guide: https://ruzu.me
 ```
 
 ---
@@ -76,15 +78,16 @@ Setup guide: https://ruzu.me
 | **Annonces (Ads)** | **Non**, mon application ne contient pas d’annonces. |
 | **Classification du contenu (IARC)** | Utilitaire / Productivité — aucune violence, aucun contenu sexuel, aucun jeu d’argent, aucun achat intégré → **PEGI 3 / Everyone**. |
 | **Public cible** | **18 ans et plus** (évite les exigences Familles / COPPA). |
-| **Sécurité des données (Data Safety)** | **L’application collecte-t-elle ou partage-t-elle des données utilisateur ?** → **Non** (client auto-hébergé vers le serveur propre de l’utilisateur ; aucune donnée envoyée à l’éditeur ; toutes les communications sont chiffrées en transit HTTPS/WSS). |
+| **Sécurité des données (Data Safety)** | **Non** (client auto-hébergé vers le serveur propre de l’utilisateur ; aucune donnée envoyée à l’éditeur ; toutes les communications chiffrées HTTPS/WSS). |
 | **Applications gouvernementales / Finance / Santé** | **Non** à toutes. |
-| **Fonctionnalités IA générative** | Mentionner que le modèle IA tourne sur l’infrastructure propre de l’utilisateur (client compagnon BYO-server) et inclut le contrôle humain explicite sur toute action sensible. |
 
 ---
 
-## 5. Assets visuels prêts dans `store/assets/`
+## 5. Assets visuels dans `store/assets/`
 
 - **Icône Play Store (512 × 512 PNG) :** `store/assets/play-icon-512.png`
-- **Image de présentation / Feature Graphic (1024 × 500 PNG) :** `store/assets/play-feature-1024x500.png`
-- **Captures téléphone (1080 × 1920 PNG) :** `store/assets/screenshot-1-onboarding.png`, `screenshot-2-choice.png`, `screenshot-3-shield.png`, `screenshot-4-visuals.png`
-- **Bundle signé Google Play (`.aab`) :** `android/app/build/outputs/bundle/release/app-release.aab`
+- **Bannières / Feature Graphics (1024 × 500 PNG) :**
+  - `fr-FR` : `store/assets/play-feature-1024x500.png`
+  - `en-US` : `store/assets/play-feature-en-1024x500.png`
+- **Captures téléphone FR (1080 × 1920 PNG) :** `screenshot-1-onboarding.png`, `screenshot-4-visuals.png`, `screenshot-2-choice.png`, `screenshot-3-shield.png`
+- **Captures téléphone EN (1080 × 1920 PNG) :** `en/screenshot-1-onboarding.png`, `en/screenshot-2-visuals.png`, `en/screenshot-3-choice.png`, `en/screenshot-4-shield.png`

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Syncs Google Play Store listing texts, contact details, and visual assets
- * (icon, feature graphic, 4 phone screenshots) for me.ruzu.app via the
- * official Google Play Android Publisher v3 REST API.
+ * Syncs Google Play Store listing texts, contact details, and localized FR + EN
+ * visual assets (icon, feature graphics, 4 phone screenshots per language) for
+ * me.ruzu.app via the official Google Play Android Publisher v3 REST API.
  *
  * Zero external dependencies — uses Node 20+ built-in node:crypto and fetch.
  */
@@ -22,60 +22,71 @@ const PROMOTE_CLOSED_VERSION = process.env.PROMOTE_CLOSED_VERSION
 
 const LISTINGS = {
   "fr-FR": {
-    title: "Ruzu — Assistant IA Souverain",
+    title: "Ruzu — Ton gardien IA",
     shortDescription:
-      "Connecte ta propre VM et pilote ton assistant personnel autonome en 1 tap.",
-    fullDescription: `Ruzu est ton assistant personnel autonome, souverain et sans friction — hébergé directement sur ta propre VM.
+      "Ta maison numérique privée : branche l’IA de ton choix, Ruzu veille et agit.",
+    fullDescription: `Ruzu est ton gardien IA — ta maison numérique privée qui veille sur tes outils et agit pour toi pendant que tu vis.
 
-Contrairement aux assistants cloud classiques, Ruzu ne stocke ni tes conversations, ni tes sessions web, ni tes mots de passe sur un serveur tiers. Tu déploies ton serveur privé en 3 minutes (Hetzner, OVH, Scaleway ou tout VPS Ubuntu), tu scannes ton QR code dans l’application, et ton assistant est prêt.
+Contrairement aux assistants cloud qui gardent tes mails, tes cookies et ta mémoire sur leurs serveurs, Ruzu reste chez toi et te laisse brancher l’IA de ton choix.
 
-CE QUE RUZU FAIT POUR TOI
-• Un seul fil conversationnel continu : pose tes questions, dicte à la voix, envoie des captures d’écran et reçois des réponses enrichies (tableaux, indicateurs clés, graphiques et captures interactives) directement dans la conversation.
-• Connecteurs natifs & OAuth 2.1 en 1 clic : Google Workspace (Gmail, Agenda, Drive, Docs, Sheets), Email IMAP/SMTP, Notion, Linear, Figma, GitHub, Slack, Stripe, Supabase, Cloudflare ou tout serveur MCP HTTPS — partagés entre tous tes moteurs d’agent (AGY, Claude Code, Codex, OpenCode).
-• Navigation autonome & coffre chiffré : Ruzu navigue pour toi en arrière-plan, remplit tes accès via Google Password Manager ou un tunnel biométrique chiffré de bout en bout (ECDH P-256 + AES-256-GCM) — l’IA ne voit jamais tes mots de passe.
-• Veilles proactives & rappels : programme en une phrase des briefs quotidiens ou des alertes silencieuses (notifications chiffrées de bout en bout).
-• Essai immédiat sans serveur : appuie sur « Essayer la démo » dès l’ouverture pour explorer l’interface complète.
+POURQUOI RUZU EST DIFFÉRENT
+• Libre de ton IA : utilise l’IA que tu connais déjà (Gemini, Claude, ChatGPT et autres moteurs compatibles) et change-en quand tu veux — tu gardes ta mémoire, ton fil et toutes tes connexions.
+• Un seul fil simple qui agit vraiment : écris, dicte à la voix, envoie des captures d’écran et reçois des réponses visuelles claires (tableaux, chiffres clés, graphiques) directement dans la conversation.
+• Tes vrais outils connectés en 1 tap : Gmail, Agenda, Drive, Docs, Sheets, e-mails IMAP/SMTP, Notion, Linear, Figma, GitHub, Slack, Stripe… Ruzu consulte, prépare, organise et agit en arrière-plan.
+• Veilles proactives & rappels : demande en une phrase un brief quotidien ou une alerte silencieuse dès qu’un message important arrive.
+• Mots de passe protégés : Ruzu se connecte avec Google Password Manager ou via validation biométrique chiffrée de bout en bout — l’IA ne voit jamais tes mots de passe.
+• Essai immédiat sans rien configurer : touche « Essayer la démo » dès l’ouverture pour explorer toute l’application.
 
-CONFIDENTIALITÉ & SOUVERAINETÉ
-• 100 % auto-hébergé (Bring Your Own Server).
-• Jetons chiffrés localement dans Android Keystore et révocables individuellement.
+PRIVÉ PAR CONCEPTION
+• Tes conversations, fichiers et sessions restent dans ton espace privé (serveur personnel déployé en 3 minutes).
+• Jetons chiffrés sur ton téléphone (Android Keystore) et révocables en 1 tap.
 • Zéro publicité, zéro traceur, zéro revente de données.
 
-Guide de déploiement VM en 3 clics : https://ruzu.me`,
+Pour les profils techniques : compatible avec tout VPS Ubuntu, connecteurs MCP et agents ACP (AGY, Claude Code, Codex, OpenCode). Guide : https://ruzu.me`,
+    graphics: {
+      icon: ["play-icon-512.png"],
+      featureGraphic: ["play-feature-1024x500.png"],
+      phoneScreenshots: [
+        "screenshot-1-onboarding.png",
+        "screenshot-4-visuals.png",
+        "screenshot-2-choice.png",
+        "screenshot-3-shield.png",
+      ],
+    },
   },
   "en-US": {
-    title: "Ruzu — Self-Hosted AI",
+    title: "Ruzu — Your AI Keeper",
     shortDescription:
-      "Connect your own VM and run your private autonomous personal assistant in 1 tap.",
-    fullDescription: `Ruzu is your private, zero-friction autonomous personal assistant — running entirely on your own VM.
+      "Your private digital home: plug in your AI of choice, Ruzu watches and acts.",
+    fullDescription: `Ruzu is your AI Keeper — your private digital home that watches over your tools and gets things done while you live your life.
 
-Deploy your personal server in 3 minutes on Hetzner, OVHcloud, Scaleway, or any Ubuntu VPS, scan your one-time QR pairing code in the Ruzu app, and start delegating web tasks, connectors, and routines from your phone.
+Unlike cloud assistants that keep your emails, sessions, and memory on their servers, Ruzu stays yours and lets you plug in the AI you already love.
 
-KEY FEATURES
-• One continuous minimalist chat thread with rich inline visuals (KPI cards, tables, native charts, images, and contextual live browser access).
-• 1-tap OAuth 2.1 & native connectors: Google Workspace (Gmail, Calendar, Drive, Docs, Sheets), IMAP/SMTP email, Notion, Linear, Figma, GitHub, Slack, Stripe, Supabase, Cloudflare, or any HTTPS MCP server — bridged across all your ACP engines (AGY, Claude Code, Codex, OpenCode).
-• Autonomous web tasks & zero-exposure logins with Google Password Manager and end-to-end encrypted biometric credential handoff (ECDH P-256 + AES-256-GCM) — the AI never sees your passwords.
-• Proactive silent watchers, reminders, voice dictation, and adaptive Light/Dark theme.
-• Built-in interactive Demo Mode ("Essayer la démo") to explore the full app immediately without a server.
+WHAT MAKES RUZU DIFFERENT
+• Powered by the AI you choose: bring your favorite AI (Gemini, Claude, ChatGPT, and other compatible engines) and switch anytime without losing your memory, chat history, or connected apps.
+• One calm thread that actually takes action: type, speak, share screenshots, and get rich inline visuals (KPI cards, tables, native charts) right inside your conversation.
+• 1-tap connections to your real tools: Gmail, Calendar, Drive, Docs, Sheets, IMAP/SMTP email, Notion, Linear, Figma, GitHub, Slack, Stripe, and more — working together in one place.
+• Proactive watchers & gentle alerts: ask in plain language for daily briefs or quiet notifications whenever something important arrives.
+• Zero-exposure logins: Ruzu signs in with Google Password Manager or biometric end-to-end encrypted handoff — the AI never sees your passwords.
+• Try it right away: tap "Try the demo" on launch to explore the full experience with zero setup.
 
-PRIVACY FIRST
-• Bring Your Own Server — no central cloud storing your history or credentials.
-• Revocable per-device tokens encrypted in Android Keystore.
-• No ads, no analytics trackers.
+PRIVATE BY DESIGN
+• Your conversations, files, and sessions stay in your own private space (3-minute personal server setup).
+• Per-device tokens encrypted in Android Keystore and revocable in 1 tap.
+• No ads, no trackers, no data resale.
 
-Setup guide: https://ruzu.me`,
+For power users: runs on any Ubuntu VPS and bridges MCP connectors and ACP agents (AGY, Claude Code, Codex, OpenCode). Setup guide: https://ruzu.me`,
+    graphics: {
+      icon: ["play-icon-512.png"],
+      featureGraphic: ["play-feature-en-1024x500.png"],
+      phoneScreenshots: [
+        "en/screenshot-1-onboarding.png",
+        "en/screenshot-2-visuals.png",
+        "en/screenshot-3-choice.png",
+        "en/screenshot-4-shield.png",
+      ],
+    },
   },
-};
-
-const GRAPHICS = {
-  icon: ["play-icon-512.png"],
-  featureGraphic: ["play-feature-1024x500.png"],
-  phoneScreenshots: [
-    "screenshot-1-onboarding.png",
-    "screenshot-4-visuals.png",
-    "screenshot-2-choice.png",
-    "screenshot-3-shield.png",
-  ],
 };
 
 function base64url(input) {
@@ -186,33 +197,7 @@ async function main() {
   const editId = edit.id;
   console.log(`Opened edit ${editId}`);
 
-  // 1. Inspect current tracks
-  try {
-    const tracks = await apiJson(
-      token,
-      "GET",
-      `${base}/edits/${editId}/tracks`
-    );
-    console.log(
-      "Current tracks:",
-      JSON.stringify(
-        (tracks.tracks || []).map((t) => ({
-          track: t.track,
-          releases: (t.releases || []).map((r) => ({
-            name: r.name,
-            status: r.status,
-            versionCodes: r.versionCodes,
-          })),
-        })),
-        null,
-        2
-      )
-    );
-  } catch (e) {
-    console.warn("Could not list tracks:", e.message);
-  }
-
-  // 2. Update app details (default language + support email + website)
+  // 1. Update app details (default language + support email + website)
   await apiJson(token, "PUT", `${base}/edits/${editId}/details`, {
     defaultLanguage: "fr-FR",
     contactEmail: "support@ruzu.me",
@@ -220,7 +205,7 @@ async function main() {
   });
   console.log("Updated app details (fr-FR, support@ruzu.me, https://ruzu.me)");
 
-  // 3. Update listings + upload images for fr-FR and en-US
+  // 2. Update localized listings + localized images for fr-FR and en-US
   for (const [lang, listing] of Object.entries(LISTINGS)) {
     await apiJson(
       token,
@@ -233,10 +218,9 @@ async function main() {
         fullDescription: listing.fullDescription,
       }
     );
-    console.log(`Updated listing text for ${lang}`);
+    console.log(`Updated listing text for ${lang} (${listing.title})`);
 
-    for (const [imageType, files] of Object.entries(GRAPHICS)) {
-      // Clear existing images of this type to avoid duplicates
+    for (const [imageType, files] of Object.entries(listing.graphics)) {
       try {
         await apiJson(
           token,
@@ -251,8 +235,8 @@ async function main() {
         }
       }
 
-      for (const fileName of files) {
-        const fullPath = path.join(ASSETS_DIR, fileName);
+      for (const relPath of files) {
+        const fullPath = path.join(ASSETS_DIR, relPath);
         if (!fs.existsSync(fullPath)) {
           throw new Error(`Missing asset file: ${fullPath}`);
         }
@@ -262,46 +246,38 @@ async function main() {
           fullPath
         );
         console.log(
-          `Uploaded ${lang}/${imageType}: ${fileName} (id=${uploaded?.image?.id || "ok"})`
+          `Uploaded ${lang}/${imageType}: ${relPath} (id=${uploaded?.image?.id || "ok"})`
         );
       }
     }
   }
 
-  // 4. Optionally promote existing versionCode to Closed Testing (alpha)
+  // 3. Optionally promote existing versionCode to Closed Testing (alpha)
   if (PROMOTE_CLOSED_VERSION && Number.isFinite(PROMOTE_CLOSED_VERSION)) {
-    console.log(
-      `Promoting versionCode ${PROMOTE_CLOSED_VERSION} to Closed Testing (alpha)...`
-    );
-    await apiJson(
-      token,
-      "PUT",
-      `${base}/edits/${editId}/tracks/alpha`,
-      {
-        track: "alpha",
-        releases: [
-          {
-            name: `1.7.0 (${PROMOTE_CLOSED_VERSION})`,
-            versionCodes: [String(PROMOTE_CLOSED_VERSION)],
-            status: "completed",
-            releaseNotes: [
-              {
-                language: "fr-FR",
-                text: "Première version bêta fermée de Ruzu : fil unique avec visuels riches, connecteurs OAuth 2.1 (Google Workspace, Notion, Linear, GitHub, Slack…), veille proactive et mode Démo intégré.",
-              },
-              {
-                language: "en-US",
-                text: "First closed beta release of Ruzu: unified minimalist thread with rich inline visuals, 1-tap OAuth 2.1 connectors, proactive watchers, and built-in Demo Mode.",
-              },
-            ],
-          },
-        ],
-      }
-    );
+    await apiJson(token, "PUT", `${base}/edits/${editId}/tracks/alpha`, {
+      track: "alpha",
+      releases: [
+        {
+          name: `1.7.1 (${PROMOTE_CLOSED_VERSION})`,
+          versionCodes: [String(PROMOTE_CLOSED_VERSION)],
+          status: "completed",
+          releaseNotes: [
+            {
+              language: "fr-FR",
+              text: "Ruzu — Ton gardien IA : interface bilingue Français / Anglais automatique selon la langue du téléphone.",
+            },
+            {
+              language: "en-US",
+              text: "Ruzu — Your AI Keeper: full English & French localization adapting automatically to your phone language.",
+            },
+          ],
+        },
+      ],
+    });
     console.log(`Assigned versionCode ${PROMOTE_CLOSED_VERSION} to alpha track`);
   }
 
-  // 5. Commit edit (fallback to changesNotSentForReview=true if Play requires it)
+  // 4. Commit edit
   try {
     const committed = await apiJson(
       token,
@@ -314,9 +290,6 @@ async function main() {
       e.status === 400 &&
       String(e.body || "").includes("changesNotSentForReview")
     ) {
-      console.log(
-        "Play Console requires changesNotSentForReview=true; retrying commit..."
-      );
       const committed = await apiJson(
         token,
         "POST",

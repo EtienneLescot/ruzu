@@ -21,7 +21,7 @@ function buildAppleAppSiteAssociation(env) {
         {
           appIDs: [`${teamId}.me.ruzu.app`],
           components: [
-            { "/": "/pair", comment: "Ruzu VM QR pairing" },
+            { "/": "/pair", comment: "Ruzu QR pairing" },
             { "/": "/open/*", comment: "Ruzu deep links (threads, approvals, browser, routines, settings, permissions)" },
             { "/": "/oauth-callback", comment: "Ruzu OAuth callback" },
             { "/": "/share", comment: "Ruzu share sheet" },
@@ -48,33 +48,46 @@ function sanitizeDeepLinkPath(raw) {
     .slice(0, 240);
 }
 
-function resolveFallbackRoute(url) {
+function detectRequestLang(request) {
+  const accept = (request.headers.get("Accept-Language") || "").toLowerCase();
+  const primary = accept.split(",")[0] || "";
+  return primary.startsWith("fr") ? "fr" : "en";
+}
+
+function resolveFallbackRoute(url, lang) {
+  const isFr = lang === "fr";
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
   const search = url.search.replace(/[\r\n\0<>`"']/g, "").slice(0, 1024);
 
   if (pathname === "/pair") {
     return {
-      title: "Appairer ta VM Ruzu",
-      subtitle: "Ouvre ce lien directement sur ton téléphone avec l'app Ruzu pour finaliser l'appairage chiffré.",
-      badge: "Appairage sécurisé",
+      title: isFr ? "Connecter ton Ruzu" : "Connect your Ruzu",
+      subtitle: isFr
+        ? "Ouvre ce lien sur ton téléphone avec l’app Ruzu pour finaliser l’appairage chiffré."
+        : "Open this link on your phone with the Ruzu app to finish encrypted pairing.",
+      badge: isFr ? "Appairage sécurisé" : "Secure pairing",
       deepLink: `ruzu://pair${search}`,
     };
   }
 
   if (pathname === "/oauth-callback") {
     return {
-      title: "Retour vers Ruzu",
-      subtitle: "La connexion est terminée. Reviens dans ton application Ruzu pour continuer.",
-      badge: "Connexion OAuth",
+      title: isFr ? "Retour vers Ruzu" : "Return to Ruzu",
+      subtitle: isFr
+        ? "La connexion est terminée. Reviens dans ton application Ruzu pour continuer."
+        : "Connection complete. Head back to the Ruzu app to continue.",
+      badge: isFr ? "Connexion terminée" : "Sign-in complete",
       deepLink: `ruzu://oauth-callback${search}`,
     };
   }
 
   if (pathname === "/share") {
     return {
-      title: "Partager avec Ruzu",
-      subtitle: "Envoie ce contenu directement dans le compositeur de ton assistant personnel Ruzu.",
-      badge: "Partage rapide",
+      title: isFr ? "Partager avec Ruzu" : "Share with Ruzu",
+      subtitle: isFr
+        ? "Envoie ce contenu directement dans le fil de ton gardien IA Ruzu."
+        : "Send this item directly to your Ruzu AI Keeper thread.",
+      badge: isFr ? "Partage rapide" : "Quick share",
       deepLink: `ruzu://share${search}`,
     };
   }
@@ -82,26 +95,44 @@ function resolveFallbackRoute(url) {
   if (pathname === "/open" || pathname.startsWith("/open/")) {
     const rest = sanitizeDeepLinkPath(pathname.slice("/open".length));
     const target = rest || "settings";
-    const sectionLabels = {
+    const sectionLabelsFr = {
       browser: "Navigateur en direct",
       takeover: "Reprise en main",
-      routines: "Routines & Veille proactive",
+      routines: "Veilles & rappels",
       watchers: "Veille proactive",
-      extensions: "Connecteurs & Canaux",
-      connectors: "Connecteurs",
+      extensions: "Comptes & outils",
+      connectors: "Comptes connectés",
       channels: "Canaux externes",
-      memory: "Mémoire persistante",
-      activity: "Journal d'activité",
-      artifacts: "Fichiers & Livrables",
-      settings: "Réglages Ruzu",
-      engines: "Moteurs d'agent (ACP)",
-      permissions: "Autorisations & Liens natifs",
+      memory: "Mémoire",
+      activity: "Journal d’activité",
+      artifacts: "Fichiers & livrables",
+      settings: "Paramètres Ruzu",
+      engines: "Ton IA",
+      permissions: "Autorisations",
+    };
+    const sectionLabelsEn = {
+      browser: "Live Browser",
+      takeover: "Take Over",
+      routines: "Watchers & Reminders",
+      watchers: "Proactive Watchers",
+      extensions: "Accounts & Tools",
+      connectors: "Connected Accounts",
+      channels: "External Channels",
+      memory: "Memory",
+      activity: "Activity Log",
+      artifacts: "Files & Deliverables",
+      settings: "Ruzu Settings",
+      engines: "Your AI",
+      permissions: "Permissions",
     };
     const head = target.split("/")[0] || "";
-    const label = sectionLabels[head] || "Lien direct Ruzu";
+    const labels = isFr ? sectionLabelsFr : sectionLabelsEn;
+    const label = labels[head] || (isFr ? "Lien direct Ruzu" : "Ruzu Direct Link");
     return {
-      title: "Ouvrir dans Ruzu",
-      subtitle: `Ce lien pointe vers « ${label} » dans ton application Ruzu.`,
+      title: isFr ? "Ouvrir dans Ruzu" : "Open in Ruzu",
+      subtitle: isFr
+        ? `Ce lien pointe vers « ${label} » dans ton application Ruzu.`
+        : `This link opens "${label}" in your Ruzu app.`,
       badge: label,
       deepLink: `ruzu://${target}${search}`,
     };
@@ -110,14 +141,20 @@ function resolveFallbackRoute(url) {
   return null;
 }
 
-function renderSmartFallbackHtml(route) {
+function renderSmartFallbackHtml(route, lang) {
+  const isFr = lang === "fr";
   const safeTitle = escapeHtml(route.title);
   const safeSubtitle = escapeHtml(route.subtitle);
   const safeBadge = escapeHtml(route.badge);
   const safeDeepLink = escapeHtml(route.deepLink);
+  const openBtn = isFr ? "Ouvrir dans Ruzu" : "Open in Ruzu";
+  const installBtn = isFr ? "Installer Ruzu sur Android / iOS" : "Install Ruzu on Android / iOS";
+  const hint = isFr
+    ? "Ton gardien IA · tes données restent exclusivement chez toi."
+    : "Your AI Keeper · your data stays exclusively in your private space.";
 
   return `<!DOCTYPE html>
-<html lang="fr">
+<html lang="${lang}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -197,11 +234,7 @@ function renderSmartFallbackHtml(route) {
       font-size: 0.95rem;
       line-height: 1.55;
     }
-    .actions {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
+    .actions { display: flex; flex-direction: column; gap: 10px; }
     .btn {
       display: inline-flex;
       align-items: center;
@@ -215,22 +248,14 @@ function renderSmartFallbackHtml(route) {
       transition: opacity 0.15s ease;
     }
     .btn:hover { opacity: 0.92; }
-    .btn-primary {
-      background: var(--ink);
-      color: #101A12;
-    }
+    .btn-primary { background: var(--ink); color: #101A12; }
     .btn-secondary {
       background: var(--surface-raised);
       color: var(--ink);
       border: 1px solid var(--line);
       font-weight: 500;
     }
-    .hint {
-      margin-top: 18px;
-      font-size: 0.8rem;
-      color: var(--ink-muted);
-      opacity: 0.8;
-    }
+    .hint { margin-top: 18px; font-size: 0.8rem; color: var(--ink-muted); opacity: 0.8; }
   </style>
 </head>
 <body>
@@ -240,10 +265,10 @@ function renderSmartFallbackHtml(route) {
     <h1>${safeTitle}</h1>
     <p>${safeSubtitle}</p>
     <div class="actions">
-      <a class="btn btn-primary" href="${safeDeepLink}">Ouvrir dans Ruzu</a>
-      <a class="btn btn-secondary" href="https://ruzu.me/">Installer Ruzu sur Android / iOS</a>
+      <a class="btn btn-primary" href="${safeDeepLink}">${openBtn}</a>
+      <a class="btn btn-secondary" href="https://ruzu.me/">${installBtn}</a>
     </div>
-    <p class="hint">100 % souverain · tes données restent exclusivement sur ta VM.</p>
+    <p class="hint">${hint}</p>
   </main>
 </body>
 </html>`;
@@ -282,13 +307,15 @@ export default {
       });
     }
 
-    const fallbackRoute = resolveFallbackRoute(url);
+    const lang = detectRequestLang(request);
+    const fallbackRoute = resolveFallbackRoute(url, lang);
     if (fallbackRoute) {
-      return new Response(renderSmartFallbackHtml(fallbackRoute), {
+      return new Response(renderSmartFallbackHtml(fallbackRoute, lang), {
         status: 200,
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
+          "Vary": "Accept-Language",
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",
           "Content-Security-Policy":
