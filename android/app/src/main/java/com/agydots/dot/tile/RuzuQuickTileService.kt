@@ -7,6 +7,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.agydots.dot.MainActivity
+import com.agydots.dot.R
 
 class RuzuQuickTileService : TileService() {
 
@@ -14,8 +15,8 @@ class RuzuQuickTileService : TileService() {
         super.onStartListening()
         val tile = qsTile ?: return
         tile.state = Tile.STATE_INACTIVE
-        tile.label = "Parler à Ruzu"
-        tile.subtitle = "Dictée vocale"
+        tile.label = getString(R.string.tile_ruzu_label)
+        tile.subtitle = getString(R.string.tile_ruzu_subtitle)
         tile.updateTile()
     }
 

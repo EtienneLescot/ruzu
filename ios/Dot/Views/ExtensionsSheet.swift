@@ -52,12 +52,12 @@ struct ExtensionsSheet: View {
             return viewModel.remoteMcpPresets
         }
         return [
-            RemoteMcpPreset(id: "notion", name: "Notion", description: "Pages et bases de données.", defaultUrl: "https://mcp.notion.com/mcp", authHint: "Token d'intégration Notion"),
-            RemoteMcpPreset(id: "github", name: "GitHub", description: "Dépôts, issues et PR.", defaultUrl: "https://api.githubcopilot.com/mcp/", authHint: "Personal Access Token GitHub"),
-            RemoteMcpPreset(id: "linear", name: "Linear", description: "Issues et projets.", defaultUrl: "https://mcp.linear.app/mcp", authHint: "Clé API Linear"),
-            RemoteMcpPreset(id: "slack", name: "Slack", description: "Canaux et messages.", defaultUrl: "https://mcp.slack.com/mcp", authHint: "Token Slack"),
-            RemoteMcpPreset(id: "zapier", name: "Zapier", description: "Automatisations Zapier MCP.", defaultUrl: "https://mcp.zapier.com/api/mcp/mcp", authHint: "Clé Bearer MCP Zapier"),
-            RemoteMcpPreset(id: "custom", name: "Personnalisé", description: "Serveur MCP Streamable HTTP.", defaultUrl: "https://", authHint: "Bearer token optionnel")
+            RemoteMcpPreset(id: "notion", name: "Notion", description: tr("Pages et bases de données.", "Pages and databases."), defaultUrl: "https://mcp.notion.com/mcp", authHint: tr("Jeton d'intégration Notion", "Notion integration token")),
+            RemoteMcpPreset(id: "github", name: "GitHub", description: tr("Dépôts, issues et PR.", "Repositories, issues, and PRs."), defaultUrl: "https://api.githubcopilot.com/mcp/", authHint: tr("Personal Access Token GitHub", "GitHub Personal Access Token")),
+            RemoteMcpPreset(id: "linear", name: "Linear", description: tr("Issues et projets.", "Issues and projects."), defaultUrl: "https://mcp.linear.app/mcp", authHint: tr("Clé API Linear", "Linear API key")),
+            RemoteMcpPreset(id: "slack", name: "Slack", description: tr("Canaux et messages.", "Channels and messages."), defaultUrl: "https://mcp.slack.com/mcp", authHint: tr("Jeton Slack", "Slack token")),
+            RemoteMcpPreset(id: "zapier", name: "Zapier", description: tr("Automatisations Zapier.", "Zapier automations."), defaultUrl: "https://mcp.zapier.com/api/mcp/mcp", authHint: tr("Clé Bearer Zapier", "Zapier Bearer key")),
+            RemoteMcpPreset(id: "custom", name: tr("Personnalisé", "Custom"), description: tr("Service compatible Streamable HTTP.", "Streamable HTTP compatible service."), defaultUrl: "https://", authHint: tr("Jeton Bearer (optionnel)", "Optional Bearer token"))
         ]
     }
 
@@ -72,7 +72,7 @@ struct ExtensionsSheet: View {
 
     private var vmCallbackHint: String {
         let base = HubUrlHelper.normalizeBaseUrl(viewModel.config.serverUrl)
-        return base.isEmpty ? "https://<ta-vm>/api/connectors/google/callback" : "\(base)/api/connectors/google/callback"
+        return base.isEmpty ? tr("https://<ton-serveur>/api/connectors/google/callback", "https://<your-server>/api/connectors/google/callback") : "\(base)/api/connectors/google/callback"
     }
 
     var body: some View {
@@ -87,7 +87,7 @@ struct ExtensionsSheet: View {
                 // MARK: - Agent-Agnostic Native API Connectors
                 Section {
                     if nativeConnectors.isEmpty {
-                        Text("Chargement des connecteurs de ta VM…")
+                        Text(tr("Chargement des connecteurs de ton serveur privé…", "Loading connectors from your private server…"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -103,9 +103,12 @@ struct ExtensionsSheet: View {
                         }
                     }
                 } header: {
-                    Text("Connecteurs natifs (API)")
+                    Text(tr("Services connectés", "Connected services"))
                 } footer: {
-                    Text("Partagés avec tous les agents ACP (AGY, Claude, Codex, OpenCode). Les jetons restent chiffrés sur ta VM.")
+                    Text(tr(
+                        "Partagés avec l'IA de ton choix (Gemini, Claude, ChatGPT…). Tes accès restent chiffrés sur ton serveur privé.",
+                        "Shared across your AI of choice (Gemini, Claude, ChatGPT…). Your tokens stay encrypted on your private server."
+                    ))
                 }
 
                 // MARK: - Remote MCP Servers
@@ -114,9 +117,9 @@ struct ExtensionsSheet: View {
                         remoteMcpConnectorRow(connector)
                     }
 
-                    DisclosureGroup("+ Connecter un serveur MCP", isExpanded: $showRemoteMcpForm) {
+                    DisclosureGroup(tr("+ Connecter une application", "+ Connect an app"), isExpanded: $showRemoteMcpForm) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Picker("Catalogue", selection: $selectedMcpPresetId) {
+                            Picker(tr("Catalogue", "Catalog"), selection: $selectedMcpPresetId) {
                                 ForEach(effectiveRemoteMcpPresets) { preset in
                                     Text(preset.name).tag(preset.id)
                                 }
@@ -134,17 +137,17 @@ struct ExtensionsSheet: View {
                                     .foregroundStyle(.secondary)
                             }
 
-                            TextField("Nom du serveur (ex: Notion)", text: $remoteMcpName)
-                            TextField("URL HTTPS du serveur MCP", text: $remoteMcpUrl)
+                            TextField(tr("Nom du service (ex: Notion)", "Service name (e.g. Notion)"), text: $remoteMcpName)
+                            TextField(tr("URL HTTPS du service", "Service HTTPS URL"), text: $remoteMcpUrl)
                                 .keyboardType(.URL)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                            SecureField(selectedMcpPreset?.authHint ?? "Jeton Bearer (optionnel)", text: $remoteMcpToken)
+                            SecureField(selectedMcpPreset?.authHint ?? tr("Jeton Bearer (optionnel)", "Bearer token (optional)"), text: $remoteMcpToken)
 
-                            Picker("Autonomie Sentinel", selection: $remoteMcpAutonomy) {
-                                Text("Lecture seule").tag("readonly")
-                                Text("Valider écriture").tag("ask_before_write")
-                                Text("Autonome").tag("autonomous")
+                            Picker(tr("Autonomie Sentinel", "Sentinel Autonomy"), selection: $remoteMcpAutonomy) {
+                                Text(tr("Lecture seule", "Read-only")).tag("readonly")
+                                Text(tr("Valider écriture", "Ask before write")).tag("ask_before_write")
+                                Text(tr("Autonome", "Autonomous")).tag("autonomous")
                             }
                             .pickerStyle(.segmented)
 
@@ -164,7 +167,7 @@ struct ExtensionsSheet: View {
                                         showRemoteMcpForm = false
                                     }
                                 } label: {
-                                    Text("Connexion OAuth 2.1 (1-clic)")
+                                    Text(tr("Connexion rapide en 1 clic", "1-click quick sign-in"))
                                         .fontWeight(.semibold)
                                         .foregroundStyle(RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
@@ -199,7 +202,7 @@ struct ExtensionsSheet: View {
                                 if viewModel.isBusyConnector {
                                     ProgressView().frame(maxWidth: .infinity)
                                 } else {
-                                    Text("Connecter le serveur MCP")
+                                    Text(tr("Connecter avec jeton", "Connect with token"))
                                         .fontWeight(.semibold)
                                         .foregroundStyle(RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
@@ -217,9 +220,12 @@ struct ExtensionsSheet: View {
                     }
                     .font(.subheadline)
                 } header: {
-                    Text("Serveurs MCP distants")
+                    Text(tr("Applications & Outils externes", "External Apps & Tools"))
                 } footer: {
-                    Text("Notion, Linear, Figma, GitHub, Slack, Canva, Stripe, Vercel, Supabase, Cloudflare ou tout serveur MCP HTTPS — partagés sur tous tes moteurs ACP.")
+                    Text(tr(
+                        "Notion, Linear, Figma, GitHub, Slack, Canva, Stripe, Vercel, Supabase, Cloudflare ou tout autre outil HTTPS — partagés avec l'IA de ton choix.",
+                        "Notion, Linear, Figma, GitHub, Slack, Canva, Stripe, Vercel, Supabase, Cloudflare, or any HTTPS tool — shared across your AI of choice."
+                    ))
                 }
 
                 if let gateway = viewModel.gatewayOverview {
@@ -229,12 +235,15 @@ struct ExtensionsSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(bridged.name)
                                         .font(.subheadline.weight(.medium))
-                                    Text("Source : \(bridged.sourceEngine) · partagé sur tous les agents")
+                                    Text(tr(
+                                        "Source : \(bridged.sourceEngine) · partagé sur toutes tes IA",
+                                        "Source: \(bridged.sourceEngine) · shared across all your AIs"
+                                    ))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button("Retirer", role: .destructive) {
+                                Button(tr("Retirer", "Remove"), role: .destructive) {
                                     Task { await viewModel.removeBridgedStdio(id: bridged.id) }
                                 }
                                 .font(.caption)
@@ -248,12 +257,15 @@ struct ExtensionsSheet: View {
                                     Text(eng.engineName)
                                         .font(.subheadline.weight(.semibold))
                                     Spacer()
-                                    Text(eng.active ? "Actif" : (eng.installed ? "Prêt (Multi-ACP)" : "Config"))
+                                    Text(eng.active ? tr("Actif", "Active") : (eng.installed ? tr("Prêt", "Ready") : tr("Config", "Config")))
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(eng.active ? RuzuTheme.jade : .secondary)
                                 }
                                 if !eng.plugins.isEmpty {
-                                    Text("Plugins : \(eng.plugins.map(\.name).joined(separator: ", "))")
+                                    Text(tr(
+                                        "Plugins : \(eng.plugins.map(\.name).joined(separator: ", "))",
+                                        "Plugins: \(eng.plugins.map(\.name).joined(separator: ", "))"
+                                    ))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -262,18 +274,18 @@ struct ExtensionsSheet: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(mcp.name)
                                                 .font(.caption.weight(.medium))
-                                            Text(mcp.transport == "http" ? (mcp.url ?? "HTTP") : "Local (\(mcp.command ?? "stdio"))")
+                                            Text(mcp.transport == "http" ? (mcp.url ?? "HTTP") : tr("Local (\(mcp.command ?? "local"))", "Local (\(mcp.command ?? "local"))"))
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)
                                         }
                                         Spacer()
                                         if mcp.alreadyShared {
-                                            Text("Partagé ✓")
+                                            Text(tr("Partagé ✓", "Shared ✓"))
                                                 .font(.caption2.weight(.semibold))
                                                 .foregroundStyle(RuzuTheme.jade)
                                         } else {
-                                            Button("Partager") {
+                                            Button(tr("Partager", "Share")) {
                                                 Task { await viewModel.bridgeEngineMcp(engineId: eng.engineId, mcpName: mcp.name) }
                                             }
                                             .font(.caption2.weight(.semibold))
@@ -285,9 +297,12 @@ struct ExtensionsSheet: View {
                             .padding(.vertical, 2)
                         }
                     } header: {
-                        Text("Passerelle ACP & Plugins moteurs")
+                        Text(tr("Passerelle & Plugins IA", "AI Gateway & Plugins"))
                     } footer: {
-                        Text("Partage tes connecteurs entre AGY, Claude, Codex et OpenCode · Routage Multi-ACP actif.")
+                        Text(tr(
+                            "Partage tes connecteurs entre toutes tes IA (Gemini, Claude, ChatGPT, OpenCode…).",
+                            "Share your connectors across all your AIs (Gemini, Claude, ChatGPT, OpenCode…)."
+                        ))
                     }
                 }
 
@@ -296,7 +311,7 @@ struct ExtensionsSheet: View {
                     if let signingSecret = viewModel.lastWebhookSigningSecret, !signingSecret.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Label("Secret HMAC-SHA256 généré", systemImage: "key.fill")
+                                Label(tr("Secret de signature généré", "Signing secret generated"), systemImage: "key.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(RuzuTheme.jade)
                                 Spacer()
@@ -314,16 +329,16 @@ struct ExtensionsSheet: View {
                                 .foregroundStyle(RuzuTheme.textHi)
                                 .textSelection(.enabled)
                             if let inbound = viewModel.lastWebhookInboundPath, !inbound.isEmpty {
-                                Text("Endpoint entrant : \(inbound)")
+                                Text(tr("Endpoint entrant : \(inbound)", "Inbound endpoint: \(inbound)"))
                                     .font(.system(.caption2, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                             }
                             Button {
                                 UIPasteboard.general.string = signingSecret
-                                copiedLabel = "Secret HMAC copié"
+                                copiedLabel = tr("Secret copié", "Secret copied")
                             } label: {
-                                Label("Copier le secret HMAC", systemImage: "doc.on.doc")
+                                Label(tr("Copier le secret", "Copy secret"), systemImage: "doc.on.doc")
                                     .font(.caption.weight(.semibold))
                             }
                             .buttonStyle(.bordered)
@@ -344,23 +359,26 @@ struct ExtensionsSheet: View {
 
                     DisclosureGroup(
                         viewModel.channels.contains(where: { $0.kind == "telegram" })
-                            ? "Reconfigurer le bot Telegram"
-                            : "+ Connecter un bot Telegram",
+                            ? tr("Reconfigurer le bot Telegram", "Reconfigure Telegram bot")
+                            : tr("+ Connecter un bot Telegram", "+ Connect a Telegram bot"),
                         isExpanded: $showTelegramForm
                     ) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Crée un bot sur @BotFather puis colle son token. Aucun port ouvert requis (long-polling sortant + code Zero-Trust RUZU-XXXXXX).")
+                            Text(tr(
+                                "Crée un bot sur @BotFather puis colle son jeton. Aucun port ouvert requis (connexion sortante sécurisée + code RUZU-XXXXXX).",
+                                "Create a bot with @BotFather and paste its token. No open ports needed (secure outbound connection + RUZU-XXXXXX code)."
+                            ))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
 
-                            SecureField("Token BotFather (ex: 123456:ABC…)", text: $telegramBotToken)
+                            SecureField(tr("Jeton BotFather (ex: 123456:ABC…)", "BotFather token (e.g. 123456:ABC…)"), text: $telegramBotToken)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                            TextField("Nom affiché (optionnel)", text: $telegramDisplayName)
+                            TextField(tr("Nom affiché (optionnel)", "Display name (optional)"), text: $telegramDisplayName)
 
-                            Toggle("Relayer la veille proactive", isOn: $telegramForwardWatchers)
+                            Toggle(tr("Relayer la veille proactive", "Forward proactive watchers"), isOn: $telegramForwardWatchers)
                                 .font(.caption)
-                            Toggle("Relayer les validations Sentinel", isOn: $telegramForwardSentinel)
+                            Toggle(tr("Relayer les validations Sentinel", "Forward Sentinel approvals"), isOn: $telegramForwardSentinel)
                                 .font(.caption)
 
                             Button {
@@ -385,7 +403,7 @@ struct ExtensionsSheet: View {
                                 if viewModel.isBusyChannel {
                                     ProgressView().frame(maxWidth: .infinity)
                                 } else {
-                                    Text("Connecter Telegram & Générer code")
+                                    Text(tr("Connecter Telegram & Générer code", "Connect Telegram & Generate code"))
                                         .fontWeight(.semibold)
                                         .foregroundStyle(RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
@@ -402,24 +420,27 @@ struct ExtensionsSheet: View {
                     }
                     .font(.subheadline)
 
-                    DisclosureGroup("+ Ajouter un Webhook / Bridge WhatsApp", isExpanded: $showWebhookForm) {
+                    DisclosureGroup(tr("+ Ajouter un Webhook / Bridge WhatsApp", "+ Add a Webhook / WhatsApp Bridge"), isExpanded: $showWebhookForm) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Connecte n8n, Make, Zapier ou un bridge WhatsApp en HTTPS. Signé par HMAC-SHA256 et protégé anti-SSRF.")
+                            Text(tr(
+                                "Connecte n8n, Make, Zapier ou un bridge WhatsApp en HTTPS avec signature sécurisée.",
+                                "Connect n8n, Make, Zapier, or a WhatsApp bridge over HTTPS with signed requests."
+                            ))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
 
-                            TextField("Nom du canal (ex: WhatsApp / n8n)", text: $webhookDisplayName)
-                            TextField("URL Webhook HTTPS", text: $webhookUrl)
+                            TextField(tr("Nom du canal (ex: WhatsApp / n8n)", "Channel name (e.g. WhatsApp / n8n)"), text: $webhookDisplayName)
+                            TextField(tr("URL Webhook HTTPS", "HTTPS Webhook URL"), text: $webhookUrl)
                                 .keyboardType(.URL)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                            SecureField("Secret HMAC (optionnel, généré auto)", text: $webhookSecret)
+                            SecureField(tr("Secret HMAC (optionnel, généré auto)", "HMAC secret (optional, auto-generated)"), text: $webhookSecret)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
 
-                            Toggle("Relayer la veille proactive", isOn: $webhookForwardWatchers)
+                            Toggle(tr("Relayer la veille proactive", "Forward proactive watchers"), isOn: $webhookForwardWatchers)
                                 .font(.caption)
-                            Toggle("Relayer les validations Sentinel", isOn: $webhookForwardSentinel)
+                            Toggle(tr("Relayer les validations Sentinel", "Forward Sentinel approvals"), isOn: $webhookForwardSentinel)
                                 .font(.caption)
 
                             Button {
@@ -447,7 +468,7 @@ struct ExtensionsSheet: View {
                                 if viewModel.isBusyChannel {
                                     ProgressView().frame(maxWidth: .infinity)
                                 } else {
-                                    Text("Connecter le Webhook")
+                                    Text(tr("Connecter le Webhook", "Connect Webhook"))
                                         .fontWeight(.semibold)
                                         .foregroundStyle(RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
@@ -465,9 +486,12 @@ struct ExtensionsSheet: View {
                     }
                     .font(.subheadline)
                 } header: {
-                    Text("Canaux externes (Telegram, Webhook / WhatsApp)")
+                    Text(tr("Canaux externes (Telegram, Webhook / WhatsApp)", "External Channels (Telegram, Webhook / WhatsApp)"))
                 } footer: {
-                    Text("Pilote Ruzu et reçois tes alertes Sentinel & veille proactive sur Telegram ou ton bridge WhatsApp/Webhook (appairage Zero-Trust + signatures HMAC-SHA256).")
+                    Text(tr(
+                        "Pilote Ruzu et reçois tes alertes Sentinel & veille proactive sur Telegram ou ton bridge WhatsApp/Webhook.",
+                        "Control Ruzu and receive your Sentinel approvals & proactive alerts on Telegram or your WhatsApp/Webhook bridge."
+                    ))
                 }
 
                 // MARK: - Password Managers
@@ -496,8 +520,8 @@ struct ExtensionsSheet: View {
                         if !(gpm.googleConnected && synced) {
                             Text(
                                 googleSignedInOnly
-                                    ? "Ton compte Google est déjà connecté. Active la synchronisation pour autoriser le remplissage automatique."
-                                    : "Permet à Ruzu de remplir tes mots de passe automatiquement, sans jamais les voir."
+                                    ? tr("Ton compte Google est déjà connecté. Active la synchronisation pour autoriser le remplissage automatique.", "Your Google account is already signed in. Turn on sync to allow autofill.")
+                                    : tr("Permet à Ruzu de remplir tes mots de passe automatiquement, sans jamais les voir.", "Lets Ruzu autofill your passwords securely without ever seeing them.")
                             )
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -508,7 +532,7 @@ struct ExtensionsSheet: View {
                                 if viewModel.isConnectingGoogle {
                                     ProgressView().frame(maxWidth: .infinity)
                                 } else {
-                                    Text("Activer Google Password Manager")
+                                    Text(tr("Activer Google Password Manager", "Enable Google Password Manager"))
                                         .fontWeight(.semibold)
                                         .foregroundStyle(RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
@@ -521,13 +545,16 @@ struct ExtensionsSheet: View {
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text("Gestionnaires de mots de passe")
+                    Text(tr("Coffre-fort de mots de passe", "Password Vault"))
                 }
 
                 // MARK: - Connected Browser Sites
-                Section("Sites connectés (Navigateur)") {
+                Section(tr("Sites connectés (Navigateur)", "Connected Sites (Browser)")) {
                     if viewModel.connectedSites.isEmpty {
-                        Text("Aucun site connecté pour le moment. Demande simplement à Ruzu de se connecter dans le fil.")
+                        Text(tr(
+                            "Aucun site connecté pour le moment. Demande simplement à Ruzu de se connecter dans le fil.",
+                            "No connected sites yet. Just ask Ruzu to sign in from the chat."
+                        ))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -547,7 +574,7 @@ struct ExtensionsSheet: View {
                     }
                 }
             }
-            .navigationTitle("Connecteurs & Coffres")
+            .navigationTitle(tr("Comptes & Coffre", "Accounts & Vault"))
             .task {
                 await viewModel.refreshConnectors()
                 await viewModel.refreshChannels()
@@ -556,7 +583,7 @@ struct ExtensionsSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
         }
@@ -577,7 +604,7 @@ struct ExtensionsSheet: View {
                             .font(.headline)
                             .lineLimit(1)
                         if isTelegram {
-                            Text(channel.paired ? "Lié" : "À appairer")
+                            Text(channel.paired ? tr("Lié", "Linked") : tr("À appairer", "Pairing needed"))
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -588,16 +615,16 @@ struct ExtensionsSheet: View {
                     }
 
                     if isTelegram {
-                        let handle = channel.botUsername.map { $0.hasPrefix("@") ? $0 : "@\($0)" } ?? "Bot Telegram"
+                        let handle = channel.botUsername.map { $0.hasPrefix("@") ? $0 : "@\($0)" } ?? tr("Bot Telegram", "Telegram Bot")
                         let ownerInfo: String = {
                             if channel.paired {
                                 if let label = channel.pairedChatLabel, !label.isEmpty {
-                                    return "Propriétaire : \(label)"
+                                    return tr("Propriétaire : \(label)", "Owner: \(label)")
                                 }
                                 let n = max(1, channel.pairedChatsCount)
-                                return "\(n) chat\(n > 1 ? "s" : "") lié\(n > 1 ? "s" : "")"
+                                return tr("\(n) chat\(n > 1 ? "s" : "") lié\(n > 1 ? "s" : "")", "\(n) linked chat\(n == 1 ? "" : "s")")
                             }
-                            return "En attente de /pair sur Telegram"
+                            return tr("En attente de /pair sur Telegram", "Waiting for /pair on Telegram")
                         }()
                         Text("\(handle) · \(ownerInfo)")
                             .font(.caption)
@@ -621,7 +648,7 @@ struct ExtensionsSheet: View {
 
             if isTelegram, let code = channel.pairingCode, !code.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Code d'appairage Zero-Trust (10 min)")
+                    Text(tr("Code d'appairage (10 min)", "Pairing code (10 min)"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(RuzuTheme.textMuted)
                     HStack {
@@ -632,9 +659,9 @@ struct ExtensionsSheet: View {
                         Spacer()
                         Button {
                             UIPasteboard.general.string = "/pair \(code)"
-                            copiedLabel = "Commande /pair \(code) copiée"
+                            copiedLabel = tr("Commande /pair \(code) copiée", "Copied /pair \(code)")
                         } label: {
-                            Label("Copier", systemImage: "doc.on.doc")
+                            Label(tr("Copier", "Copy"), systemImage: "doc.on.doc")
                                 .font(.caption2.weight(.semibold))
                         }
                         .buttonStyle(.bordered)
@@ -649,7 +676,10 @@ struct ExtensionsSheet: View {
                         .buttonStyle(.bordered)
                         .disabled(viewModel.isBusyChannel)
                     }
-                    Text("Envoie `/pair \(code)` à ton bot sur Telegram. Les autres comptes sont ignorés.")
+                    Text(tr(
+                        "Envoie /pair \(code) à ton bot sur Telegram. Les autres comptes sont ignorés.",
+                        "Send /pair \(code) to your Telegram bot. Other accounts are ignored."
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -660,7 +690,7 @@ struct ExtensionsSheet: View {
                 Button {
                     Task { await viewModel.regenerateTelegramPairingCode() }
                 } label: {
-                    Label("Générer un nouveau code d'appairage", systemImage: "key.radiowaves.forward")
+                    Label(tr("Générer un nouveau code d'appairage", "Generate a new pairing code"), systemImage: "key.radiowaves.forward")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
@@ -668,19 +698,19 @@ struct ExtensionsSheet: View {
             }
 
             if let err = channel.lastError, !err.isEmpty {
-                Text("Dernière erreur : \(err)")
+                Text(tr("Dernière erreur : \(err)", "Last error: \(err)"))
                     .font(.caption2)
                     .foregroundStyle(Color.red)
             }
 
             VStack(spacing: 6) {
-                Toggle("Relayer la veille proactive", isOn: Binding(
+                Toggle(tr("Relayer la veille proactive", "Forward proactive watchers"), isOn: Binding(
                     get: { channel.forwardWatchers },
                     set: { val in Task { await viewModel.updateChannel(id: channel.id, forwardWatchers: val) } }
                 ))
                 .font(.caption)
 
-                Toggle("Relayer les validations Sentinel", isOn: Binding(
+                Toggle(tr("Relayer les validations Sentinel", "Forward Sentinel approvals"), isOn: Binding(
                     get: { channel.forwardSentinel },
                     set: { val in Task { await viewModel.updateChannel(id: channel.id, forwardSentinel: val) } }
                 ))
@@ -695,7 +725,7 @@ struct ExtensionsSheet: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Button("Déconnecter", role: .destructive) {
+                Button(tr("Déconnecter", "Disconnect"), role: .destructive) {
                     Task { await viewModel.deleteChannel(id: channel.id) }
                 }
                 .buttonStyle(.borderless)
@@ -713,8 +743,10 @@ struct ExtensionsSheet: View {
                     .foregroundStyle(connector.connected && connector.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(connector.displayName).font(.headline)
-                    let modeTag = connector.authMode == "byo" ? "Client ID souverain" : "Relais auth.ruzu.me"
-                    Text(connector.connected ? "\(connector.accountLabel ?? "Connecté") · \(modeTag)" : "Gmail, Agenda, Drive, Docs & Sheets")
+                    let modeTag = connector.authMode == "byo" ? tr("Client ID privé", "Custom Client ID") : tr("Relais auth.ruzu.me", "auth.ruzu.me relay")
+                    Text(connector.connected
+                        ? "\(connector.accountLabel ?? tr("Connecté", "Connected")) · \(modeTag)"
+                        : tr("Gmail, Agenda, Drive, Docs & Sheets", "Gmail, Calendar, Drive, Docs & Sheets"))
                         .font(.caption)
                         .foregroundStyle(connector.connected ? .green : .secondary)
                 }
@@ -730,7 +762,7 @@ struct ExtensionsSheet: View {
 
             if connector.connected {
                 autonomyPicker(connector)
-                Button("Déconnecter", role: .destructive) {
+                Button(tr("Déconnecter", "Disconnect"), role: .destructive) {
                     Task { await viewModel.disconnectConnector(id: connector.id) }
                 }
                 .buttonStyle(.borderless)
@@ -742,7 +774,7 @@ struct ExtensionsSheet: View {
                     if viewModel.isBusyConnector {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
-                        Text("Connecter Google Workspace")
+                        Text(tr("Connecter Google Workspace", "Connect Google Workspace"))
                             .fontWeight(.semibold)
                             .foregroundStyle(RuzuTheme.onInk)
                             .frame(maxWidth: .infinity)
@@ -752,20 +784,20 @@ struct ExtensionsSheet: View {
                 .tint(RuzuTheme.textHi)
                 .disabled(viewModel.isBusyConnector)
 
-                DisclosureGroup("Utiliser mon propre Client ID Google (souverain)", isExpanded: $showByoGoogle) {
+                DisclosureGroup(tr("Utiliser mon propre Client ID Google (avancé)", "Use my own Google Client ID (advanced)"), isExpanded: $showByoGoogle) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("URI de redirection sur ta VM :")
+                        Text(tr("URI de redirection sur ton serveur privé :", "Redirect URI on your private server:"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Text(vmCallbackHint)
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(RuzuTheme.jade)
                             .textSelection(.enabled)
-                        TextField("Client ID Google", text: $byoClientId)
+                        TextField(tr("Client ID Google", "Google Client ID"), text: $byoClientId)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
-                        SecureField("Client Secret (optionnel)", text: $byoClientSecret)
-                        Button("Connecter avec mon Client ID") {
+                        SecureField(tr("Client Secret (optionnel)", "Client Secret (optional)"), text: $byoClientSecret)
+                        Button(tr("Connecter avec mon Client ID", "Connect with my Client ID")) {
                             Task {
                                 await viewModel.startGoogleConnector(
                                     clientId: byoClientId,
@@ -791,7 +823,9 @@ struct ExtensionsSheet: View {
                     .foregroundStyle(connector.connected && connector.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(connector.displayName).font(.headline)
-                    Text(connector.connected ? (connector.accountLabel ?? "Boîte connectée") : "Gmail, iCloud, Outlook, OVH, Fastmail · zéro limite OAuth")
+                    Text(connector.connected
+                        ? (connector.accountLabel ?? tr("Boîte connectée", "Mailbox connected"))
+                        : tr("Gmail, iCloud, Outlook, OVH, Fastmail · sans limite", "Gmail, iCloud, Outlook, OVH, Fastmail · no limits"))
                         .font(.caption)
                         .foregroundStyle(connector.connected ? .green : .secondary)
                 }
@@ -807,38 +841,38 @@ struct ExtensionsSheet: View {
 
             if connector.connected {
                 autonomyPicker(connector)
-                Button("Déconnecter", role: .destructive) {
+                Button(tr("Déconnecter", "Disconnect"), role: .destructive) {
                     Task { await viewModel.disconnectConnector(id: connector.id) }
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)
             } else {
-                DisclosureGroup("Configurer une boîte email", isExpanded: $showEmailForm) {
+                DisclosureGroup(tr("Configurer une boîte email", "Set up an email account"), isExpanded: $showEmailForm) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker("Fournisseur", selection: $selectedPresetId) {
+                        Picker(tr("Fournisseur", "Provider"), selection: $selectedPresetId) {
                             Text("Gmail (App password)").tag("gmail")
                             Text("iCloud Mail").tag("icloud")
                             Text("Outlook / Office 365").tag("outlook")
                             Text("OVHcloud Mail").tag("ovh")
                             Text("Fastmail").tag("fastmail")
-                            Text("Serveur personnalisé").tag("custom")
+                            Text(tr("Serveur personnalisé", "Custom server")).tag("custom")
                         }
-                        TextField("Adresse email", text: $emailAddress)
+                        TextField(tr("Adresse email", "Email address"), text: $emailAddress)
                             .keyboardType(.emailAddress)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
-                        SecureField("Mot de passe / App password", text: $emailPassword)
+                        SecureField(tr("Mot de passe / App password", "Password / App password"), text: $emailPassword)
 
                         if selectedPresetId == "custom" {
-                            TextField("Serveur IMAP (ex: imap.domaine.fr)", text: $customImapHost)
+                            TextField(tr("Serveur IMAP (ex: imap.domaine.fr)", "IMAP server (e.g. imap.domain.com)"), text: $customImapHost)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                            TextField("Port IMAP (993)", text: $customImapPort)
+                            TextField(tr("Port IMAP (993)", "IMAP port (993)"), text: $customImapPort)
                                 .keyboardType(.numberPad)
-                            TextField("Serveur SMTP (ex: smtp.domaine.fr)", text: $customSmtpHost)
+                            TextField(tr("Serveur SMTP (ex: smtp.domaine.fr)", "SMTP server (e.g. smtp.domain.com)"), text: $customSmtpHost)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                            TextField("Port SMTP (465)", text: $customSmtpPort)
+                            TextField(tr("Port SMTP (465)", "SMTP port (465)"), text: $customSmtpPort)
                                 .keyboardType(.numberPad)
                         }
 
@@ -857,7 +891,7 @@ struct ExtensionsSheet: View {
                             if viewModel.isBusyConnector {
                                 ProgressView().frame(maxWidth: .infinity)
                             } else {
-                                Text("Vérifier & Connecter")
+                                Text(tr("Vérifier & Connecter", "Verify & Connect"))
                                     .fontWeight(.semibold)
                                     .foregroundStyle(RuzuTheme.onInk)
                                     .frame(maxWidth: .infinity)
@@ -884,7 +918,10 @@ struct ExtensionsSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(connector.displayName).font(.headline)
-                        Text("\(connector.toolsCount) outil\(connector.toolsCount > 1 ? "s" : "")")
+                        Text(tr(
+                            "\(connector.toolsCount) outil\(connector.toolsCount > 1 ? "s" : "")",
+                            "\(connector.toolsCount) tool\(connector.toolsCount == 1 ? "" : "s")"
+                        ))
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -911,14 +948,14 @@ struct ExtensionsSheet: View {
                 Button {
                     Task { await viewModel.refreshRemoteMcpConnector(id: connector.id) }
                 } label: {
-                    Label("Actualiser outils", systemImage: "arrow.clockwise")
+                    Label(tr("Actualiser outils", "Refresh tools"), systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .disabled(viewModel.isBusyConnector)
 
                 Spacer()
 
-                Button("Déconnecter", role: .destructive) {
+                Button(tr("Déconnecter", "Disconnect"), role: .destructive) {
                     Task { await viewModel.disconnectConnector(id: connector.id) }
                 }
                 .buttonStyle(.borderless)
@@ -950,13 +987,13 @@ struct ExtensionsSheet: View {
     }
 
     private func autonomyPicker(_ connector: ConnectorView) -> some View {
-        Picker("Autonomie Sentinel", selection: Binding(
+        Picker(tr("Autonomie Sentinel", "Sentinel Autonomy"), selection: Binding(
             get: { connector.autonomy },
             set: { next in Task { await viewModel.updateConnector(id: connector.id, autonomy: next) } }
         )) {
-            Text("Lecture seule").tag("readonly")
-            Text("Valider envoi").tag("ask_before_write")
-            Text("Autonome").tag("autonomous")
+            Text(tr("Lecture seule", "Read-only")).tag("readonly")
+            Text(tr("Valider envoi", "Ask before send")).tag("ask_before_write")
+            Text(tr("Autonome", "Autonomous")).tag("autonomous")
         }
         .pickerStyle(.segmented)
     }
@@ -974,14 +1011,14 @@ struct ExtensionsSheet: View {
 
     private var statusLine: String {
         if gpmFullyActive {
-            return "Actif · \(gpm.accountHint ?? "Compte Google")"
+            return tr("Actif · \(gpm.accountHint ?? "Compte Google")", "Active · \(gpm.accountHint ?? "Google Account")")
         }
         if googleSignedInOnly && synced {
-            return "Compte Google connecté (\(gpm.accountHint ?? "")) · en pause"
+            return tr("Compte Google connecté (\(gpm.accountHint ?? "")) · en pause", "Google account signed in (\(gpm.accountHint ?? "")) · paused")
         }
         if googleSignedInOnly {
-            return "Compte Google connecté (\(gpm.accountHint ?? "")) · synchro à activer"
+            return tr("Compte Google connecté (\(gpm.accountHint ?? "")) · synchro à activer", "Google account signed in (\(gpm.accountHint ?? "")) · sync needed")
         }
-        return "Non activé · connexion Google + autorisation requise"
+        return tr("Non activé · connexion Google + autorisation requise", "Off · Google sign-in + authorization required")
     }
 }

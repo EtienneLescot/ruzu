@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.agydots.dot.R
 import com.agydots.dot.data.HubApiClient
 import com.agydots.dot.data.HubConfigStore
+import com.agydots.dot.ui.L10n
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,8 +55,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                 context = appContext,
                                 notificationId = notificationId,
                                 channelId = DotNotifications.CHANNEL_SENTINEL,
-                                title = if (ok) "Validation Sentinel envoyée" else "Échec de validation",
-                                body = if (ok) "Action autorisée depuis la notification." else "Ouvre Ruzu pour réessayer.",
+                                title = if (ok) {
+                                    L10n.tr("Validation Sentinel envoyée", "Sentinel approval sent")
+                                } else {
+                                    L10n.tr("Échec de validation", "Approval failed")
+                                },
+                                body = if (ok) {
+                                    L10n.tr("Action autorisée depuis la notification.", "Action approved from notification.")
+                                } else {
+                                    L10n.tr("Ouvre Ruzu pour réessayer.", "Open Ruzu to try again.")
+                                },
                                 autoDismissOnSuccess = ok
                             )
                         }
@@ -65,7 +74,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         if (approvalId.isNotEmpty()) {
                             val ok = if (canCallHub) {
                                 runCatching {
-                                    api.rejectVaultApproval(approvalId, "Refusé depuis la notification")
+                                    api.rejectVaultApproval(
+                                        approvalId,
+                                        L10n.tr("Refusé depuis la notification", "Declined from notification")
+                                    )
                                 }.isSuccess
                             } else {
                                 true
@@ -74,8 +86,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                 context = appContext,
                                 notificationId = notificationId,
                                 channelId = DotNotifications.CHANNEL_SENTINEL,
-                                title = if (ok) "Action Sentinel refusée" else "Refus non transmis",
-                                body = if (ok) "Demande annulée en sécurité." else "Ouvre Ruzu pour vérifier l'état.",
+                                title = if (ok) {
+                                    L10n.tr("Action Sentinel refusée", "Sentinel action declined")
+                                } else {
+                                    L10n.tr("Refus non transmis", "Decline failed")
+                                },
+                                body = if (ok) {
+                                    L10n.tr("Demande annulée en sécurité.", "Request safely canceled.")
+                                } else {
+                                    L10n.tr("Ouvre Ruzu pour vérifier l'état.", "Open Ruzu to check status.")
+                                },
                                 autoDismissOnSuccess = ok
                             )
                         }
@@ -92,8 +112,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                 context = appContext,
                                 notificationId = notificationId,
                                 channelId = DotNotifications.CHANNEL_WATCHERS,
-                                title = if (ok) "Rappel reporté (+15 min)" else "Report impossible",
-                                body = if (ok) "Ruzu te le rappellera dans 15 minutes." else "Ouvre Ruzu pour reporter cette veille.",
+                                title = if (ok) {
+                                    L10n.tr("Rappel reporté (+15 min)", "Reminder snoozed (+15 min)")
+                                } else {
+                                    L10n.tr("Report impossible", "Unable to snooze")
+                                },
+                                body = if (ok) {
+                                    L10n.tr("Ruzu te le rappellera dans 15 minutes.", "Ruzu will remind you in 15 minutes.")
+                                } else {
+                                    L10n.tr("Ouvre Ruzu pour reporter cette veille.", "Open Ruzu to snooze this watcher.")
+                                },
                                 autoDismissOnSuccess = ok
                             )
                         }
@@ -112,8 +140,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                 context = appContext,
                                 notificationId = notificationId,
                                 channelId = DotNotifications.CHANNEL_WATCHERS,
-                                title = if (ok) "Réponse envoyée à Ruzu" else "Envoi impossible",
-                                body = if (ok) "« ${replyText.take(90)} »" else "Ouvre Ruzu pour renvoyer ton message.",
+                                title = if (ok) {
+                                    L10n.tr("Réponse envoyée à Ruzu", "Reply sent to Ruzu")
+                                } else {
+                                    L10n.tr("Envoi impossible", "Could not send")
+                                },
+                                body = if (ok) {
+                                    L10n.tr("« ${replyText.take(90)} »", "\"${replyText.take(90)}\"")
+                                } else {
+                                    L10n.tr("Ouvre Ruzu pour renvoyer ton message.", "Open Ruzu to resend your message.")
+                                },
                                 autoDismissOnSuccess = ok
                             )
                         }

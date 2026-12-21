@@ -71,7 +71,7 @@ struct RuzuWidgetEntryView: View {
                         Circle()
                             .fill(entry.snapshot.connected ? RuzuWidgetPalette.sage : RuzuWidgetPalette.seal)
                             .frame(width: 6, height: 6)
-                        Text(entry.snapshot.connected ? "En ligne" : "Hors ligne")
+                        Text(entry.snapshot.connected ? tr("En ligne", "Online") : tr("Hors ligne", "Offline"))
                             .font(.caption2)
                             .foregroundStyle(RuzuWidgetPalette.sage)
                     }
@@ -85,7 +85,7 @@ struct RuzuWidgetEntryView: View {
                 Text("\(entry.snapshot.activeWatchersCount)")
                     .font(.title2.weight(.bold).monospacedDigit())
                     .foregroundStyle(RuzuWidgetPalette.paper)
-                Text(entry.snapshot.activeWatchersCount > 1 ? "veilles" : "veille")
+                Text(entry.snapshot.activeWatchersCount > 1 ? tr("veilles", "watchers") : tr("veille", "watcher"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(RuzuWidgetPalette.sage)
             }
@@ -112,7 +112,7 @@ struct RuzuWidgetEntryView: View {
                             Circle()
                                 .fill(entry.snapshot.connected ? RuzuWidgetPalette.sage : RuzuWidgetPalette.seal)
                                 .frame(width: 6, height: 6)
-                            Text(entry.snapshot.connected ? "En ligne" : "Hors ligne")
+                            Text(entry.snapshot.connected ? tr("En ligne", "Online") : tr("Hors ligne", "Offline"))
                                 .font(.caption2)
                                 .foregroundStyle(RuzuWidgetPalette.sage)
                         }
@@ -123,7 +123,10 @@ struct RuzuWidgetEntryView: View {
 
                 HStack(spacing: 6) {
                     Label(
-                        "\(entry.snapshot.activeWatchersCount) veille\(entry.snapshot.activeWatchersCount > 1 ? "s" : "")",
+                        tr(
+                            "\(entry.snapshot.activeWatchersCount) veille\(entry.snapshot.activeWatchersCount > 1 ? "s" : "")",
+                            "\(entry.snapshot.activeWatchersCount) watcher\(entry.snapshot.activeWatchersCount == 1 ? "" : "s")"
+                        ),
                         systemImage: "bell.badge.fill"
                     )
                     .font(.caption2.weight(.semibold))
@@ -145,19 +148,19 @@ struct RuzuWidgetEntryView: View {
 
             VStack(spacing: 6) {
                 quickLinkButton(
-                    title: "Parler",
+                    title: tr("Parler", "Speak"),
                     icon: "mic.fill",
                     urlString: "ruzu://voice",
                     primary: true
                 )
                 quickLinkButton(
-                    title: "Veilles",
+                    title: tr("Veilles", "Watchers"),
                     icon: "clock.fill",
                     urlString: "ruzu://routines",
                     primary: false
                 )
                 quickLinkButton(
-                    title: "Fil",
+                    title: tr("Fil", "Chat"),
                     icon: "bubble.left.fill",
                     urlString: "ruzu://thread/main",
                     primary: false
@@ -230,7 +233,7 @@ struct RuzuStatusWidget: Widget {
             RuzuWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("Ruzu")
-        .description("Suis tes veilles proactives et accède en 1 tap à la dictée vocale ou au fil Ruzu.")
+        .description(tr("Suis tes veilles proactives et accède en 1 tap à la dictée vocale ou au fil Ruzu.", "Track your proactive watchers and jump into voice or chat with Ruzu in 1 tap."))
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
     }
 }

@@ -27,7 +27,8 @@ class VoiceSpeaker(context: Context) {
                 if (isShutdown) return@TextToSpeech
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts ?: return@TextToSpeech
-                    val langResult = engine.setLanguage(Locale.FRENCH)
+                    val preferredLocale = if (L10n.isFr()) Locale.FRENCH else Locale.US
+                    val langResult = engine.setLanguage(preferredLocale)
                     if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                         engine.setLanguage(Locale.getDefault())
                     }
@@ -142,10 +143,11 @@ class VoiceSpeaker(context: Context) {
         private val URL_REGEX = Regex("https?://\\S+")
         private val WHITESPACE_REGEX = Regex("\\s+")
 
-        fun cleanTextForSpeech(raw: String): String {
+        fun cleanTextForSpeech(raw: String, locale: Locale = Locale.getDefault()): String {
             if (raw.isBlank()) return ""
+            val codePlaceholder = L10n.tr(" bloc de code. ", " code block. ", locale)
             return raw
-                .replace(CODE_FENCE_REGEX, " bloc de code. ")
+                .replace(CODE_FENCE_REGEX, codePlaceholder)
                 .replace(MARKDOWN_LINK_REGEX, "$1")
                 .replace(INLINE_CODE_REGEX, "$1")
                 .replace(HEADER_REGEX, "")

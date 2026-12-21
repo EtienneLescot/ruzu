@@ -35,7 +35,7 @@ struct VaultApprovalSheet: View {
                     if !previewFields.isEmpty {
                         Section {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Vérification Sentinel")
+                                Text(tr("Vérification Sentinel", "Sentinel Verification"))
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -67,7 +67,7 @@ struct VaultApprovalSheet: View {
 
                     if !secondaryList.isEmpty {
                         Section {
-                            DisclosureGroup(approval.secondaryLabel ?? "Autres moyens de se connecter") {
+                            DisclosureGroup(approval.secondaryLabel ?? tr("Autres moyens de se connecter", "Other ways to sign in")) {
                                 ForEach(secondaryList) { option in
                                     choiceRow(option, highlighted: false)
                                 }
@@ -76,14 +76,14 @@ struct VaultApprovalSheet: View {
                     }
                 } else if isSignup {
                     Section {
-                        TextField("Adresse email", text: $username)
+                        TextField(tr("Adresse email", "Email address"), text: $username)
                             .textContentType(.emailAddress)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                     }
                 } else if step == "2fa_code" {
                     Section {
-                        TextField("Code à \(approval.digits ?? 6) chiffres", text: $otpCode)
+                        TextField(tr("Code à \(approval.digits ?? 6) chiffres", "\(approval.digits ?? 6)-digit code"), text: $otpCode)
                             .textContentType(.oneTimeCode)
                             .keyboardType(.numberPad)
                     }
@@ -91,7 +91,7 @@ struct VaultApprovalSheet: View {
                     Section {
                         if let match = approval.matchCode, !match.isEmpty {
                             VStack(spacing: 4) {
-                                Text("Nombre à sélectionner")
+                                Text(tr("Nombre à sélectionner", "Number to select"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Text(match)
@@ -103,12 +103,12 @@ struct VaultApprovalSheet: View {
                         }
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Valide sur ton iPhone puis appuie sur « C'est validé ».").font(.subheadline)
+                            Text(tr("Valide sur ton iPhone puis appuie sur « C'est validé ».", "Approve on your iPhone, then tap \"Approved\".")).font(.subheadline)
                         }
                     }
                 } else if step == "captcha" {
                     Section {
-                        Button("Ouvrir le navigateur pour débloquer") {
+                        Button(tr("Ouvrir le navigateur pour débloquer", "Open browser to unblock")) {
                             Task { await viewModel.openBrowserFallbackForApproval(approval) }
                         }
                     }
@@ -132,14 +132,14 @@ struct VaultApprovalSheet: View {
                         Button {
                             Task {
                                 do {
-                                    try await BiometricAuth.authenticate(reason: "Créer un compte sur \(approval.domain)")
+                                    try await BiometricAuth.authenticate(reason: tr("Créer un compte sur \(approval.domain)", "Create an account on \(approval.domain)"))
                                     await viewModel.approveVaultWithGpm(approval, email: username)
                                 } catch {
                                     viewModel.approvalFeedbackMessage = error.localizedDescription
                                 }
                             }
                         } label: {
-                            Label("Créer le compte", systemImage: "faceid").frame(maxWidth: .infinity)
+                            Label(tr("Créer le compte", "Create account"), systemImage: "faceid").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
@@ -148,7 +148,7 @@ struct VaultApprovalSheet: View {
                         Button {
                             Task { await viewModel.submit2faCode(approval, code: otpCode) }
                         } label: {
-                            Label("Valider", systemImage: "checkmark.shield").frame(maxWidth: .infinity)
+                            Label(tr("Valider", "Verify"), systemImage: "checkmark.shield").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
@@ -157,13 +157,13 @@ struct VaultApprovalSheet: View {
                         Button {
                             Task { await viewModel.confirmPushApproval(approval) }
                         } label: {
-                            Label("C'est validé", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity)
+                            Label(tr("C'est validé", "Approved"), systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
                         .disabled(viewModel.isFulfillingApproval)
                     } else if step == "captcha" {
-                        Button("Prendre la main dans le navigateur") {
+                        Button(tr("Prendre la main dans le navigateur", "Take control in the browser")) {
                             Task { await viewModel.openBrowserFallbackForApproval(approval) }
                         }
                         .frame(maxWidth: .infinity)
@@ -171,14 +171,14 @@ struct VaultApprovalSheet: View {
                         Button {
                             Task {
                                 do {
-                                    try await BiometricAuth.authenticate(reason: "Connexion à \(approval.domain)")
+                                    try await BiometricAuth.authenticate(reason: tr("Connexion à \(approval.domain)", "Sign in to \(approval.domain)"))
                                     await viewModel.fulfillApprovalWithNativeAuth(approval, username: username, password: password)
                                 } catch {
                                     viewModel.approvalFeedbackMessage = error.localizedDescription
                                 }
                             }
                         } label: {
-                            Label("Se connecter", systemImage: "faceid")
+                            Label(tr("Se connecter", "Sign in"), systemImage: "faceid")
                                 .foregroundStyle(RuzuTheme.onInk)
                                 .frame(maxWidth: .infinity)
                         }
@@ -188,7 +188,7 @@ struct VaultApprovalSheet: View {
                     }
 
                     if !isChoice || (approval.allowCancel ?? true) {
-                        Button("Annuler", role: .destructive) {
+                        Button(tr("Annuler", "Cancel"), role: .destructive) {
                             Task { await viewModel.rejectVaultRequest(approval) }
                         }
                         .frame(maxWidth: .infinity)
@@ -210,7 +210,7 @@ struct VaultApprovalSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     if highlighted {
-                        Text("Recommandé")
+                        Text(tr("Recommandé", "Recommended"))
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
@@ -239,13 +239,13 @@ struct VaultApprovalSheet: View {
     }
 
     private var title: String {
-        if isChoice { return approval.title ?? "Fais ton choix" }
-        if isSignup { return "Créer · \(approval.domain)" }
+        if isChoice { return approval.title ?? tr("Fais ton choix", "Make your choice") }
+        if isSignup { return tr("Créer · \(approval.domain)", "Create · \(approval.domain)") }
         switch step {
-        case "2fa_code": return "Code · \(approval.domain)"
-        case "2fa_push": return "Validation · \(approval.domain)"
-        case "captcha": return "Vérification · \(approval.domain)"
-        default: return "Connexion · \(approval.domain)"
+        case "2fa_code": return tr("Code · \(approval.domain)", "Code · \(approval.domain)")
+        case "2fa_push": return tr("Validation · \(approval.domain)", "Approval · \(approval.domain)")
+        case "captcha": return tr("Vérification · \(approval.domain)", "Verification · \(approval.domain)")
+        default: return tr("Connexion · \(approval.domain)", "Sign in · \(approval.domain)")
         }
     }
 
@@ -254,17 +254,17 @@ struct VaultApprovalSheet: View {
             return viewModel.approvalPromptHint ?? approval.reason
         }
         if isSignup {
-            return "Un mot de passe sécurisé sera créé et enregistré."
+            return tr("Un mot de passe sécurisé sera créé et enregistré.", "A strong password will be created and saved.")
         }
         switch step {
         case "2fa_code":
-            return viewModel.approvalPromptHint ?? "Saisis le code reçu par SMS, email ou Authenticator."
+            return viewModel.approvalPromptHint ?? tr("Saisis le code reçu par SMS, email ou Authenticator.", "Enter the code received by SMS, email, or Authenticator.")
         case "2fa_push":
-            return viewModel.approvalPromptHint ?? "Approuve la notification sur ton iPhone — Ruzu attend en arrière-plan."
+            return viewModel.approvalPromptHint ?? tr("Approuve la notification sur ton iPhone — Ruzu attend en arrière-plan.", "Approve the notification on your iPhone — Ruzu is waiting in the background.")
         case "captcha":
-            return viewModel.approvalPromptHint ?? "Un CAPTCHA requiert une action manuelle."
+            return viewModel.approvalPromptHint ?? tr("Un CAPTCHA requiert une action manuelle.", "A CAPTCHA requires manual action.")
         default:
-            return "Tes mots de passe restent privés — Ruzu n'y a jamais accès."
+            return tr("Tes mots de passe restent privés — Ruzu n'y a jamais accès.", "Your passwords stay private — Ruzu never has access to them.")
         }
     }
 }

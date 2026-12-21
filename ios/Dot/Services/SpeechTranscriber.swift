@@ -9,7 +9,7 @@ public final class SpeechTranscriber {
     public var isRecording = false
     public var errorMessage: String?
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: L10n.isFr ? "fr-FR" : "en-US")) ?? SFSpeechRecognizer()
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -43,18 +43,18 @@ public final class SpeechTranscriber {
             }
         }
         guard speechAllowed else {
-            errorMessage = "Autorisation de reconnaissance vocale refusée."
+            errorMessage = tr("Autorisation de reconnaissance vocale refusée.", "Speech recognition permission denied.")
             return
         }
 
         let micAllowed = await AVAudioApplication.requestRecordPermission()
         guard micAllowed else {
-            errorMessage = "Autorisation microphone refusée."
+            errorMessage = tr("Autorisation microphone refusée.", "Microphone permission denied.")
             return
         }
 
         guard let recognizer, recognizer.isAvailable else {
-            errorMessage = "Reconnaissance vocale indisponible."
+            errorMessage = tr("Reconnaissance vocale indisponible.", "Speech recognition unavailable.")
             return
         }
 
@@ -92,7 +92,7 @@ public final class SpeechTranscriber {
                 }
             }
         } catch {
-            errorMessage = "Erreur micro : \(error.localizedDescription)"
+            errorMessage = tr("Erreur micro : \(error.localizedDescription)", "Microphone error: \(error.localizedDescription)")
             stop()
         }
     }

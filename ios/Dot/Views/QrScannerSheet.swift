@@ -29,7 +29,7 @@ struct QrScannerSheet: View {
                                     UIApplication.shared.open(settingsUrl, options: [:], completionHandler: nil)
                                 }
                             } label: {
-                                Label("Ouvrir les réglages iOS", systemImage: "gearshape.fill")
+                                Label(tr("Ouvrir les réglages iOS", "Open iOS Settings"), systemImage: "gearshape.fill")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(RuzuTheme.onInk)
                             }
@@ -57,7 +57,7 @@ struct QrScannerSheet: View {
                             .frame(width: 240, height: 240)
                             .shadow(color: RuzuTheme.celadon.opacity(0.45), radius: 14)
                         Spacer()
-                        Text("Vise le QR code affiché par ta VM Ruzu")
+                        Text(tr("Vise le QR code affiché par ton serveur privé Ruzu", "Point at the QR code shown by your private Ruzu server"))
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16)
@@ -68,11 +68,11 @@ struct QrScannerSheet: View {
                     }
                 }
             }
-            .navigationTitle("Scanner le QR code")
+            .navigationTitle(tr("Scanner le QR code", "Scan QR Code"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
         }
@@ -106,19 +106,25 @@ private final class QrScannerViewController: UIViewController, AVCaptureMetadata
         view.backgroundColor = .black
 
         guard let videoCaptureDevice = AVCaptureDevice.default(for: .video) else {
-            onError?("Caméra indisponible sur cet appareil. Utilise « Entrer l'URL de ma VM ».")
+            onError?(tr(
+                "Caméra indisponible sur cet appareil. Utilise « Entrer l'adresse de mon serveur ».",
+                "Camera unavailable on this device. Use \"Enter my server URL\"."
+            ))
             return
         }
         guard let videoInput = try? AVCaptureDeviceInput(device: videoCaptureDevice),
               captureSession.canAddInput(videoInput) else {
-            onError?("Autorise l'accès à la caméra dans Réglages pour scanner le QR code.")
+            onError?(tr(
+                "Autorise l'accès à la caméra dans Réglages pour scanner le QR code.",
+                "Allow camera access in Settings to scan the QR code."
+            ))
             return
         }
         captureSession.addInput(videoInput)
 
         let metadataOutput = AVCaptureMetadataOutput()
         guard captureSession.canAddOutput(metadataOutput) else {
-            onError?("Scanner QR indisponible.")
+            onError?(tr("Scanner QR indisponible.", "QR scanner unavailable."))
             return
         }
         captureSession.addOutput(metadataOutput)

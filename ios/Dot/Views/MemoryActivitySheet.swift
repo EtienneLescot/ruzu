@@ -40,49 +40,57 @@ struct MemoryActivitySheet: View {
     @State private var activityFilterStatus = "all"
     @State private var isExportingActivityCsv = false
 
-    private let categories: [(key: String, label: String)] = [
-        ("preference", "Préférence"),
-        ("fact", "Fait"),
-        ("instruction", "Consigne"),
-        ("contact", "Contact"),
-        ("goal", "Objectif")
-    ]
+    private var categories: [(key: String, label: String)] {
+        [
+            ("preference", tr("Préférence", "Preference")),
+            ("fact", tr("Fait", "Fact")),
+            ("instruction", tr("Consigne", "Instruction")),
+            ("contact", tr("Contact", "Contact")),
+            ("goal", tr("Objectif", "Goal"))
+        ]
+    }
 
-    private let memoryFilterChips: [(key: String, label: String)] = [
-        ("all", "Tous"),
-        ("pinned", "Épinglés"),
-        ("preference", "Préférence"),
-        ("fact", "Fait"),
-        ("instruction", "Consigne"),
-        ("contact", "Contact"),
-        ("goal", "Objectif")
-    ]
+    private var memoryFilterChips: [(key: String, label: String)] {
+        [
+            ("all", tr("Tous", "All")),
+            ("pinned", tr("Épinglés", "Pinned")),
+            ("preference", tr("Préférence", "Preference")),
+            ("fact", tr("Fait", "Fact")),
+            ("instruction", tr("Consigne", "Instruction")),
+            ("contact", tr("Contact", "Contact")),
+            ("goal", tr("Objectif", "Goal"))
+        ]
+    }
 
-    private let activityCategories: [(key: String, label: String)] = [
-        ("all", "Toutes"),
-        ("connector", "Connecteur"),
-        ("sentinel", "Sentinel"),
-        ("browser", "Navigateur"),
-        ("routine", "Routine"),
-        ("memory", "Mémoire"),
-        ("vault", "Coffre"),
-        ("workspace", "Espace"),
-        ("channel", "Canal")
-    ]
+    private var activityCategories: [(key: String, label: String)] {
+        [
+            ("all", tr("Toutes", "All")),
+            ("connector", tr("Connecteur", "Connector")),
+            ("sentinel", "Sentinel"),
+            ("browser", tr("Navigateur", "Browser")),
+            ("routine", tr("Routine", "Routine")),
+            ("memory", tr("Mémoire", "Memory")),
+            ("vault", tr("Coffre", "Vault")),
+            ("workspace", tr("Espace", "Workspace")),
+            ("channel", tr("Canal", "Channel"))
+        ]
+    }
 
-    private let activityStatuses: [(key: String, label: String)] = [
-        ("all", "Tous"),
-        ("ok", "Exécuté"),
-        ("approved", "Validé"),
-        ("denied", "Refusé / Bloqué"),
-        ("error", "Erreur")
-    ]
+    private var activityStatuses: [(key: String, label: String)] {
+        [
+            ("all", tr("Tous", "All")),
+            ("ok", tr("Exécuté", "Completed")),
+            ("approved", tr("Validé", "Approved")),
+            ("denied", tr("Refusé / Bloqué", "Denied / Blocked")),
+            ("error", tr("Erreur", "Error"))
+        ]
+    }
 
     private var navigationTitleText: String {
         switch selectedTab {
-        case 0: return "Mémoire souveraine"
-        case 1: return "Journal d'activité"
-        default: return "Fichiers & Livrables"
+        case 0: return tr("Mémoire privée", "Private Memory")
+        case 1: return tr("Journal d'activité", "Activity Log")
+        default: return tr("Fichiers & Livrables", "Files & Deliverables")
         }
     }
 
@@ -139,10 +147,10 @@ struct MemoryActivitySheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Vue", selection: $selectedTab) {
-                    Text("Mémoire (\(viewModel.memories.count))").tag(0)
-                    Text("Activité (\(viewModel.activityLog.count))").tag(1)
-                    Text("Fichiers (\(viewModel.artifacts.count))").tag(2)
+                Picker(tr("Vue", "View"), selection: $selectedTab) {
+                    Text(tr("Mémoire (\(viewModel.memories.count))", "Memory (\(viewModel.memories.count))")).tag(0)
+                    Text(tr("Activité (\(viewModel.activityLog.count))", "Activity (\(viewModel.activityLog.count))")).tag(1)
+                    Text(tr("Fichiers (\(viewModel.artifacts.count))", "Files (\(viewModel.artifacts.count))")).tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
@@ -160,7 +168,7 @@ struct MemoryActivitySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
             .onAppear {
@@ -205,21 +213,21 @@ struct MemoryActivitySheet: View {
             Section {
                 DisclosureGroup(isExpanded: $isProfileExpanded) {
                     VStack(alignment: .leading, spacing: 10) {
-                        TextField("Prénom / Nom", text: $draftProfile.displayName)
-                        TextField("Ton préféré (ex: Direct et concis)", text: $draftProfile.tone)
+                        TextField(tr("Prénom / Nom", "Full name"), text: $draftProfile.displayName)
+                        TextField(tr("Ton préféré (ex: Direct et concis)", "Preferred tone (e.g. Direct and concise)"), text: $draftProfile.tone)
                         HStack(spacing: 10) {
-                            TextField("Langue (fr)", text: $draftProfile.language)
+                            TextField(tr("Langue (fr)", "Language (en)"), text: $draftProfile.language)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                            TextField("Fuseau (Europe/Paris)", text: $draftProfile.timezone)
+                            TextField(tr("Fuseau (Europe/Paris)", "Timezone (America/New_York)"), text: $draftProfile.timezone)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
                         }
-                        TextField("Contexte pro / quotidien", text: $draftProfile.workContext, axis: .vertical)
+                        TextField(tr("Contexte pro / quotidien", "Work / daily context"), text: $draftProfile.workContext, axis: .vertical)
                             .lineLimit(2 ... 3)
-                        TextField("Signature email", text: $draftProfile.emailSignature, axis: .vertical)
+                        TextField(tr("Signature email", "Email signature"), text: $draftProfile.emailSignature, axis: .vertical)
                             .lineLimit(2 ... 3)
-                        TextField("Résumé des préférences", text: $draftProfile.preferencesSummary, axis: .vertical)
+                        TextField(tr("Résumé des préférences", "Preferences summary"), text: $draftProfile.preferencesSummary, axis: .vertical)
                             .lineLimit(2 ... 4)
 
                         Button {
@@ -229,7 +237,7 @@ struct MemoryActivitySheet: View {
                                 if viewModel.isSavingProfile {
                                     ProgressView().controlSize(.small)
                                 } else {
-                                    Label("Enregistrer le profil", systemImage: "checkmark.circle.fill")
+                                    Label(tr("Enregistrer le profil", "Save profile"), systemImage: "checkmark.circle.fill")
                                 }
                             }
                             .font(.subheadline.weight(.semibold))
@@ -252,12 +260,12 @@ struct MemoryActivitySheet: View {
                         Image(systemName: "person.text.rectangle.fill")
                             .foregroundStyle(RuzuTheme.jade)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Mon Profil & Style")
+                            Text(tr("Mon Profil & Style", "My Profile & Style"))
                                 .font(.subheadline.weight(.semibold))
                             let summary = [draftProfile.displayName, draftProfile.tone]
                                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                                 .joined(separator: " · ")
-                            Text(summary.isEmpty ? "Personnalise ton nom, ton style et ta signature" : summary)
+                            Text(summary.isEmpty ? tr("Personnalise ton nom, ton style et ta signature", "Customize your name, tone, and signature") : summary)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -266,10 +274,10 @@ struct MemoryActivitySheet: View {
                 }
             }
 
-            Section("Ajouter un souvenir") {
-                TextField("Ex : Je préfère les vols directs le matin", text: $newMemoryText, axis: .vertical)
+            Section(tr("Ajouter un souvenir", "Add a memory")) {
+                TextField(tr("Ex : Je préfère les vols directs le matin", "e.g. I prefer direct morning flights"), text: $newMemoryText, axis: .vertical)
                     .lineLimit(2 ... 4)
-                Picker("Catégorie", selection: $selectedCategory) {
+                Picker(tr("Catégorie", "Category"), selection: $selectedCategory) {
                     ForEach(categories, id: \.key) { cat in
                         Text(cat.label).tag(cat.key)
                     }
@@ -280,7 +288,7 @@ struct MemoryActivitySheet: View {
                     newMemoryText = ""
                     Task { await viewModel.addMemory(content: clean, category: selectedCategory) }
                 } label: {
-                    Label("Mémoriser", systemImage: "plus.circle.fill")
+                    Label(tr("Mémoriser", "Remember"), systemImage: "plus.circle.fill")
                         .fontWeight(.semibold)
                 }
                 .disabled(newMemoryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -290,7 +298,7 @@ struct MemoryActivitySheet: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Rechercher dans ta mémoire…", text: $memorySearchQuery)
+                    TextField(tr("Rechercher dans ta mémoire…", "Search your memory…"), text: $memorySearchQuery)
                         .autocorrectionDisabled()
                     if !memorySearchQuery.isEmpty {
                         Button {
@@ -324,7 +332,7 @@ struct MemoryActivitySheet: View {
                         if viewModel.isConsolidatingMemories {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("Consolider", systemImage: "sparkles")
+                            Label(tr("Consolider", "Consolidate"), systemImage: "sparkles")
                                 .font(.caption.weight(.semibold))
                         }
                     }
@@ -334,7 +342,7 @@ struct MemoryActivitySheet: View {
                     .disabled(viewModel.isConsolidatingMemories)
 
                     Menu {
-                        Button("Exporter en Markdown (.md)") {
+                        Button(tr("Exporter en Markdown (.md)", "Export as Markdown (.md)")) {
                             Task {
                                 if let url = await viewModel.exportMemoriesToTempFile(format: "md") {
                                     exportedMemoryUrl = url
@@ -342,7 +350,7 @@ struct MemoryActivitySheet: View {
                                 }
                             }
                         }
-                        Button("Exporter en JSON (.json)") {
+                        Button(tr("Exporter en JSON (.json)", "Export as JSON (.json)")) {
                             Task {
                                 if let url = await viewModel.exportMemoriesToTempFile(format: "json") {
                                     exportedMemoryUrl = url
@@ -351,7 +359,7 @@ struct MemoryActivitySheet: View {
                             }
                         }
                     } label: {
-                        Label("Exporter", systemImage: "square.and.arrow.up")
+                        Label(tr("Exporter", "Export"), systemImage: "square.and.arrow.up")
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.bordered)
@@ -374,14 +382,20 @@ struct MemoryActivitySheet: View {
                         .foregroundStyle(RuzuTheme.jade)
                 }
             } header: {
-                Text("Recherche, Consolidation & Sauvegarde")
+                Text(tr("Recherche, Consolidation & Sauvegarde", "Search, Consolidation & Backup"))
             }
 
-            Section("Ce que Ruzu retient sur ta VM (\(filteredMemories.count))") {
+            Section(tr(
+                "Ce que Ruzu retient sur ton serveur privé (\(filteredMemories.count))",
+                "What Ruzu remembers on your private server (\(filteredMemories.count))"
+            )) {
                 if filteredMemories.isEmpty {
                     Text(viewModel.memories.isEmpty
-                        ? "Aucune mémoire enregistrée pour le moment. Dis simplement à Ruzu ce qu'il doit retenir dans le fil."
-                        : "Aucun souvenir ne correspond à ce filtre.")
+                        ? tr(
+                            "Aucune mémoire enregistrée pour le moment. Dis simplement à Ruzu ce qu'il doit retenir dans le fil.",
+                            "No memories saved yet. Just tell Ruzu what to remember in chat."
+                        )
+                        : tr("Aucun souvenir ne correspond à ce filtre.", "No memories match this filter."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
@@ -400,7 +414,7 @@ struct MemoryActivitySheet: View {
                                     .background(RuzuTheme.positiveTint)
                                     .foregroundStyle(RuzuTheme.jade)
                                     .clipShape(Capsule())
-                                Text(mem.source == "user" ? "Ajouté par toi" : "Appris par Ruzu")
+                                Text(mem.source == "user" ? tr("Ajouté par toi", "Added by you") : tr("Appris par Ruzu", "Learned by Ruzu"))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                 Spacer()
@@ -413,7 +427,7 @@ struct MemoryActivitySheet: View {
                                         .padding(4)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(mem.pinned ? "Désépingler" : "Épingler")
+                                .accessibilityLabel(mem.pinned ? tr("Désépingler", "Unpin") : tr("Épingler", "Pin"))
 
                                 Button {
                                     editingMemory = mem
@@ -424,7 +438,7 @@ struct MemoryActivitySheet: View {
                                         .padding(4)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("Modifier ce souvenir")
+                                .accessibilityLabel(tr("Modifier ce souvenir", "Edit this memory"))
                             }
                             Text(mem.content)
                                 .font(.subheadline)
@@ -434,7 +448,7 @@ struct MemoryActivitySheet: View {
                             Button {
                                 Task { await viewModel.updateMemory(id: mem.id, pinned: !mem.pinned) }
                             } label: {
-                                Label(mem.pinned ? "Désépingler" : "Épingler", systemImage: mem.pinned ? "pin.slash" : "pin")
+                                Label(mem.pinned ? tr("Désépingler", "Unpin") : tr("Épingler", "Pin"), systemImage: mem.pinned ? "pin.slash" : "pin")
                             }
                             .tint(RuzuTheme.jade)
                         }
@@ -442,7 +456,7 @@ struct MemoryActivitySheet: View {
                             Button(role: .destructive) {
                                 Task { await viewModel.deleteMemory(id: mem.id) }
                             } label: {
-                                Label("Oublier", systemImage: "trash")
+                                Label(tr("Oublier", "Forget"), systemImage: "trash")
                             }
                         }
                     }
@@ -459,7 +473,7 @@ struct MemoryActivitySheet: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Filtrer actions, outils, domaines…", text: $activitySearchQuery)
+                    TextField(tr("Filtrer actions, outils, domaines…", "Filter actions, tools, domains…"), text: $activitySearchQuery)
                         .autocorrectionDisabled()
                     if !activitySearchQuery.isEmpty {
                         Button {
@@ -513,7 +527,7 @@ struct MemoryActivitySheet: View {
                         if isExportingActivityCsv {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("Exporter CSV", systemImage: "tablecells.badge.ellipsis")
+                            Label(tr("Exporter CSV", "Export CSV"), systemImage: "tablecells.badge.ellipsis")
                                 .font(.caption.weight(.semibold))
                         }
                     }
@@ -524,24 +538,30 @@ struct MemoryActivitySheet: View {
 
                     Spacer()
 
-                    Text("\(filteredActivity.count) entrée\(filteredActivity.count > 1 ? "s" : "")")
+                    Text(tr(
+                        "\(filteredActivity.count) entrée\(filteredActivity.count > 1 ? "s" : "")",
+                        "\(filteredActivity.count) entr\(filteredActivity.count == 1 ? "y" : "ies")"
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Filtres & Export Audit")
+                Text(tr("Filtres & Export", "Filters & Export"))
             }
 
             if filteredActivity.isEmpty {
                 Section {
                     Text(viewModel.activityLog.isEmpty
-                        ? "Aucune activité enregistrée pour le moment. Les lectures web, actions connecteurs, routines et décisions Sentinel apparaîtront ici."
-                        : "Aucune activité ne correspond aux filtres actifs.")
+                        ? tr(
+                            "Aucune activité enregistrée pour le moment. Les lectures web, actions connecteurs, routines et décisions Sentinel apparaîtront ici.",
+                            "No activity recorded yet. Web reads, connector actions, routines, and Sentinel approvals will appear here."
+                        )
+                        : tr("Aucune activité ne correspond aux filtres actifs.", "No activity matches the active filters."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Section("Historique transparent") {
+                Section(tr("Historique transparent", "Transparent history")) {
                     ForEach(filteredActivity) { entry in
                         let hasThread = (entry.threadId?.isEmpty == false)
                         Button {
@@ -632,12 +652,15 @@ struct MemoryActivitySheet: View {
         List {
             if viewModel.artifacts.isEmpty {
                 Section {
-                    Text("Aucun fichier publié pour le moment. Lorsque Ruzu génère un rapport Markdown, un CSV, un PDF ou une synthèse sur ta VM, il apparaît ici prêt à partager.")
+                    Text(tr(
+                        "Aucun fichier publié pour le moment. Lorsque Ruzu génère un rapport Markdown, un CSV, un PDF ou une synthèse sur ton serveur privé, il apparaît ici prêt à partager.",
+                        "No files published yet. When Ruzu generates a Markdown report, CSV, PDF, or summary on your private server, it appears here ready to share."
+                    ))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Section("Livrables sur ta VM") {
+                Section(tr("Livrables sur ton serveur privé", "Files on your private server")) {
                     ForEach(viewModel.artifacts) { artifact in
                         let isDownloading = viewModel.isDownloadingArtifactId == artifact.id
                         VStack(alignment: .leading, spacing: 8) {
@@ -666,7 +689,7 @@ struct MemoryActivitySheet: View {
                             HStack(spacing: 10) {
                                 if let cachedUrl = cachedFileUrls[artifact.id] {
                                     ShareLink(item: cachedUrl) {
-                                        Label("Partager", systemImage: "square.and.arrow.up")
+                                        Label(tr("Partager", "Share"), systemImage: "square.and.arrow.up")
                                             .font(.caption.weight(.semibold))
                                     }
                                     .buttonStyle(.borderedProminent)
@@ -685,7 +708,7 @@ struct MemoryActivitySheet: View {
                                             ProgressView()
                                                 .controlSize(.small)
                                         } else {
-                                            Label("Télécharger & Partager", systemImage: "arrow.down.doc")
+                                            Label(tr("Télécharger & Partager", "Download & Share"), systemImage: "arrow.down.doc")
                                                 .font(.caption.weight(.semibold))
                                         }
                                     }
@@ -701,7 +724,7 @@ struct MemoryActivitySheet: View {
                                     cachedFileUrls.removeValue(forKey: artifact.id)
                                     Task { await viewModel.deleteArtifact(id: artifact.id) }
                                 } label: {
-                                    Label("Supprimer", systemImage: "trash")
+                                    Label(tr("Supprimer", "Delete"), systemImage: "trash")
                                         .font(.caption)
                                 }
                                 .buttonStyle(.borderless)
@@ -713,7 +736,7 @@ struct MemoryActivitySheet: View {
                                 cachedFileUrls.removeValue(forKey: artifact.id)
                                 Task { await viewModel.deleteArtifact(id: artifact.id) }
                             } label: {
-                                Label("Supprimer", systemImage: "trash")
+                                Label(tr("Supprimer", "Delete"), systemImage: "trash")
                             }
                         }
                     }
@@ -738,7 +761,7 @@ struct MemoryActivitySheet: View {
     }
 
     private func categoryLabel(_ key: String) -> String {
-        categories.first(where: { $0.key == key })?.label ?? "Fait"
+        categories.first(where: { $0.key == key })?.label ?? tr("Fait", "Fact")
     }
 
     private func activityCategoryLabel(_ key: String) -> String {
@@ -752,12 +775,12 @@ struct MemoryActivitySheet: View {
 
     private func statusLabel(_ status: String) -> String {
         switch status {
-        case "approved": return "Validé Sentinel"
-        case "draft": return "Brouillon"
-        case "denied": return "Refusé"
-        case "blocked": return "Bloqué"
-        case "error": return "Erreur"
-        default: return "Exécuté"
+        case "approved": return tr("Validé Sentinel", "Sentinel Approved")
+        case "draft": return tr("Brouillon", "Draft")
+        case "denied": return tr("Refusé", "Denied")
+        case "blocked": return tr("Bloqué", "Blocked")
+        case "error": return tr("Erreur", "Error")
+        default: return tr("Exécuté", "Completed")
         }
     }
 
@@ -821,27 +844,27 @@ private struct EditMemorySheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Contenu") {
-                    TextField("Souvenir", text: $content, axis: .vertical)
+                Section(tr("Contenu", "Content")) {
+                    TextField(tr("Souvenir", "Memory"), text: $content, axis: .vertical)
                         .lineLimit(3 ... 6)
                 }
-                Section("Classement") {
-                    Picker("Catégorie", selection: $category) {
+                Section(tr("Classement", "Organization")) {
+                    Picker(tr("Catégorie", "Category"), selection: $category) {
                         ForEach(categories, id: \.key) { cat in
                             Text(cat.label).tag(cat.key)
                         }
                     }
-                    Toggle("Épingler (prioritaire dans chaque session)", isOn: $pinned)
+                    Toggle(tr("Épingler (prioritaire dans chaque session)", "Pin (prioritized in every session)"), isOn: $pinned)
                 }
             }
-            .navigationTitle("Modifier le souvenir")
+            .navigationTitle(tr("Modifier le souvenir", "Edit memory"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuler") { dismiss() }
+                    Button(tr("Annuler", "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Enregistrer") {
+                    Button(tr("Enregistrer", "Save")) {
                         let clean = content.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !clean.isEmpty else { return }
                         onSave(clean, category, pinned)

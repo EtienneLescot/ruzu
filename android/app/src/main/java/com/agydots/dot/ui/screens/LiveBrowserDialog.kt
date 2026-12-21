@@ -43,6 +43,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.agydots.dot.data.BrowserTab
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotPrimary
@@ -78,18 +79,25 @@ fun LiveBrowserDialog(
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                     ) {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = DotText)
+                            Icon(Icons.Rounded.Close, contentDescription = tr("Fermer", "Close"), tint = DotText)
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                if (isGoogleSignInFlow) "Connexion Google" else "Navigateur en direct",
+                                if (isGoogleSignInFlow) {
+                                    tr("Connexion Google", "Google Sign-In")
+                                } else {
+                                    tr("Navigateur en direct", "Live Browser")
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = DotText,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 if (isGoogleSignInFlow) {
-                                    "Valide la double authentification puis active la synchro"
+                                    tr(
+                                        "Valide la double authentification puis active la synchro",
+                                        "Complete 2-step verification, then turn on sync"
+                                    )
                                 } else {
                                     tabs.firstOrNull()?.url ?: liveBrowserUrl
                                 },
@@ -100,7 +108,7 @@ fun LiveBrowserDialog(
                             )
                         }
                         IconButton(onClick = { webViewRef?.reload() }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Recharger", tint = DotTextMuted)
+                            Icon(Icons.Rounded.Refresh, contentDescription = tr("Recharger", "Reload"), tint = DotTextMuted)
                         }
                         Spacer(Modifier.width(4.dp))
                         Button(
@@ -116,7 +124,10 @@ fun LiveBrowserDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isGoogleSignInFlow) "Terminé" else "C'est bon", fontWeight = FontWeight.Bold)
+                            Text(
+                                if (isGoogleSignInFlow) tr("Terminé", "Done") else tr("C'est bon", "All set"),
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -127,7 +138,10 @@ fun LiveBrowserDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "Si Google propose une clé d'accès Bluetooth, choisis « Essayer une autre méthode » (notification Pixel ou code).",
+                            tr(
+                                "Si Google propose une clé d'accès Bluetooth, choisis « Essayer une autre méthode » (notification téléphone ou code).",
+                                "If Google asks for a Bluetooth passkey, tap \"Try another way\" (phone prompt or verification code)."
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)

@@ -74,6 +74,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.agydots.dot.data.RichBlock
+import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.currentUiLocale
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotBorder
@@ -214,7 +217,11 @@ private fun RichBlockActionFooter(
             Spacer(Modifier.width(7.dp))
             Text(
                 text = actionLabel?.takeIf { it.isNotBlank() }
-                    ?: if (openBrowser) "Ouvrir le navigateur" else "Ouvrir le lien",
+                    ?: if (openBrowser) {
+                        tr("Ouvrir le navigateur", "Open browser")
+                    } else {
+                        tr("Ouvrir le lien", "Open link")
+                    },
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -288,7 +295,7 @@ private fun RichImageCard(
                     bitmap != null -> {
                         Image(
                             bitmap = bitmap!!,
-                            contentDescription = block.title ?: block.caption ?: "Image Ruzu",
+                            contentDescription = block.title ?: block.caption ?: tr("Image Ruzu", "Ruzu image"),
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -301,7 +308,7 @@ private fun RichImageCard(
                         ) {
                             Icon(
                                 Icons.Rounded.Fullscreen,
-                                contentDescription = "Agrandir",
+                                contentDescription = tr("Agrandir", "Expand"),
                                 tint = Color.White,
                                 modifier = Modifier
                                     .padding(6.dp)
@@ -340,7 +347,11 @@ private fun RichImageCard(
                             modifier = Modifier.padding(24.dp)
                         ) {
                             Icon(Icons.Rounded.Image, contentDescription = null, tint = DotTextMuted)
-                            Text("Aperçu image indisponible", style = MaterialTheme.typography.bodySmall, color = DotTextMuted)
+                            Text(
+                                tr("Aperçu image indisponible", "Image preview unavailable"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DotTextMuted
+                            )
                         }
                     }
                 }
@@ -384,7 +395,7 @@ private fun RichImageCard(
                         .padding(12.dp)
                         .background(Color.Black.copy(alpha = 0.6f), CircleShape)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = tr("Fermer", "Close"), tint = Color.White)
                 }
             }
         }
@@ -545,6 +556,7 @@ private fun RichChartCard(
     val accentColor = DotAmber
     val neutralColor = DotTextMuted
     val lineTrack = RuzuLine
+    val uiLocale = currentUiLocale()
 
     Surface(
         color = DotSurfaceVariant,
@@ -602,7 +614,7 @@ private fun RichChartCard(
                 ) {
                     Text(series.first().label, style = MaterialTheme.typography.labelSmall, color = DotTextMuted)
                     Text(
-                        "${formatChartVal(minY)}$unit – ${formatChartVal(maxY)}$unit",
+                        "${formatChartVal(minY, uiLocale)}$unit – ${formatChartVal(maxY, uiLocale)}$unit",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = DotEmerald
@@ -633,7 +645,7 @@ private fun RichChartCard(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "${formatChartVal(pt.value)}$unit",
+                                    text = "${formatChartVal(pt.value, uiLocale)}$unit",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = RuzuTextHi
@@ -787,7 +799,7 @@ private fun RichHtmlWidgetCard(block: RichBlock) {
                     IconButton(onClick = { fullscreen = true }, modifier = Modifier.size(28.dp)) {
                         Icon(
                             Icons.Rounded.Fullscreen,
-                            contentDescription = "Agrandir le visuel",
+                            contentDescription = tr("Agrandir le visuel", "Expand visual"),
                             tint = DotTextMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -829,14 +841,14 @@ private fun RichHtmlWidgetCard(block: RichBlock) {
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = block.title?.takeIf { it.isNotBlank() } ?: "Visuel interactif",
+                        text = block.title?.takeIf { it.isNotBlank() } ?: tr("Visuel interactif", "Interactive visual"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = { fullscreen = false }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = DotText)
+                        Icon(Icons.Rounded.Close, contentDescription = tr("Fermer", "Close"), tint = DotText)
                     }
                 }
                 SandboxedHtmlWebView(
@@ -910,9 +922,10 @@ private fun buildSandboxedWidgetDocument(fragment: String, isDark: Boolean): Str
     val line = if (isDark) "rgba(236,240,228,0.14)" else "rgba(27,26,24,0.14)"
     val accent = if (isDark) "#F26E52" else "#C2452B"
     val positive = if (isDark) "#A8C69C" else "#1F7446"
+    val htmlLang = if (L10n.isFr()) "fr" else "en"
     return """
 <!doctype html>
-<html lang="fr">
+<html lang="$htmlLang">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -948,10 +961,10 @@ private fun buildSandboxedWidgetDocument(fragment: String, isDark: Boolean): Str
 """.trimIndent()
 }
 
-private fun formatChartVal(value: Double): String {
+private fun formatChartVal(value: Double, locale: Locale = Locale.getDefault()): String {
     return if (value == kotlin.math.floor(value)) {
         value.toLong().toString()
     } else {
-        String.format(Locale.FRANCE, "%.1f", value)
+        String.format(L10n.numberLocale(locale), "%.1f", value)
     }
 }

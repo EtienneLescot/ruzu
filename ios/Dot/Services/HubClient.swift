@@ -8,11 +8,13 @@ public enum HubClientError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidUrl:
-            return "URL du serveur invalide"
+            return tr("URL du serveur invalide", "Invalid server URL")
         case .unauthorized:
-            return "Authentification requise (vérifie le token dans Réglages)"
+            return tr("Authentification requise (vérifie le jeton dans Réglages)", "Authentication required (check your token in Settings)")
         case let .serverError(code, body):
-            return body.isEmpty ? "Erreur serveur (\(code))" : "Erreur serveur (\(code)): \(body)"
+            return body.isEmpty
+                ? tr("Erreur serveur (\(code))", "Server error (\(code))")
+                : tr("Erreur serveur (\(code)) : \(body)", "Server error (\(code)): \(body)")
         }
     }
 }
@@ -69,7 +71,7 @@ public final class HubClient: @unchecked Sendable {
         req.httpBody = try JSONEncoder().encode(payload)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         guard (200 ..< 300).contains(http.statusCode) else {
             let text = String(data: data, encoding: .utf8) ?? ""
@@ -354,7 +356,7 @@ public final class HubClient: @unchecked Sendable {
         let req = try makeRequest("/api/vault/approvals/\(id)/approve-gpm", method: "POST", body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         if (200 ..< 300).contains(http.statusCode) {
             return VaultApproveGpmOutcome(ok: true, needsMobileAuth: false, error: nil)
@@ -362,7 +364,7 @@ public final class HubClient: @unchecked Sendable {
         if let decoded = try? JSONDecoder().decode(VaultApproveGpmOutcome.self, from: data) {
             return decoded
         }
-        return VaultApproveGpmOutcome(ok: false, needsMobileAuth: http.statusCode == 409, error: "Erreur (\(http.statusCode))")
+        return VaultApproveGpmOutcome(ok: false, needsMobileAuth: http.statusCode == 409, error: tr("Erreur (\(http.statusCode))", "Error (\(http.statusCode))"))
     }
 
     public func fulfillVaultApproval(id: String, envelope: VaultFulfillRequest) async throws -> VaultFulfillResponse {
@@ -370,7 +372,7 @@ public final class HubClient: @unchecked Sendable {
         let req = try makeRequest("/api/vault/approvals/\(id)/fulfill", method: "POST", body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         if let decoded = try? JSONDecoder().decode(VaultFulfillResponse.self, from: data) {
             return decoded
@@ -378,7 +380,7 @@ public final class HubClient: @unchecked Sendable {
         if (200 ..< 300).contains(http.statusCode) {
             return VaultFulfillResponse(ok: true, nextStep: "done", promptHint: nil, nextApproval: nil, error: nil)
         }
-        return VaultFulfillResponse(ok: false, nextStep: "error", promptHint: nil, nextApproval: nil, error: "Erreur (\(http.statusCode))")
+        return VaultFulfillResponse(ok: false, nextStep: "error", promptHint: nil, nextApproval: nil, error: tr("Erreur (\(http.statusCode))", "Error (\(http.statusCode))"))
     }
 
     public func checkVaultApprovalStatus(id: String) async throws -> VaultApprovalStatusResponse {
@@ -488,7 +490,7 @@ public final class HubClient: @unchecked Sendable {
         let req = try makeRequest("/api/artifacts/\(encoded)/download", method: "GET")
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         if http.statusCode == 401 {
             throw HubClientError.unauthorized
@@ -779,7 +781,7 @@ public final class HubClient: @unchecked Sendable {
         let req = try makeRequest(path, method: method, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         if http.statusCode == 401 {
             throw HubClientError.unauthorized
@@ -795,7 +797,7 @@ public final class HubClient: @unchecked Sendable {
         let req = try makeRequest(path, method: method, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         if http.statusCode == 401 {
             throw HubClientError.unauthorized
@@ -811,7 +813,7 @@ public final class HubClient: @unchecked Sendable {
         let req = try makeRequest(path, method: method, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw HubClientError.serverError(0, "Réponse invalide")
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
         }
         if http.statusCode == 401 {
             throw HubClientError.unauthorized

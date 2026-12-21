@@ -125,9 +125,12 @@ import com.agydots.dot.data.SentinelSessionView
 import com.agydots.dot.data.ToolEventRecord
 import com.agydots.dot.data.WsConnectionState
 import com.agydots.dot.ui.DotUiState
+import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.components.MarkdownText
 import com.agydots.dot.ui.components.RichBlocksColumn
 import com.agydots.dot.ui.components.RuzuOrb
+import com.agydots.dot.ui.currentUiLocale
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotBorder
@@ -206,7 +209,7 @@ fun ThreadScreen(
         val msg = state.errorMessage ?: return@LaunchedEffect
         val res = snackbarHostState.showSnackbar(
             message = msg,
-            actionLabel = "Signaler",
+            actionLabel = L10n.tr("Signaler", "Report"),
             duration = SnackbarDuration.Long
         )
         onClearError()
@@ -291,8 +294,8 @@ fun ThreadScreen(
                                 maxLines = 1
                             )
                             val connHint = when {
-                                state.wsState == WsConnectionState.CONNECTING && !state.config.isDemoMode -> "Connexion…"
-                                state.wsState == WsConnectionState.DISCONNECTED && !state.config.isDemoMode -> "Hors ligne"
+                                state.wsState == WsConnectionState.CONNECTING && !state.config.isDemoMode -> tr("Connexion…", "Connecting…")
+                                state.wsState == WsConnectionState.DISCONNECTED && !state.config.isDemoMode -> tr("Hors ligne", "Offline")
                                 else -> null
                             }
                             if (connHint != null) {
@@ -308,7 +311,7 @@ fun ThreadScreen(
                 },
                 actions = {
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Paramètres")
+                        Icon(Icons.Rounded.Settings, contentDescription = tr("Paramètres", "Settings"))
                     }
                 }
             )
@@ -352,14 +355,14 @@ fun ThreadScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Mode démo interactif",
+                            tr("Mode démo interactif", "Interactive demo mode"),
                             style = MaterialTheme.typography.labelSmall,
                             color = RuzuTextHi,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Connecter ma VM →",
+                            tr("Connecter mon serveur →", "Connect my server →"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = DotEmerald
@@ -379,35 +382,36 @@ fun ThreadScreen(
                         containerColor = DotSurface,
                         labelColor = RuzuTextHi
                     )
+                    val demoMailPrompt = tr("Envoie un mail de test", "Send a test email")
                     AssistChip(
                         onClick = onOpenThreads,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Fils & Objectifs", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tr("Fils & Objectifs", "Threads & Goals"), style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
-                        onClick = { sendAndDismissKeyboard("Envoie un mail de test") },
+                        onClick = { sendAndDismissKeyboard(demoMailPrompt) },
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Mail Sentinel", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tr("Mail Sentinel", "Sentinel Email"), style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
                         onClick = onOpenRoutines,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Veille proactive", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tr("Veille proactive", "Proactive Watchers"), style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
                         onClick = onOpenMemoryActivity,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Mémoire & Fichiers", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tr("Mémoire & Fichiers", "Memory & Files"), style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
                         onClick = onOpenExtensions,
                         colors = chipColors,
                         border = BorderStroke(1.dp, DotBorder),
-                        label = { Text("Connecteurs MCP", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tr("Comptes & Apps", "Accounts & Apps"), style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -513,7 +517,7 @@ fun ThreadScreen(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            "Chargement des messages précédents…",
+                                            tr("Chargement des messages précédents…", "Loading earlier messages…"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = DotTextMuted
                                         )
@@ -528,7 +532,7 @@ fun ThreadScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            "Début de la conversation",
+                                            tr("Début de la conversation", "Start of conversation"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = DotTextMuted
                                         )
@@ -558,7 +562,7 @@ fun ThreadScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.ArrowDownward,
-                                    contentDescription = "Revenir en bas",
+                                    contentDescription = tr("Revenir en bas", "Scroll to bottom"),
                                     tint = RuzuTextHi,
                                     modifier = Modifier
                                         .padding(10.dp)
@@ -575,7 +579,8 @@ fun ThreadScreen(
 
 @Composable
 private fun ConversationDaySeparator(timestampMs: Long) {
-    val label = remember(timestampMs) { formatConversationDayLabel(timestampMs) }
+    val uiLocale = currentUiLocale()
+    val label = remember(timestampMs, uiLocale) { formatConversationDayLabel(timestampMs, uiLocale) }
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
@@ -601,21 +606,25 @@ private fun isSameCalendarDay(tsA: Long, tsB: Long): Boolean {
         calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
 }
 
-private fun formatConversationDayLabel(timestampMs: Long): String {
+private fun formatConversationDayLabel(timestampMs: Long, locale: Locale = Locale.getDefault()): String {
     val now = Calendar.getInstance()
     val target = Calendar.getInstance().apply { timeInMillis = timestampMs }
     val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
     if (sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)) {
-        return "Aujourd'hui"
+        return L10n.tr("Aujourd'hui", "Today", locale)
     }
     val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
     if (yesterday.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
         yesterday.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
     ) {
-        return "Hier"
+        return L10n.tr("Hier", "Yesterday", locale)
     }
-    val pattern = if (sameYear) "d MMM" else "d MMM yyyy"
-    return SimpleDateFormat(pattern, Locale.FRENCH).format(Date(timestampMs))
+    val pattern = if (L10n.isFr(locale)) {
+        if (sameYear) "d MMM" else "d MMM yyyy"
+    } else {
+        if (sameYear) "MMM d" else "MMM d, yyyy"
+    }
+    return SimpleDateFormat(pattern, L10n.localeFor(locale)).format(Date(timestampMs))
 }
 
 @Composable
@@ -624,9 +633,9 @@ private fun EmptyStateWelcome(
     onStarterPrompt: (String) -> Unit
 ) {
     val starters = listOf(
-        "Connecte-moi à ElevenLabs",
-        "Résume mes emails importants du jour",
-        "Retiens mes préférences de voyage"
+        tr("Connecte-moi à ElevenLabs", "Connect me to ElevenLabs"),
+        tr("Résume mes emails importants du jour", "Summarize today's important emails"),
+        tr("Retiens mes préférences de voyage", "Remember my travel preferences")
     )
     Column(
         modifier = modifier.padding(24.dp),
@@ -636,14 +645,17 @@ private fun EmptyStateWelcome(
         RuzuOrb(size = 64.dp, thinking = false, showSealBackground = false)
         Spacer(Modifier.height(16.dp))
         Text(
-            "Ruzu est prêt",
+            tr("Ruzu est prêt", "Ruzu is ready"),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = RuzuTextHi
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Connecte tes services, automatise tes tâches et garde toujours le contrôle.",
+            tr(
+                "Ton gardien IA dans ta maison numérique privée. Connecte tes services et garde toujours le contrôle.",
+                "Your AI Keeper in your private digital home. Connect your services and always stay in control."
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = DotTextMuted,
             textAlign = TextAlign.Center
@@ -793,7 +805,7 @@ private fun AssistantMessageCard(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Ouvrir",
+                                    text = tr("Ouvrir", "Open"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = DotEmerald
@@ -805,10 +817,11 @@ private fun AssistantMessageCard(
             }
 
             if (msg.toolEvents.isNotEmpty()) {
-                val stepItems = remember(msg.toolEvents) {
+                val uiLocale = currentUiLocale()
+                val stepItems = remember(msg.toolEvents, uiLocale) {
                     msg.toolEvents.map { ev ->
-                        val label = ev.summary?.takeIf { it.isNotBlank() } ?: humanToolAction(ev, finished = true)
-                        val dur = formatToolDuration(ev.durationMs)
+                        val label = ev.summary?.takeIf { it.isNotBlank() } ?: humanToolAction(ev, finished = true, locale = uiLocale)
+                        val dur = formatToolDuration(ev.durationMs, uiLocale)
                         if (dur != null) "$label ($dur)" else label
                     }.distinct()
                 }
@@ -828,7 +841,11 @@ private fun AssistantMessageCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (stepItems.size == 1) stepItems.first() else "${stepItems.size} étapes effectuées",
+                            text = if (stepItems.size == 1) {
+                                stepItems.first()
+                            } else {
+                                tr("${stepItems.size} étapes effectuées", "${stepItems.size} steps completed")
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted
                         )
@@ -882,7 +899,11 @@ private fun AssistantMessageCard(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = msg.browserUrl?.takeUnless { it == "live" }
-                                    ?: if (isTakeover) "Action requise sur la page" else "Page ouverte dans le navigateur",
+                                    ?: if (isTakeover) {
+                                        tr("Action requise sur la page", "Action required on page")
+                                    } else {
+                                        tr("Page ouverte dans le navigateur", "Page open in browser")
+                                    },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = DotText,
                                 maxLines = 1,
@@ -904,7 +925,7 @@ private fun AssistantMessageCard(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (isTakeover) "Prendre la main" else "Ouvrir le navigateur",
+                                if (isTakeover) tr("Prendre la main", "Take over") else tr("Ouvrir le navigateur", "Open browser"),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -914,6 +935,7 @@ private fun AssistantMessageCard(
 
             // Subtle Listen, Copy & Share actions
             if (msg.text.isNotBlank()) {
+                val shareChooserLabel = tr("Partager", "Share")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Start,
@@ -928,13 +950,13 @@ private fun AssistantMessageCard(
                     ) {
                         Icon(
                             if (isSpeaking) Icons.Rounded.StopCircle else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (isSpeaking) "Arrêter la lecture" else "Écouter",
+                            contentDescription = if (isSpeaking) tr("Arrêter la lecture", "Stop reading") else tr("Écouter", "Listen"),
                             tint = if (isSpeaking) DotEmerald else DotTextMuted,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isSpeaking) "Arrêter" else "Écouter",
+                            text = if (isSpeaking) tr("Arrêter", "Stop") else tr("Écouter", "Listen"),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isSpeaking) DotEmerald else DotTextMuted
                         )
@@ -952,13 +974,13 @@ private fun AssistantMessageCard(
                     ) {
                         Icon(
                             if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = "Copier",
+                            contentDescription = tr("Copier", "Copy"),
                             tint = if (copied) DotEmerald else DotTextMuted,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (copied) "Copié" else "Copier",
+                            text = if (copied) tr("Copié", "Copied") else tr("Copier", "Copy"),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (copied) DotEmerald else DotTextMuted
                         )
@@ -974,20 +996,20 @@ private fun AssistantMessageCard(
                                     putExtra(Intent.EXTRA_TEXT, msg.text)
                                 }
                                 runCatching {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Partager"))
+                                    context.startActivity(Intent.createChooser(sendIntent, shareChooserLabel))
                                 }
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Share,
-                            contentDescription = "Partager",
+                            contentDescription = shareChooserLabel,
                             tint = DotTextMuted,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Partager",
+                            text = shareChooserLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted
                         )
@@ -1042,7 +1064,7 @@ private fun ActiveSentinelSessionsBanner(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "$label autorisé · $minsLeft min",
+                        text = tr("$label autorisé · $minsLeft min", "$label allowed · $minsLeft min"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = RuzuTextHi,
@@ -1056,7 +1078,7 @@ private fun ActiveSentinelSessionsBanner(
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
-                            text = "Révoquer",
+                            text = tr("Révoquer", "Revoke"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -1124,10 +1146,11 @@ private fun StreamingCard(
         }
     }
 
+    val uiLocale = currentUiLocale()
     val cleanedThought = remember(thought) { sanitizeLiveThought(thought) }
     val hasDetails = activeTools.isNotEmpty() || cleanedThought.isNotEmpty()
 
-    val liveStatusLabel = remember(activeTools, cleanedThought, text) {
+    val liveStatusLabel = remember(activeTools, cleanedThought, text, uiLocale) {
         val current = activeTools.lastOrNull {
             it.status.equals("running", ignoreCase = true) ||
                 it.status.equals("pending", ignoreCase = true) ||
@@ -1135,10 +1158,10 @@ private fun StreamingCard(
                 it.status.equals("waiting_sentinel", ignoreCase = true)
         } ?: activeTools.lastOrNull()
         when {
-            current != null -> current.summary?.takeIf { it.isNotBlank() } ?: humanToolAction(current, finished = false)
-            text.isNotBlank() -> "Rédaction de la réponse…"
-            cleanedThought.isNotEmpty() -> "Analyse en cours…"
-            else -> "Ruzu réfléchit…"
+            current != null -> current.summary?.takeIf { it.isNotBlank() } ?: humanToolAction(current, finished = false, locale = uiLocale)
+            text.isNotBlank() -> L10n.tr("Rédaction de la réponse…", "Writing reply…", uiLocale)
+            cleanedThought.isNotEmpty() -> L10n.tr("Analyse en cours…", "Analyzing…", uiLocale)
+            else -> L10n.tr("Ruzu réfléchit…", "Ruzu is thinking…", uiLocale)
         }
     }
 
@@ -1195,7 +1218,7 @@ private fun StreamingCard(
             if (hasDetails) {
                 Icon(
                     if (timelineExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (timelineExpanded) "Réduire" else "Détails",
+                    contentDescription = if (timelineExpanded) tr("Réduire", "Collapse") else tr("Détails", "Details"),
                     tint = DotTextMuted,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1253,8 +1276,8 @@ private fun StreamingCard(
                             else -> RuzuTextHi
                         }
                         val stepLabel = step.summary?.takeIf { it.isNotBlank() }
-                            ?: humanToolAction(step, finished = isDone)
-                        val durationLabel = formatToolDuration(step.durationMs)
+                            ?: humanToolAction(step, finished = isDone, locale = uiLocale)
+                        val durationLabel = formatToolDuration(step.durationMs, uiLocale)
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1299,7 +1322,7 @@ private fun StreamingCard(
             ) {
                 Image(
                     bitmap = bmp,
-                    contentDescription = "Aperçu navigateur en direct",
+                    contentDescription = tr("Aperçu navigateur en direct", "Live browser preview"),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1322,7 +1345,7 @@ private fun StreamingCard(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Direct · Ouvrir",
+                            text = tr("Direct · Ouvrir", "Live · Open"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
@@ -1364,16 +1387,20 @@ private fun sanitizeLiveThought(raw: String): String {
     return if (spaceIdx in 1..24) "…" + tail.substring(spaceIdx + 1) else "…$tail"
 }
 
-private fun formatToolDuration(durationMs: Long?): String? {
+private fun formatToolDuration(durationMs: Long?, locale: Locale = Locale.getDefault()): String? {
     if (durationMs == null || durationMs <= 0L) return null
     return if (durationMs < 1_000L) {
         "${durationMs} ms"
     } else {
-        String.format(Locale.FRANCE, "%.1f s", durationMs / 1000.0)
+        String.format(L10n.numberLocale(locale), "%.1f s", durationMs / 1000.0)
     }
 }
 
-private fun humanToolAction(tool: ToolEventRecord, finished: Boolean): String {
+private fun humanToolAction(
+    tool: ToolEventRecord,
+    finished: Boolean,
+    locale: Locale = Locale.getDefault()
+): String {
     val n = tool.name.lowercase()
     val host = tool.url?.let { raw ->
         runCatching { android.net.Uri.parse(raw).host?.removePrefix("www.") }.getOrNull()
@@ -1381,47 +1408,141 @@ private fun humanToolAction(tool: ToolEventRecord, finished: Boolean): String {
 
     return when {
         n.contains("web_fetch") ->
-            if (finished) "Page web lue${host?.let { " ($it)" } ?: ""}"
-            else "Lecture de ${host ?: "la page web"}…"
+            if (finished) {
+                L10n.tr(
+                    "Page web lue${host?.let { " ($it)" } ?: ""}",
+                    "Web page read${host?.let { " ($it)" } ?: ""}",
+                    locale
+                )
+            } else {
+                L10n.tr(
+                    "Lecture de ${host ?: "la page web"}…",
+                    "Reading ${host ?: "web page"}…",
+                    locale
+                )
+            }
         n.contains("gmail_send") || n.contains("email_send") ->
-            if (finished) "Envoi d'email traité" else "Préparation de l'envoi d'email…"
+            if (finished) {
+                L10n.tr("Envoi d'email traité", "Email sending handled", locale)
+            } else {
+                L10n.tr("Préparation de l'envoi d'email…", "Preparing to send email…", locale)
+            }
         n.contains("gmail_create_draft") || n.contains("email_create_draft") ->
-            if (finished) "Brouillon enregistré" else "Enregistrement du brouillon…"
+            if (finished) {
+                L10n.tr("Brouillon enregistré", "Draft saved", locale)
+            } else {
+                L10n.tr("Enregistrement du brouillon…", "Saving draft…", locale)
+            }
         n.contains("gmail_") || n.contains("email_") ->
-            if (finished) "Emails consultés" else "Consultation de tes emails…"
+            if (finished) {
+                L10n.tr("Emails consultés", "Emails checked", locale)
+            } else {
+                L10n.tr("Consultation de tes emails…", "Checking your emails…", locale)
+            }
         n.contains("gcal_create") ->
-            if (finished) "Événement ajouté à l'agenda" else "Ajout à ton agenda…"
+            if (finished) {
+                L10n.tr("Événement ajouté à l'agenda", "Event added to calendar", locale)
+            } else {
+                L10n.tr("Ajout à ton agenda…", "Adding to your calendar…", locale)
+            }
         n.contains("gcal_") ->
-            if (finished) "Agenda consulté" else "Vérification de ton agenda…"
+            if (finished) {
+                L10n.tr("Agenda consulté", "Calendar checked", locale)
+            } else {
+                L10n.tr("Vérification de ton agenda…", "Checking your calendar…", locale)
+            }
         n.contains("gdrive_") ->
-            if (finished) "Google Drive consulté" else "Recherche dans Google Drive…"
+            if (finished) {
+                L10n.tr("Google Drive consulté", "Google Drive checked", locale)
+            } else {
+                L10n.tr("Recherche dans Google Drive…", "Searching Google Drive…", locale)
+            }
         n.contains("gdocs_") ->
-            if (finished) "Google Doc traité" else "Lecture / écriture Google Doc…"
+            if (finished) {
+                L10n.tr("Google Doc traité", "Google Doc processed", locale)
+            } else {
+                L10n.tr("Lecture / écriture Google Doc…", "Reading / updating Google Doc…", locale)
+            }
         n.contains("gsheets_") ->
-            if (finished) "Google Sheets mis à jour" else "Consultation de Google Sheets…"
+            if (finished) {
+                L10n.tr("Google Sheets mis à jour", "Google Sheets updated", locale)
+            } else {
+                L10n.tr("Consultation de Google Sheets…", "Checking Google Sheets…", locale)
+            }
         n.contains("memory_save") ->
-            if (finished) "Mémoire mise à jour" else "Mise à jour de ta mémoire…"
+            if (finished) {
+                L10n.tr("Mémoire mise à jour", "Memory updated", locale)
+            } else {
+                L10n.tr("Mise à jour de ta mémoire…", "Updating your memory…", locale)
+            }
         n.contains("memory_delete") ->
-            if (finished) "Souvenir oublié" else "Mise à jour de ta mémoire…"
+            if (finished) {
+                L10n.tr("Souvenir oublié", "Memory removed", locale)
+            } else {
+                L10n.tr("Mise à jour de ta mémoire…", "Updating your memory…", locale)
+            }
         n.contains("memory_") ->
-            if (finished) "Mémoire consultée" else "Consultation de ta mémoire…"
+            if (finished) {
+                L10n.tr("Mémoire consultée", "Memory checked", locale)
+            } else {
+                L10n.tr("Consultation de ta mémoire…", "Checking your memory…", locale)
+            }
         n.contains("artifact_") ->
-            if (finished) "Fichier prêt" else "Préparation du fichier…"
+            if (finished) {
+                L10n.tr("Fichier prêt", "File ready", locale)
+            } else {
+                L10n.tr("Préparation du fichier…", "Preparing file…", locale)
+            }
         n.contains("reminder_") ->
-            if (finished) "Rappel programmé" else "Programmation du rappel…"
+            if (finished) {
+                L10n.tr("Rappel programmé", "Reminder scheduled", locale)
+            } else {
+                L10n.tr("Programmation du rappel…", "Scheduling reminder…", locale)
+            }
         n.contains("watcher_") ->
-            if (finished) "Veille mise à jour" else "Vérification de veille…"
+            if (finished) {
+                L10n.tr("Veille mise à jour", "Watcher updated", locale)
+            } else {
+                L10n.tr("Vérification de veille…", "Checking watcher…", locale)
+            }
         n.startsWith("mcp_") ->
-            if (finished) "Outil MCP exécuté" else "Appel d'un serveur MCP…"
+            if (finished) {
+                L10n.tr("App connectée utilisée", "Connected app action completed", locale)
+            } else {
+                L10n.tr("Appel d'une app connectée…", "Running connected app action…", locale)
+            }
         n.contains("routine_") ->
-            if (finished) "Routine mise à jour" else "Planification de routine…"
+            if (finished) {
+                L10n.tr("Routine mise à jour", "Routine updated", locale)
+            } else {
+                L10n.tr("Planification de routine…", "Scheduling routine…", locale)
+            }
         n.contains("vault_") || n.contains("gpm_") || n.contains("ask_user_choice") ->
-            if (finished) "Validation sécurisée" else "Vérification sécurisée…"
+            if (finished) {
+                L10n.tr("Validation sécurisée", "Secure verification completed", locale)
+            } else {
+                L10n.tr("Vérification sécurisée…", "Verifying securely…", locale)
+            }
         n.contains("browser") || n.contains("playwright") || n.contains("navigate") || n.contains("cua") ->
-            if (finished) "Navigation web${host?.let { " ($it)" } ?: ""}"
-            else "Navigation${host?.let { " sur $it" } ?: " sur le web"}…"
+            if (finished) {
+                L10n.tr(
+                    "Navigation web${host?.let { " ($it)" } ?: ""}",
+                    "Web browsing${host?.let { " ($it)" } ?: ""}",
+                    locale
+                )
+            } else {
+                L10n.tr(
+                    "Navigation${host?.let { " sur $it" } ?: " sur le web"}…",
+                    "Browsing${host?.let { " $it" } ?: " the web"}…",
+                    locale
+                )
+            }
         else ->
-            if (finished) "Action effectuée" else "Ruzu travaille…"
+            if (finished) {
+                L10n.tr("Action effectuée", "Action completed", locale)
+            } else {
+                L10n.tr("Ruzu travaille…", "Ruzu is working…", locale)
+            }
     }
 }
 
@@ -1474,7 +1595,11 @@ private fun ComposerBar(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = if (isSpeaking) "Lecture vocale en cours…" else "Mode Voix actif · lecture auto",
+                            text = if (isSpeaking) {
+                                tr("Lecture vocale en cours…", "Reading aloud…")
+                            } else {
+                                tr("Mode Voix actif · lecture auto", "Voice Mode active · auto-read")
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = DotEmerald,
@@ -1484,7 +1609,7 @@ private fun ComposerBar(
                     }
                     if (isSpeaking) {
                         Text(
-                            text = "Arrêter",
+                            text = tr("Arrêter", "Stop"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi,
@@ -1516,7 +1641,7 @@ private fun ComposerBar(
                                 contentColor = Color.White
                             )
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Retirer", modifier = Modifier.size(12.dp))
+                            Icon(Icons.Rounded.Close, contentDescription = tr("Retirer", "Remove"), modifier = Modifier.size(12.dp))
                         }
                     }
                 }
@@ -1539,7 +1664,7 @@ private fun ComposerBar(
                 IconButton(onClick = onPickImage, modifier = Modifier.size(38.dp)) {
                     Icon(
                         Icons.Rounded.AddPhotoAlternate,
-                        contentDescription = "Image",
+                        contentDescription = tr("Ajouter une image", "Attach image"),
                         tint = DotTextMuted,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1553,7 +1678,7 @@ private fun ComposerBar(
                 ) {
                     if (draftText.isEmpty()) {
                         Text(
-                            text = "Écrire à Ruzu…",
+                            text = tr("Écrire à Ruzu…", "Message Ruzu…"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = DotTextMuted
                         )
@@ -1582,7 +1707,7 @@ private fun ComposerBar(
                 IconButton(onClick = onVoiceInput, modifier = Modifier.size(38.dp)) {
                     Icon(
                         Icons.Rounded.Mic,
-                        contentDescription = "Dictée vocale",
+                        contentDescription = tr("Dictée vocale", "Voice dictation"),
                         tint = DotTextMuted,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1591,7 +1716,7 @@ private fun ComposerBar(
                 IconButton(onClick = onToggleAutoRead, modifier = Modifier.size(38.dp)) {
                     Icon(
                         Icons.Rounded.RecordVoiceOver,
-                        contentDescription = "Mode Voix (lecture auto)",
+                        contentDescription = tr("Mode Voix (lecture auto)", "Voice Mode (auto-read)"),
                         tint = if (autoReadAloud) DotEmerald else DotTextMuted,
                         modifier = Modifier.size(19.dp)
                     )
@@ -1606,7 +1731,7 @@ private fun ComposerBar(
                             contentColor = Color.White
                         )
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Stop, contentDescription = tr("Arrêter", "Stop"), modifier = Modifier.size(18.dp))
                     }
                 } else {
                     val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
@@ -1621,7 +1746,7 @@ private fun ComposerBar(
                             disabledContentColor = DotTextMuted.copy(alpha = 0.45f)
                         )
                     ) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Envoyer", modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = tr("Envoyer", "Send"), modifier = Modifier.size(19.dp))
                     }
                 }
             }
@@ -1640,7 +1765,7 @@ private fun Base64Thumbnail(img: ImageAttachment, sizeDp: Int) {
     if (bitmap != null) {
         Image(
             bitmap = bitmap.asImageBitmap(),
-            contentDescription = "Image jointe",
+            contentDescription = tr("Image jointe", "Attached image"),
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(sizeDp.dp)

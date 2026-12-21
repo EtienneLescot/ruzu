@@ -21,13 +21,13 @@ struct PermissionsSheet: View {
                 .padding(.vertical, 14)
             }
             .background(RuzuTheme.bg.ignoresSafeArea())
-            .navigationTitle("Autorisations & Liens")
+            .navigationTitle(tr("Autorisations & Liens", "Permissions & Links"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(RuzuTheme.card, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
             .task {
@@ -53,7 +53,7 @@ struct PermissionsSheet: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text("Contrôle système iOS")
+                    Text(tr("Contrôle système iOS", "iOS System Controls"))
                         .font(.headline)
                         .foregroundStyle(RuzuTheme.textHi)
                     Spacer()
@@ -65,7 +65,10 @@ struct PermissionsSheet: View {
                         .foregroundStyle(RuzuTheme.jade)
                         .clipShape(Capsule())
                 }
-                Text("Ruzu ne demande chaque accès qu'au moment utile. Toutes tes clés restent chiffrées sur ton appareil et ta VM.")
+                Text(tr(
+                    "Ruzu ne demande chaque accès qu'au moment utile. Toutes tes clés restent chiffrées sur ton appareil et ton serveur privé.",
+                    "Ruzu only asks for each permission when needed. All your keys stay encrypted on your device and your private server."
+                ))
                     .font(.caption)
                     .foregroundStyle(RuzuTheme.textMuted)
             }
@@ -78,7 +81,7 @@ struct PermissionsSheet: View {
 
     private var capabilitiesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("AUTORISATIONS NATIVES")
+            Text(tr("AUTORISATIONS NATIVES", "NATIVE PERMISSIONS"))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(RuzuTheme.textMuted)
                 .padding(.horizontal, 4)
@@ -86,40 +89,40 @@ struct PermissionsSheet: View {
             VStack(spacing: 10) {
                 permissionRow(
                     icon: "bell.badge.fill",
-                    title: "Notifications (APNs)",
-                    detail: "Validations Sentinel (2FA, emails), veille proactive et prises de main.",
+                    title: tr("Notifications (APNs)", "Notifications (APNs)"),
+                    detail: tr("Validations Sentinel (2FA, emails), veille proactive et prises de main.", "Sentinel approvals (2FA, emails), proactive watchers, and browser handoffs."),
                     state: permissions.notifications,
-                    actionTitle: "Activer"
+                    actionTitle: tr("Activer", "Enable")
                 ) {
                     Task { _ = await permissions.requestNotifications() }
                 }
 
                 permissionRow(
                     icon: "mic.fill",
-                    title: "Microphone",
-                    detail: "Dictée vocale rapide dans tes fils et commandes mains-libres.",
+                    title: tr("Microphone", "Microphone"),
+                    detail: tr("Dictée vocale rapide dans tes fils et commandes mains-libres.", "Quick voice dictation in your threads and hands-free commands."),
                     state: permissions.microphone,
-                    actionTitle: "Autoriser"
+                    actionTitle: tr("Autoriser", "Allow")
                 ) {
                     Task { _ = await permissions.requestMicrophone() }
                 }
 
                 permissionRow(
                     icon: "waveform",
-                    title: "Reconnaissance vocale",
-                    detail: "Transcription locale fr-FR de tes messages dictés.",
+                    title: tr("Reconnaissance vocale", "Speech Recognition"),
+                    detail: tr("Transcription locale sur l'appareil de tes messages dictés.", "On-device transcription of your dictated messages."),
                     state: permissions.speechRecognition,
-                    actionTitle: "Autoriser"
+                    actionTitle: tr("Autoriser", "Allow")
                 ) {
                     Task { _ = await permissions.requestSpeechRecognition() }
                 }
 
                 permissionRow(
                     icon: "qrcode.viewfinder",
-                    title: "Caméra (QR d'appairage)",
-                    detail: "Scan unique du QR code d'appairage Zero-Trust de ta VM Ruzu.",
+                    title: tr("Caméra (QR d'appairage)", "Camera (Pairing QR)"),
+                    detail: tr("Scan unique du QR code d'appairage de ton serveur privé Ruzu.", "One-time scan of your private Ruzu server's pairing QR code."),
                     state: permissions.camera,
-                    actionTitle: "Autoriser"
+                    actionTitle: tr("Autoriser", "Allow")
                 ) {
                     Task { _ = await permissions.requestCamera() }
                 }
@@ -173,7 +176,7 @@ struct PermissionsSheet: View {
                 Button {
                     permissions.openSystemSettings()
                 } label: {
-                    Label("Réactiver dans Réglages iOS", systemImage: "arrow.up.forward.app")
+                    Label(tr("Réactiver dans Réglages iOS", "Re-enable in iOS Settings"), systemImage: "arrow.up.forward.app")
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
@@ -198,7 +201,7 @@ struct PermissionsSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text("\(permissions.biometryKind.displayName) & Coffre-fort")
+                    Text(tr("\(permissions.biometryKind.displayName) & Coffre-fort", "\(permissions.biometryKind.displayName) & Vault"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(RuzuTheme.textHi)
                     Spacer()
@@ -207,7 +210,10 @@ struct PermissionsSheet: View {
                         grantedLabel: permissions.biometryKind.displayName
                     )
                 }
-                Text("Protège les validations Sentinel et le chiffrement de bout en bout vers ta VM.")
+                Text(tr(
+                    "Protège tes validations Sentinel et le chiffrement de bout en bout vers ton serveur privé.",
+                    "Protects your Sentinel approvals and end-to-end encryption to your private server."
+                ))
                     .font(.caption)
                     .foregroundStyle(RuzuTheme.textMuted)
             }
@@ -220,7 +226,7 @@ struct PermissionsSheet: View {
 
     private var pushTestSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("NOTIFICATIONS TEMPS RÉEL")
+            Text(tr("NOTIFICATIONS TEMPS RÉEL", "REAL-TIME NOTIFICATIONS"))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(RuzuTheme.textMuted)
                 .padding(.horizontal, 4)
@@ -231,17 +237,25 @@ struct PermissionsSheet: View {
                         .font(.title3)
                         .foregroundStyle(RuzuTheme.jade)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Vérifier la réception push")
+                        Text(tr("Vérifier la réception push", "Verify push delivery"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(RuzuTheme.textHi)
-                        Text("Envoie une notification test chiffrée de bout en bout (APNs, Web Push et canaux actifs).")
+                        Text(tr(
+                            "Envoie une notification test chiffrée de bout en bout (APNs, Web Push et canaux actifs).",
+                            "Sends an end-to-end encrypted test notification (APNs, Web Push, and active channels)."
+                        ))
                             .font(.caption)
                             .foregroundStyle(RuzuTheme.textMuted)
                     }
                 }
 
                 if let status = viewModel.pushTestStatus, !status.isEmpty {
-                    let isErr = status.hasPrefix("Échec") || status.hasPrefix("Active d'abord")
+                    let isErr = status.hasPrefix("Échec")
+                        || status.hasPrefix("Active d'abord")
+                        || status.hasPrefix("Failed")
+                        || status.hasPrefix("Push test failed")
+                        || status.hasPrefix("Local test failed")
+                        || status.hasPrefix("Enable")
                     Text(status)
                         .font(.caption)
                         .foregroundStyle(isErr ? RuzuTheme.accent : RuzuTheme.jade)
@@ -260,7 +274,7 @@ struct PermissionsSheet: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
                     } else {
-                        Label("Tester une notification", systemImage: "bell.and.waves.left.and.right")
+                        Label(tr("Tester une notification", "Send test notification"), systemImage: "bell.and.waves.left.and.right")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(RuzuTheme.onInk)
                             .frame(maxWidth: .infinity)
@@ -280,7 +294,7 @@ struct PermissionsSheet: View {
 
     private var universalLinksSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("UNIVERSAL LINKS & DEEP LINKS")
+            Text(tr("LIENS DIRECTS & UNIVERSAL LINKS", "UNIVERSAL LINKS & DEEP LINKS"))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(RuzuTheme.textMuted)
                 .padding(.horizontal, 4)
@@ -293,7 +307,7 @@ struct PermissionsSheet: View {
                         .font(.system(.subheadline, design: .monospaced).weight(.semibold))
                         .foregroundStyle(RuzuTheme.textHi)
                     Spacer()
-                    Text("Configuré")
+                    Text(tr("Configuré", "Configured"))
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -302,7 +316,10 @@ struct PermissionsSheet: View {
                         .clipShape(Capsule())
                 }
 
-                Text("Les liens https://ruzu.me/pair, /open/*, /oauth-callback, /share ainsi que le schéma ruzu:// s'ouvrent directement dans l'écran cible (fil, validation Sentinel, navigateur live, routines ou connecteurs).")
+                Text(tr(
+                    "Les liens https://ruzu.me/pair, /open/*, /oauth-callback, /share ainsi que le schéma ruzu:// s'ouvrent directement dans l'écran cible (fil, validation Sentinel, navigateur live, routines ou connecteurs).",
+                    "Links to https://ruzu.me/pair, /open/*, /oauth-callback, /share and the ruzu:// scheme open directly on the target screen (thread, Sentinel approval, live browser, routines, or connectors)."
+                ))
                     .font(.caption)
                     .foregroundStyle(RuzuTheme.textMuted)
             }
@@ -317,7 +334,7 @@ struct PermissionsSheet: View {
         Button {
             permissions.openSystemSettings()
         } label: {
-            Label("Ouvrir les réglages iOS", systemImage: "gearshape.fill")
+            Label(tr("Ouvrir les réglages iOS", "Open iOS Settings"), systemImage: "gearshape.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(RuzuTheme.textHi)
                 .frame(maxWidth: .infinity)
@@ -331,19 +348,19 @@ struct PermissionsSheet: View {
     }
 
     @ViewBuilder
-    private func statusPill(for state: PermissionState, grantedLabel: String = "Actif") -> some View {
+    private func statusPill(for state: PermissionState, grantedLabel: String = tr("Actif", "Active")) -> some View {
         let spec: (label: String, fg: Color, bg: Color) = {
             switch state {
             case .granted:
                 return (grantedLabel, RuzuTheme.jade, RuzuTheme.positiveTint)
             case .provisional:
-                return ("Provisoire", RuzuTheme.jade, RuzuTheme.positiveTint)
+                return (tr("Provisoire", "Provisional"), RuzuTheme.jade, RuzuTheme.positiveTint)
             case .notDetermined:
-                return ("À activer", RuzuTheme.amber, RuzuTheme.amber.opacity(0.16))
+                return (tr("À activer", "Not set"), RuzuTheme.amber, RuzuTheme.amber.opacity(0.16))
             case .denied:
-                return ("Refusé", Color.red, Color.red.opacity(0.16))
+                return (tr("Refusé", "Denied"), Color.red, Color.red.opacity(0.16))
             case .unavailable:
-                return ("Indisponible", RuzuTheme.textMuted, RuzuTheme.elevated)
+                return (tr("Indisponible", "Unavailable"), RuzuTheme.textMuted, RuzuTheme.elevated)
             }
         }()
 

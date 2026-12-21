@@ -35,7 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.theme.DotBorder
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotPrimary
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
@@ -156,10 +158,13 @@ internal object DomainAutofillHelper {
         val borderHex = if (isDark) "rgba(236, 240, 228, 0.16)" else "rgba(27, 26, 24, 0.18)"
         val focusHex = if (isDark) "#A8C69C" else "#1F7446"
         val placeholderHex = if (isDark) "#7E8879" else "#817E76"
+        val htmlLang = if (L10n.isFr()) "fr" else "en"
+        val showPwLabel = L10n.tr("Afficher le mot de passe", "Show password")
+        val hidePwLabel = L10n.tr("Masquer le mot de passe", "Hide password")
 
         return """
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="$htmlLang">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -275,7 +280,7 @@ internal object DomainAutofillHelper {
         enterkeyhint="done"
         placeholder="$safePassPlaceholder"
       />
-      <button type="button" id="toggle-pw" class="eye-btn" aria-label="Afficher le mot de passe">
+      <button type="button" id="toggle-pw" class="eye-btn" aria-label="$showPwLabel">
         <svg id="eye-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
           <circle cx="12" cy="12" r="3"/>
@@ -339,7 +344,7 @@ internal object DomainAutofillHelper {
   toggleBtn.addEventListener('click', function() {
     const show = p.type === 'password';
     p.type = show ? 'text' : 'password';
-    toggleBtn.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+    toggleBtn.setAttribute('aria-label', show ? '$hidePwLabel' : '$showPwLabel');
   });
 
   window.__dotClearPassword = function() {
@@ -396,9 +401,9 @@ fun DomainAutofillWebView(
     domain: String,
     modifier: Modifier = Modifier,
     loginPath: String = "/login",
-    usernameLabel: String = "Identifiant ou email",
-    usernamePlaceholder: String = "nom@exemple.com",
-    passwordLabel: String = "Mot de passe",
+    usernameLabel: String = tr("Identifiant ou email", "Username or email"),
+    usernamePlaceholder: String = tr("nom@exemple.com", "name@example.com"),
+    passwordLabel: String = tr("Mot de passe", "Password"),
     passwordPlaceholder: String = "••••••••",
     initialUsername: String = "",
     isEmail: Boolean = true,

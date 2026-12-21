@@ -51,7 +51,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.agydots.dot.data.hubJson
+import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.components.DomainAutofillHelper
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotEmerald
@@ -295,7 +297,10 @@ fun MobileWebLoginDialog(
         val deliver: (Map<String, String>, Map<String, String>) -> Unit = { localMap, sessionMap ->
             isCapturing = false
             if (capturedCookies.isEmpty() && localMap.isEmpty() && sessionMap.isEmpty()) {
-                localWarning = "Aucune session active détectée. Termine la connexion (et la 2FA) avant d'appuyer sur Connecté."
+                localWarning = L10n.tr(
+                    "Aucune session active détectée. Termine la connexion (et la 2FA) avant d'appuyer sur Connecté.",
+                    "No active session detected. Finish signing in (including 2FA) before tapping Signed in."
+                )
             } else {
                 wipeWebViewSession(wv)
                 onSessionCaptured(
@@ -336,20 +341,20 @@ fun MobileWebLoginDialog(
                             onClick = { if (!isSubmitting) onCancel() },
                             enabled = !isSubmitting
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = DotText)
+                            Icon(Icons.Rounded.Close, contentDescription = tr("Fermer", "Close"), tint = DotText)
                         }
                         if (canGoBack) {
                             IconButton(onClick = { webViewRef?.goBack() }) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Retour",
+                                    contentDescription = tr("Retour", "Back"),
                                     tint = DotTextMuted
                                 )
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Connexion · ${approval.domain}",
+                                tr("Connexion · ${approval.domain}", "Sign in · ${approval.domain}"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = DotText,
                                 fontWeight = FontWeight.SemiBold,
@@ -365,7 +370,7 @@ fun MobileWebLoginDialog(
                             )
                         }
                         IconButton(onClick = { webViewRef?.reload() }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Recharger", tint = DotTextMuted)
+                            Icon(Icons.Rounded.Refresh, contentDescription = tr("Recharger", "Reload"), tint = DotTextMuted)
                         }
                         Spacer(Modifier.width(4.dp))
                         Button(
@@ -390,14 +395,17 @@ fun MobileWebLoginDialog(
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("Connecté", fontWeight = FontWeight.Bold)
+                            Text(tr("Connecté", "Signed in"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
                 Surface(color = DotSurfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     val bannerText = localWarning ?: feedbackMessage
-                        ?: "Connecte-toi avec ton gestionnaire de mots de passe et ta 2FA ici, puis appuie sur « Connecté »."
+                        ?: tr(
+                            "Connecte-toi avec ton gestionnaire de mots de passe et ta 2FA ici, puis appuie sur « Connecté ».",
+                            "Sign in here using your password manager and 2FA, then tap \"Signed in\"."
+                        )
                     val bannerColor = if (localWarning != null || !feedbackMessage.isNullOrBlank()) {
                         DotAmber
                     } else {

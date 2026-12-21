@@ -39,7 +39,9 @@ import com.agydots.dot.data.RuzuDestination
 import com.agydots.dot.notifications.DotNotifications
 import com.agydots.dot.permissions.PermissionsManager
 import com.agydots.dot.ui.DotViewModel
+import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.VoiceSpeaker
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.screens.ConnectorsAndVaultContent
 import com.agydots.dot.ui.screens.ExtensionsSheet
 import com.agydots.dot.ui.screens.FrictionReportSheet
@@ -66,6 +68,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainActivity : FragmentActivity() {
     private val viewModel: DotViewModel by viewModels()
@@ -136,13 +139,22 @@ class MainActivity : FragmentActivity() {
                             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                         )
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Parle à Ruzu…")
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE,
+                            if (L10n.isFr()) "fr-FR" else Locale.getDefault().toLanguageTag()
+                        )
+                        putExtra(
+                            RecognizerIntent.EXTRA_PROMPT,
+                            L10n.tr("Parle à Ruzu…", "Talk to Ruzu…")
+                        )
                     }
                     runCatching { voiceLauncher.launch(speechIntent) }
                         .onFailure {
                             viewModel.showTransientMessage(
-                                "Dictée vocale indisponible sur cet appareil — utilise le clavier ou installe la reconnaissance vocale."
+                                L10n.tr(
+                                    "Dictée vocale indisponible sur cet appareil — utilise le clavier ou installe la reconnaissance vocale.",
+                                    "Voice dictation is unavailable on this device — use the keyboard or install speech recognition."
+                                )
                             )
                         }
                 }
@@ -225,7 +237,12 @@ class MainActivity : FragmentActivity() {
                             clipData = ClipData.newRawUri(share.title, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        startActivity(Intent.createChooser(sendIntent, "Ouvrir ou partager ${share.title}"))
+                        startActivity(
+                            Intent.createChooser(
+                                sendIntent,
+                                L10n.tr("Ouvrir ou partager ${share.title}", "Open or share ${share.title}")
+                            )
+                        )
                     }
                 }
 
@@ -323,11 +340,17 @@ class MainActivity : FragmentActivity() {
                         textContentColor = DotTextMuted,
                         title = {
                             KeepDarkSystemBars()
-                            Text("Activer les notifications Ruzu", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                tr("Activer les notifications Ruzu", "Enable Ruzu notifications"),
+                                fontWeight = FontWeight.SemiBold
+                            )
                         },
                         text = {
                             Text(
-                                "Reçois en temps réel les alertes de veille emails, les validations Sentinel (envoi d'email, 2FA) et tes briefs — chiffrés de bout en bout entre ta VM et ce téléphone."
+                                tr(
+                                    "Reçois en temps réel les alertes de veille, les validations Sentinel (envoi d'email, 2FA) et tes briefs — chiffrés de bout en bout entre ton serveur privé et ce téléphone.",
+                                    "Get real-time watcher alerts, Sentinel approvals (sending email, 2FA), and your briefs — end-to-end encrypted between your private server and this phone."
+                                )
                             )
                         },
                         confirmButton = {
@@ -341,7 +364,10 @@ class MainActivity : FragmentActivity() {
                                     contentColor = RuzuOnInk
                                 )
                             ) {
-                                Text("Activer les notifications", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    tr("Activer les notifications", "Enable notifications"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         },
                         dismissButton = {
@@ -351,7 +377,7 @@ class MainActivity : FragmentActivity() {
                                     showNotificationRationale = false
                                 }
                             ) {
-                                Text("Plus tard", color = DotText)
+                                Text(tr("Plus tard", "Later"), color = DotText)
                             }
                         }
                     )
@@ -369,14 +395,23 @@ class MainActivity : FragmentActivity() {
                         textContentColor = DotTextMuted,
                         title = {
                             KeepDarkSystemBars()
-                            Text("Dictée vocale Ruzu", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                tr("Dictée vocale Ruzu", "Ruzu voice dictation"),
+                                fontWeight = FontWeight.SemiBold
+                            )
                         },
                         text = {
                             Text(
                                 if (micPermanentlyDenied) {
-                                    "L'accès au microphone a été refusé dans Android. Ouvre les réglages de l'application pour autoriser la dictée vocale."
+                                    tr(
+                                        "L'accès au microphone a été refusé dans Android. Ouvre les réglages de l'application pour autoriser la dictée vocale.",
+                                        "Microphone access was denied in Android. Open app settings to allow voice dictation."
+                                    )
                                 } else {
-                                    "Autorise le microphone pour dicter tes demandes à voix haute directement dans le fil Ruzu."
+                                    tr(
+                                        "Autorise le microphone pour dicter tes demandes à voix haute directement dans le fil Ruzu.",
+                                        "Allow microphone access to dictate messages out loud directly in your Ruzu thread."
+                                    )
                                 }
                             )
                         },
@@ -396,14 +431,18 @@ class MainActivity : FragmentActivity() {
                                 )
                             ) {
                                 Text(
-                                    if (micPermanentlyDenied) "Ouvrir Réglages" else "Autoriser le micro",
+                                    if (micPermanentlyDenied) {
+                                        tr("Ouvrir Réglages", "Open Settings")
+                                    } else {
+                                        tr("Autoriser le micro", "Allow microphone")
+                                    },
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         },
                         dismissButton = {
                             TextButton(onClick = { showMicRationale = false }) {
-                                Text("Annuler", color = DotText)
+                                Text(tr("Annuler", "Cancel"), color = DotText)
                             }
                         }
                     )
@@ -506,8 +545,8 @@ class MainActivity : FragmentActivity() {
                             scope.launch {
                                 val auth = BiometricHelper.authenticate(
                                     activity = this@MainActivity,
-                                    title = "Connexion à ${approval.domain}",
-                                    subtitle = "Confirme avec ton empreinte"
+                                    title = L10n.tr("Connexion à ${approval.domain}", "Sign in to ${approval.domain}"),
+                                    subtitle = L10n.tr("Confirme avec ton empreinte", "Confirm with biometrics")
                                 )
                                 auth.onSuccess {
                                     viewModel.fulfillApprovalWithMobileSession(approval, captured)
@@ -530,11 +569,11 @@ class MainActivity : FragmentActivity() {
                                 val auth = BiometricHelper.authenticate(
                                     activity = this@MainActivity,
                                     title = if (approval.kind == "signup") {
-                                        "Créer un compte sur ${approval.domain}"
+                                        L10n.tr("Créer un compte sur ${approval.domain}", "Create account on ${approval.domain}")
                                     } else {
-                                        "Connexion à ${approval.domain}"
+                                        L10n.tr("Connexion à ${approval.domain}", "Sign in to ${approval.domain}")
                                     },
-                                    subtitle = "Confirme avec ton empreinte"
+                                    subtitle = L10n.tr("Confirme avec ton empreinte", "Confirm with biometrics")
                                 )
                                 auth.onSuccess {
                                     viewModel.approveVaultWithGpm(approval, email)
@@ -545,8 +584,8 @@ class MainActivity : FragmentActivity() {
                             scope.launch {
                                 val auth = BiometricHelper.authenticate(
                                     activity = this@MainActivity,
-                                    title = "Connexion à ${approval.domain}",
-                                    subtitle = "Confirme avec ton empreinte"
+                                    title = L10n.tr("Connexion à ${approval.domain}", "Sign in to ${approval.domain}"),
+                                    subtitle = L10n.tr("Confirme avec ton empreinte", "Confirm with biometrics")
                                 )
                                 auth.onSuccess {
                                     viewModel.fulfillApprovalWithNativeAuth(approval, user, pass)
@@ -888,7 +927,10 @@ class MainActivity : FragmentActivity() {
                 }
             }
             .addOnFailureListener { err ->
-                val msg = err.localizedMessage ?: "Scanner QR indisponible — utilise « Entrer l'URL de ma VM »."
+                val msg = err.localizedMessage ?: L10n.tr(
+                    "Scanner QR indisponible — utilise « Entrer l'adresse du serveur ».",
+                    "QR scanner unavailable — use \"Enter server URL\"."
+                )
                 viewModel.pairFromQrPayload("invalid:$msg")
             }
     }

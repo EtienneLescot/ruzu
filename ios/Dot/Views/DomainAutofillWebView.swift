@@ -9,9 +9,9 @@ import WebKit
 struct DomainAutofillWebView: View {
     let domain: String
     var loginPath: String = "/login"
-    var usernameLabel: String = "Identifiant ou email"
-    var usernamePlaceholder: String = "nom@exemple.com"
-    var passwordLabel: String = "Mot de passe"
+    var usernameLabel: String = tr("Identifiant ou email", "Username or email")
+    var usernamePlaceholder: String = tr("nom@exemple.com", "name@example.com")
+    var passwordLabel: String = tr("Mot de passe", "Password")
     var passwordPlaceholder: String = "••••••••"
     var initialUsername: String = ""
     var clearPasswordSignal: Int = 0
@@ -30,7 +30,7 @@ struct DomainAutofillWebView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if hasSubdomain {
-                Picker("Domaine", selection: $useExactSubdomain) {
+                Picker(tr("Domaine", "Domain"), selection: $useExactSubdomain) {
                     Text(rootDomain).tag(false)
                     Text(exactDomain).tag(true)
                 }
@@ -109,9 +109,9 @@ struct DomainAutofillWebView: View {
 private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
     let domain: String
     var loginPath: String = "/login"
-    var usernameLabel: String = "Identifiant ou email"
-    var usernamePlaceholder: String = "nom@exemple.com"
-    var passwordLabel: String = "Mot de passe"
+    var usernameLabel: String = tr("Identifiant ou email", "Username or email")
+    var usernamePlaceholder: String = tr("nom@exemple.com", "name@example.com")
+    var passwordLabel: String = tr("Mot de passe", "Password")
     var passwordPlaceholder: String = "••••••••"
     var initialUsername: String = ""
     var clearPasswordSignal: Int = 0
@@ -180,7 +180,7 @@ private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
 
         let html = """
         <!DOCTYPE html>
-        <html lang="fr">
+        <html lang="\(L10n.isFr ? "fr" : "en")">
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">

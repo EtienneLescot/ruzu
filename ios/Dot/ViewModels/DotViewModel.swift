@@ -109,7 +109,7 @@ public final class DotViewModel {
     }
 
     public var activeThreadTitle: String {
-        activeThread?.title ?? "Fil principal"
+        activeThread?.title ?? tr("Fil principal", "Main thread")
     }
 
     public var isBrowserToolActive: Bool {
@@ -247,8 +247,14 @@ public final class DotViewModel {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             let newId = "demo_thread_\(now)"
             let introText = kind == "goal"
-                ? "Objectif **\(cleanTitle)** créé (démo).\(cleanGoal.isEmpty ? "" : "\n\nContexte : \(cleanGoal)")\n\nJe suis prêt à travailler dessus en autonomie."
-                : "Nouveau fil **\(cleanTitle)** ouvert (démo). Comment puis-je t'aider ?"
+                ? tr(
+                    "Objectif **\(cleanTitle)** créé (démo).\(cleanGoal.isEmpty ? "" : "\n\nContexte : \(cleanGoal)")\n\nJe suis prêt à travailler dessus en autonomie.",
+                    "Goal **\(cleanTitle)** created (demo).\(cleanGoal.isEmpty ? "" : "\n\nContext: \(cleanGoal)")\n\nI'm ready to work on it autonomously."
+                )
+                : tr(
+                    "Nouveau fil **\(cleanTitle)** ouvert (démo). Comment puis-je t'aider ?",
+                    "New thread **\(cleanTitle)** opened (demo). How can I help?"
+                )
             let introMsg = ChatMessage(
                 id: now,
                 threadId: newId,
@@ -375,7 +381,7 @@ public final class DotViewModel {
                     lastAccessedAt: mem.lastAccessedAt
                 )
             }
-            memoryStatusMessage = "Souvenir mis à jour (mode démo)."
+            memoryStatusMessage = tr("Souvenir mis à jour (mode démo).", "Memory updated (demo mode).")
             return
         }
         do {
@@ -386,7 +392,7 @@ public final class DotViewModel {
             )
             let resp = try await client.updateMemory(id: id, request: req)
             memories = resp.memories
-            memoryStatusMessage = "Souvenir mis à jour."
+            memoryStatusMessage = tr("Souvenir mis à jour.", "Memory updated.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -414,8 +420,11 @@ public final class DotViewModel {
             }
             memories = kept
             memoryStatusMessage = removed > 0
-                ? "\(removed) doublon\(removed > 1 ? "s" : "") consolidé\(removed > 1 ? "s" : "") (mode démo)."
-                : "Ta mémoire est déjà propre et consolidée."
+                ? tr(
+                    "\(removed) doublon\(removed > 1 ? "s" : "") consolidé\(removed > 1 ? "s" : "") (mode démo).",
+                    "\(removed) duplicate\(removed == 1 ? "" : "s") merged (demo mode)."
+                )
+                : tr("Ta mémoire est déjà propre et consolidée.", "Your memory is already clean and consolidated.")
             return
         }
 
@@ -423,9 +432,12 @@ public final class DotViewModel {
             let resp = try await client.consolidateMemories()
             memories = resp.memories
             if resp.mergedCount > 0 {
-                memoryStatusMessage = "\(resp.mergedCount) souvenir\(resp.mergedCount > 1 ? "s" : "") fusionné\(resp.mergedCount > 1 ? "s" : "")."
+                memoryStatusMessage = tr(
+                    "\(resp.mergedCount) souvenir\(resp.mergedCount > 1 ? "s" : "") fusionné\(resp.mergedCount > 1 ? "s" : "").",
+                    "\(resp.mergedCount) memor\(resp.mergedCount == 1 ? "y" : "ies") merged."
+                )
             } else {
-                memoryStatusMessage = "Aucun doublon détecté · mémoire déjà consolidée."
+                memoryStatusMessage = tr("Aucun doublon détecté · mémoire déjà consolidée.", "No duplicates found · memory already consolidated.")
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -437,7 +449,7 @@ public final class DotViewModel {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruzu-exports", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let fileUrl = dir.appendingPathComponent("ruzu-memoire.\(ext)")
+            let fileUrl = dir.appendingPathComponent("\(tr("ruzu-memoire", "ruzu-memory")).\(ext)")
             let data: Data
             if config.isDemoMode {
                 data = demoMemoriesExportData(format: ext)
@@ -447,7 +459,7 @@ public final class DotViewModel {
             try data.write(to: fileUrl, options: .atomic)
             return fileUrl
         } catch {
-            errorMessage = "Export mémoire impossible : \(error.localizedDescription)"
+            errorMessage = tr("Export mémoire impossible : \(error.localizedDescription)", "Could not export memory: \(error.localizedDescription)")
             return nil
         }
     }
@@ -468,7 +480,7 @@ public final class DotViewModel {
             var copy = updated
             copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
             userProfile = copy
-            profileStatusMessage = "Profil & style enregistrés (mode démo)."
+            profileStatusMessage = tr("Profil & style enregistrés (mode démo).", "Profile & style saved (demo mode).")
             return
         }
         do {
@@ -482,9 +494,9 @@ public final class DotViewModel {
                 preferencesSummary: updated.preferencesSummary.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             userProfile = try await client.updateProfile(req)
-            profileStatusMessage = "Profil souverain enregistré sur ta VM."
+            profileStatusMessage = tr("Profil enregistré sur ton serveur privé.", "Profile saved on your private server.")
         } catch {
-            profileStatusMessage = "Échec : \(error.localizedDescription)"
+            profileStatusMessage = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
@@ -503,7 +515,7 @@ public final class DotViewModel {
             let needle = clean.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
             var hits: [CrossThreadSearchHit] = []
             for (tid, threadMsgs) in demoMessagesByThread {
-                let title = threads.first(where: { $0.id == tid })?.title ?? "Fil principal"
+                let title = threads.first(where: { $0.id == tid })?.title ?? tr("Fil principal", "Main thread")
                 for msg in threadMsgs {
                     let haystack = msg.text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
                     if haystack.contains(needle) {
@@ -559,7 +571,7 @@ public final class DotViewModel {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruzu-exports", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let fileUrl = dir.appendingPathComponent("ruzu-activite.csv")
+            let fileUrl = dir.appendingPathComponent("\(tr("ruzu-activite", "ruzu-activity")).csv")
             let data: Data
             if config.isDemoMode {
                 data = demoActivityCsvData()
@@ -569,7 +581,7 @@ public final class DotViewModel {
             try data.write(to: fileUrl, options: .atomic)
             return fileUrl
         } catch {
-            errorMessage = "Export CSV impossible : \(error.localizedDescription)"
+            errorMessage = tr("Export CSV impossible : \(error.localizedDescription)", "Could not export CSV: \(error.localizedDescription)")
             return nil
         }
     }
@@ -592,7 +604,7 @@ public final class DotViewModel {
                     id: now,
                     category: "sentinel",
                     toolName: "sentinel_revoke",
-                    title: "Session Sentinel révoquée",
+                    title: tr("Session Sentinel révoquée", "Sentinel session revoked"),
                     detail: removedName,
                     status: "denied",
                     createdAt: now,
@@ -654,14 +666,14 @@ public final class DotViewModel {
 
         if config.isDemoMode {
             notificationPrefs = updated
-            notificationPrefsStatus = "Heures calmes enregistrées (mode démo)."
+            notificationPrefsStatus = tr("Heures calmes enregistrées (mode démo).", "Quiet hours saved (demo mode).")
             return
         }
         do {
             notificationPrefs = try await client.saveNotificationPrefs(updated)
-            notificationPrefsStatus = "Heures calmes mises à jour sur ta VM."
+            notificationPrefsStatus = tr("Heures calmes mises à jour sur ton serveur privé.", "Quiet hours updated on your private server.")
         } catch {
-            notificationPrefsStatus = "Échec : \(error.localizedDescription)"
+            notificationPrefsStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
@@ -685,7 +697,7 @@ public final class DotViewModel {
                     threadId: request.threadId ?? r.threadId
                 )
             }
-            routineStatusMessage = "Routine modifiée (mode démo)."
+            routineStatusMessage = tr("Routine modifiée (mode démo).", "Routine updated (demo mode).")
             syncWidgetSnapshot()
             return
         }
@@ -694,7 +706,7 @@ public final class DotViewModel {
             if let idx = routines.firstIndex(where: { $0.id == id }) {
                 routines[idx] = updated
             }
-            routineStatusMessage = "Routine mise à jour."
+            routineStatusMessage = tr("Routine mise à jour.", "Routine updated.")
             syncWidgetSnapshot()
         } catch {
             errorMessage = error.localizedDescription
@@ -718,11 +730,11 @@ public final class DotViewModel {
             } else {
                 targetMs = nowMs + Int64((minutes ?? 15) * 60) * 1000
             }
-            let sourceName = routines.first(where: { $0.id == id })?.name ?? "Rappel"
-            let sourcePrompt = routines.first(where: { $0.id == id })?.prompt ?? "Vérifier la tâche reportée."
+            let sourceName = routines.first(where: { $0.id == id })?.name ?? tr("Rappel", "Reminder")
+            let sourcePrompt = routines.first(where: { $0.id == id })?.prompt ?? tr("Vérifier la tâche reportée.", "Check the snoozed task.")
             let snoozed = RoutineRecord(
                 id: "demo_snooze_\(nowMs)",
-                name: "\(sourceName) (reporté)",
+                name: tr("\(sourceName) (reporté)", "\(sourceName) (snoozed)"),
                 cron: "",
                 prompt: sourcePrompt,
                 enabled: true,
@@ -734,8 +746,8 @@ public final class DotViewModel {
             )
             routines.insert(snoozed, at: 0)
             routineStatusMessage = untilTomorrowMorning
-                ? "Reporté à demain 9h00 (mode démo)."
-                : "Reporté de +\(minutes ?? 15) min (mode démo)."
+                ? tr("Reporté à demain 9h00 (mode démo).", "Snoozed until tomorrow 9:00 AM (demo mode).")
+                : tr("Reporté de +\(minutes ?? 15) min (mode démo).", "Snoozed by +\(minutes ?? 15) min (demo mode).")
             syncWidgetSnapshot()
             return
         }
@@ -747,8 +759,8 @@ public final class DotViewModel {
                 await refreshRoutines()
             }
             routineStatusMessage = untilTomorrowMorning
-                ? "Rappel reporté à demain 9h00."
-                : "Rappel reporté de +\(minutes ?? 15) min."
+                ? tr("Rappel reporté à demain 9h00.", "Reminder snoozed until tomorrow 9:00 AM.")
+                : tr("Rappel reporté de +\(minutes ?? 15) min.", "Reminder snoozed by +\(minutes ?? 15) min.")
             syncWidgetSnapshot()
         } catch {
             errorMessage = error.localizedDescription
@@ -822,9 +834,12 @@ public final class DotViewModel {
         if !lastAssistant.isEmpty {
             summary = String(lastAssistant.prefix(90))
         } else if activeWatchers > 0 {
-            summary = "\(activeWatchers) veille\(activeWatchers > 1 ? "s" : "") active\(activeWatchers > 1 ? "s" : "")"
+            summary = tr(
+                "\(activeWatchers) veille\(activeWatchers > 1 ? "s" : "") active\(activeWatchers > 1 ? "s" : "")",
+                "\(activeWatchers) active watcher\(activeWatchers == 1 ? "" : "s")"
+            )
         } else {
-            summary = isConnected ? "Ruzu est en ligne" : "Ouvre Ruzu pour te connecter"
+            summary = isConnected ? tr("Ruzu est en ligne", "Ruzu is online") : tr("Ouvre Ruzu pour te connecter", "Open Ruzu to connect")
         }
         let snapshot = RuzuWidgetSnapshot(
             activeWatchersCount: activeWatchers,
@@ -860,7 +875,7 @@ public final class DotViewModel {
         let cleanUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanToken = authToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty, !cleanUrl.isEmpty else {
-            extensionStatusMessage = "Nom et URL HTTPS du serveur MCP requis."
+            extensionStatusMessage = tr("Nom et URL HTTPS du service requis.", "Service name and HTTPS URL required.")
             return false
         }
 
@@ -875,7 +890,7 @@ public final class DotViewModel {
                 id: id,
                 kind: "remote_mcp",
                 displayName: cleanName,
-                description: "Serveur MCP distant · \(cleanUrl)",
+                description: tr("Service distant · \(cleanUrl)", "Remote service · \(cleanUrl)"),
                 connected: true,
                 enabled: true,
                 autonomy: autonomy,
@@ -888,12 +903,15 @@ public final class DotViewModel {
             )
             connectors.removeAll { $0.id == id }
             connectors.append(created)
-            extensionStatusMessage = "Serveur MCP « \(cleanName) » connecté (mode démo · 3 outils découverts)."
+            extensionStatusMessage = tr(
+                "Service « \(cleanName) » connecté (mode démo · 3 outils découverts).",
+                "\"\(cleanName)\" connected (demo mode · 3 tools discovered)."
+            )
             return true
         }
 
         isBusyConnector = true
-        extensionStatusMessage = "Connexion au serveur MCP « \(cleanName) »…"
+        extensionStatusMessage = tr("Connexion à « \(cleanName) »…", "Connecting to \"\(cleanName)\"…")
         defer { isBusyConnector = false }
         do {
             let req = AddRemoteMcpRequest(
@@ -906,7 +924,10 @@ public final class DotViewModel {
             let resp = try await client.addRemoteMcpConnector(req)
             if let list = resp.connectors { connectors = list }
             let count = resp.connector?.toolsCount ?? 0
-            extensionStatusMessage = "Serveur MCP « \(cleanName) » connecté · \(count) outils découverts."
+            extensionStatusMessage = tr(
+                "Service « \(cleanName) » connecté · \(count) outil\(count > 1 ? "s" : "") découvert\(count > 1 ? "s" : "").",
+                "\"\(cleanName)\" connected · \(count) tool\(count == 1 ? "" : "s") discovered."
+            )
             return true
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -916,17 +937,20 @@ public final class DotViewModel {
 
     public func refreshRemoteMcpConnector(id: String) async {
         if config.isDemoMode {
-            extensionStatusMessage = "Outils MCP actualisés (mode démo)."
+            extensionStatusMessage = tr("Outils actualisés (mode démo).", "Tools refreshed (demo mode).")
             return
         }
         isBusyConnector = true
-        extensionStatusMessage = "Actualisation des outils MCP…"
+        extensionStatusMessage = tr("Actualisation des outils…", "Refreshing tools…")
         defer { isBusyConnector = false }
         do {
             let resp = try await client.refreshRemoteMcpConnector(id: id)
             if let list = resp.connectors { connectors = list }
             let count = resp.connector?.toolsCount ?? 0
-            extensionStatusMessage = "Serveur MCP actualisé · \(count) outils disponibles."
+            extensionStatusMessage = tr(
+                "Connecteur actualisé · \(count) outil\(count > 1 ? "s" : "") disponible\(count > 1 ? "s" : "").",
+                "Connector refreshed · \(count) tool\(count == 1 ? "" : "s") available."
+            )
         } catch {
             extensionStatusMessage = error.localizedDescription
         }
@@ -959,7 +983,7 @@ public final class DotViewModel {
             try data.write(to: fileUrl, options: .atomic)
             return fileUrl
         } catch {
-            errorMessage = "Téléchargement impossible : \(error.localizedDescription)"
+            errorMessage = tr("Téléchargement impossible : \(error.localizedDescription)", "Download failed: \(error.localizedDescription)")
             return nil
         }
     }
@@ -990,7 +1014,7 @@ public final class DotViewModel {
         if config.isDemoMode {
             if let target = engines.first(where: { $0.id == id }), target.installed || id == "agy" {
                 activeEngineId = id
-                settingsTestStatus = "Moteur actif : \(target.name) (mode démo)"
+                settingsTestStatus = tr("IA active : \(target.name) (mode démo)", "Active AI: \(target.name) (demo mode)")
             }
             return
         }
@@ -1001,7 +1025,7 @@ public final class DotViewModel {
             activeEngineId = resp.active
             engines = resp.engines
             let label = engines.first(where: { $0.id == resp.active })?.name ?? resp.active
-            settingsTestStatus = "Moteur ACP basculé sur \(label)."
+            settingsTestStatus = tr("IA basculée sur \(label).", "AI switched to \(label).")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1030,23 +1054,23 @@ public final class DotViewModel {
                 )
             }
             let name = engines.first(where: { $0.id == id })?.name ?? id
-            settingsTestStatus = "Moteur \(name) installé sur ta VM (mode démo)."
+            settingsTestStatus = tr("IA \(name) installée sur ton serveur privé (mode démo).", "AI \(name) installed on your private server (demo mode).")
             return
         }
 
         isBusyEngine = true
         defer { isBusyEngine = false }
-        settingsTestStatus = "Installation du moteur \(id) sur ta VM…"
+        settingsTestStatus = tr("Installation de \(id) sur ton serveur privé…", "Installing \(id) on your private server…")
         do {
             let resp = try await client.installEngine(id: id)
             if let list = resp.engines { engines = list }
             else { await refreshEngines() }
             let name = engines.first(where: { $0.id == id })?.name ?? id
             settingsTestStatus = resp.ok
-                ? "Moteur \(name) installé et prêt."
-                : (resp.error ?? "Échec de l'installation de \(name).")
+                ? tr("IA \(name) installée et prête.", "AI \(name) installed and ready.")
+                : (resp.error ?? tr("Échec de l'installation de \(name).", "Failed to install \(name)."))
         } catch {
-            settingsTestStatus = "Échec : \(error.localizedDescription)"
+            settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
@@ -1054,7 +1078,7 @@ public final class DotViewModel {
     public func saveEngineCredentials(id: String, apiKey: String) async -> Bool {
         let clean = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
-            settingsTestStatus = "Clé API requise."
+            settingsTestStatus = tr("Clé API requise.", "API key required.")
             return false
         }
 
@@ -1076,7 +1100,7 @@ public final class DotViewModel {
                     credentialHint: hint
                 )
             }
-            settingsTestStatus = "Clé API enregistrée et chiffrée (mode démo · \(hint))."
+            settingsTestStatus = tr("Clé API enregistrée et chiffrée (mode démo · \(hint)).", "API key saved and encrypted (demo mode · \(hint)).")
             return true
         }
 
@@ -1086,11 +1110,11 @@ public final class DotViewModel {
             let resp = try await client.saveEngineCredentials(id: id, apiKey: clean)
             if let list = resp.engines { engines = list }
             else { await refreshEngines() }
-            let hint = resp.credentialHint ?? engines.first(where: { $0.id == id })?.credentialHint ?? "enregistrée"
-            settingsTestStatus = "Clé API enregistrée et chiffrée sur ta VM (\(hint))."
+            let hint = resp.credentialHint ?? engines.first(where: { $0.id == id })?.credentialHint ?? tr("enregistrée", "saved")
+            settingsTestStatus = tr("Clé API enregistrée et chiffrée sur ton serveur privé (\(hint)).", "API key saved and encrypted on your private server (\(hint)).")
             return true
         } catch {
-            settingsTestStatus = "Échec : \(error.localizedDescription)"
+            settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
             return false
         }
     }
@@ -1113,7 +1137,7 @@ public final class DotViewModel {
                     credentialHint: nil
                 )
             }
-            settingsTestStatus = "Clé API supprimée (mode démo)."
+            settingsTestStatus = tr("Clé API supprimée (mode démo).", "API key removed (demo mode).")
             return
         }
 
@@ -1123,9 +1147,9 @@ public final class DotViewModel {
             let resp = try await client.deleteEngineCredentials(id: id)
             if let list = resp.engines { engines = list }
             else { await refreshEngines() }
-            settingsTestStatus = "Clé API supprimée de ta VM."
+            settingsTestStatus = tr("Clé API supprimée de ton serveur privé.", "API key removed from your private server.")
         } catch {
-            settingsTestStatus = "Échec : \(error.localizedDescription)"
+            settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
@@ -1148,7 +1172,7 @@ public final class DotViewModel {
         let cleanToken = botToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanToken.isEmpty else {
-            extensionStatusMessage = "Token BotFather Telegram requis."
+            extensionStatusMessage = tr("Jeton BotFather Telegram requis.", "Telegram BotFather token required.")
             return false
         }
 
@@ -1172,12 +1196,15 @@ public final class DotViewModel {
             )
             channels.removeAll { $0.kind == "telegram" }
             channels.insert(ch, at: 0)
-            extensionStatusMessage = "Bot Telegram configuré (démo) · Envoie /pair \(code) à ton bot."
+            extensionStatusMessage = tr(
+                "Bot Telegram configuré (démo) · Envoie /pair \(code) à ton bot.",
+                "Telegram bot configured (demo) · Send /pair \(code) to your bot."
+            )
             return true
         }
 
         isBusyChannel = true
-        extensionStatusMessage = "Vérification du bot Telegram sur ta VM…"
+        extensionStatusMessage = tr("Vérification du bot Telegram sur ton serveur privé…", "Verifying Telegram bot on your private server…")
         defer { isBusyChannel = false }
         do {
             let req = TelegramSetupRequest(
@@ -1193,9 +1220,12 @@ public final class DotViewModel {
                 await refreshChannels()
             }
             if let code = resp.pairingCode, !code.isEmpty {
-                extensionStatusMessage = "Bot Telegram connecté · Envoie /pair \(code) sur Telegram pour lier ton compte."
+                extensionStatusMessage = tr(
+                    "Bot Telegram connecté · Envoie /pair \(code) sur Telegram pour lier ton compte.",
+                    "Telegram bot connected · Send /pair \(code) on Telegram to link your account."
+                )
             } else {
-                extensionStatusMessage = "Bot Telegram connecté sur ta VM."
+                extensionStatusMessage = tr("Bot Telegram connecté sur ton serveur privé.", "Telegram bot connected on your private server.")
             }
             return true
         } catch {
@@ -1215,7 +1245,7 @@ public final class DotViewModel {
                 copy.pairingExpiresAt = now + 600_000
                 return copy
             }
-            extensionStatusMessage = "Nouveau code d'appairage Telegram : \(newCode)"
+            extensionStatusMessage = tr("Nouveau code d'appairage Telegram : \(newCode)", "New Telegram pairing code: \(newCode)")
             return
         }
 
@@ -1226,7 +1256,10 @@ public final class DotViewModel {
             if let list = resp.channels { channels = list }
             else { await refreshChannels() }
             if let code = resp.pairingCode, !code.isEmpty {
-                extensionStatusMessage = "Nouveau code Zero-Trust généré : \(code) (valable 10 min)."
+                extensionStatusMessage = tr(
+                    "Nouveau code d'appairage généré : \(code) (valable 10 min).",
+                    "New pairing code generated: \(code) (valid for 10 min)."
+                )
             }
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -1245,7 +1278,7 @@ public final class DotViewModel {
         let cleanUrl = webhookUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSecret = secret?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty, !cleanUrl.isEmpty else {
-            extensionStatusMessage = "Nom et URL HTTPS du webhook requis."
+            extensionStatusMessage = tr("Nom et URL HTTPS du webhook requis.", "Webhook name and HTTPS URL required.")
             return false
         }
 
@@ -1269,12 +1302,15 @@ public final class DotViewModel {
             channels.append(ch)
             lastWebhookSigningSecret = generatedSecret
             lastWebhookInboundPath = inbound
-            extensionStatusMessage = "Webhook « \(cleanName) » ajouté (mode démo · signé HMAC-SHA256)."
+            extensionStatusMessage = tr(
+                "Webhook « \(cleanName) » ajouté (mode démo · signé).",
+                "Webhook \"\(cleanName)\" added (demo mode · signed)."
+            )
             return true
         }
 
         isBusyChannel = true
-        extensionStatusMessage = "Configuration du canal Webhook sur ta VM…"
+        extensionStatusMessage = tr("Configuration du canal Webhook sur ton serveur privé…", "Setting up Webhook channel on your private server…")
         defer { isBusyChannel = false }
         do {
             let req = WebhookSetupRequest(
@@ -1289,7 +1325,10 @@ public final class DotViewModel {
             else { await refreshChannels() }
             lastWebhookSigningSecret = resp.signingSecret
             lastWebhookInboundPath = resp.inboundPath
-            extensionStatusMessage = "Webhook « \(cleanName) » connecté et protégé par HMAC-SHA256."
+            extensionStatusMessage = tr(
+                "Webhook « \(cleanName) » connecté et sécurisé.",
+                "Webhook \"\(cleanName)\" connected and secured."
+            )
             return true
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -1330,14 +1369,14 @@ public final class DotViewModel {
     public func deleteChannel(id: String) async {
         if config.isDemoMode {
             channels.removeAll { $0.id == id }
-            extensionStatusMessage = "Canal supprimé (démo)."
+            extensionStatusMessage = tr("Canal supprimé (démo).", "Channel removed (demo).")
             return
         }
         do {
             let resp = try await client.deleteChannel(id: id)
             if let list = resp.channels { channels = list }
             else { channels.removeAll { $0.id == id } }
-            extensionStatusMessage = "Canal déconnecté et secrets purgés."
+            extensionStatusMessage = tr("Canal déconnecté et secrets purgés.", "Channel disconnected and secrets cleared.")
         } catch {
             extensionStatusMessage = error.localizedDescription
         }
@@ -1415,18 +1454,18 @@ public final class DotViewModel {
                 kind: "choice",
                 domain: "sentinel",
                 tabUrl: "",
-                title: "Validation · Envoi d'email",
-                reason: "Ruzu attend ta validation Sentinel :",
-                promptHint: "Ruzu souhaite envoyer cet email via Gmail :",
+                title: tr("Validation · Envoi d'email", "Approval · Send Email"),
+                reason: tr("Ruzu attend ta validation Sentinel :", "Ruzu is waiting for your Sentinel approval:"),
+                promptHint: tr("Ruzu souhaite envoyer cet email via Gmail :", "Ruzu wants to send this email via Gmail:"),
                 matchCode: nil,
                 digits: nil,
                 choices: [
-                    VaultChoiceOption(id: "approve", label: "Envoyer l'email", description: "Envoi immédiat via API Gmail", secondary: false),
-                    VaultChoiceOption(id: "draft", label: "Enregistrer en brouillon", description: "Aucun envoi — tu pourras relire avant", secondary: false)
+                    VaultChoiceOption(id: "approve", label: tr("Envoyer l'email", "Send email"), description: tr("Envoi immédiat via Gmail", "Send immediately via Gmail"), secondary: false),
+                    VaultChoiceOption(id: "draft", label: tr("Enregistrer en brouillon", "Save as draft"), description: tr("Aucun envoi — tu pourras relire avant", "Won't send — you can review first"), secondary: false)
                 ],
                 previewFields: [
-                    VaultPreviewField(label: "À", value: "alex@exemple.fr"),
-                    VaultPreviewField(label: "Objet", value: "Point projet de demain")
+                    VaultPreviewField(label: tr("À", "To"), value: tr("alex@exemple.fr", "alex@example.com")),
+                    VaultPreviewField(label: tr("Objet", "Subject"), value: tr("Point projet de demain", "Tomorrow's project sync"))
                 ],
                 secondaryLabel: nil,
                 allowCancel: true,
@@ -1438,7 +1477,7 @@ public final class DotViewModel {
                 expiresAt: now + 300_000
             )
             approvalStep = "choice"
-            approvalPromptHint = "Ruzu souhaite envoyer cet email via Gmail :"
+            approvalPromptHint = tr("Ruzu souhaite envoyer cet email via Gmail :", "Ruzu wants to send this email via Gmail:")
             return
         }
 
@@ -1490,12 +1529,15 @@ public final class DotViewModel {
         if config.isDemoMode {
             await permissions.refreshAll()
             guard permissions.notifications.isActive else {
-                pushTestStatus = "Active d'abord les notifications iOS ci-dessus pour recevoir le test."
+                pushTestStatus = tr(
+                    "Active d'abord les notifications iOS ci-dessus pour recevoir le test.",
+                    "Enable iOS notifications above first to receive the test."
+                )
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = "Ruzu · Test de notification"
-            content.body = "Les notifications temps réel fonctionnent !"
+            content.title = tr("Ruzu · Test de notification", "Ruzu · Test Notification")
+            content.body = tr("Les notifications temps réel fonctionnent !", "Real-time notifications are working!")
             content.sound = .default
             content.categoryIdentifier = RuzuNotificationCategory.watcher
             content.userInfo = [
@@ -1506,9 +1548,9 @@ public final class DotViewModel {
             let req = UNNotificationRequest(identifier: "ruzu-test-\(UUID().uuidString)", content: content, trigger: trigger)
             do {
                 try await UNUserNotificationCenter.current().add(req)
-                pushTestStatus = "Notification test locale programmée (mode démo) !"
+                pushTestStatus = tr("Notification test locale programmée (mode démo) !", "Local test notification scheduled (demo mode)!")
             } catch {
-                pushTestStatus = "Échec du test local : \(error.localizedDescription)"
+                pushTestStatus = tr("Échec du test local : \(error.localizedDescription)", "Local test failed: \(error.localizedDescription)")
             }
             return
         }
@@ -1522,14 +1564,20 @@ public final class DotViewModel {
                 if resp.sent.web > 0 { parts.append("Web: \(resp.sent.web)") }
                 if resp.sent.telegram > 0 { parts.append("Telegram: \(resp.sent.telegram)") }
                 if resp.sent.webhook > 0 { parts.append("Webhook: \(resp.sent.webhook)") }
-                pushTestStatus = "Notification test envoyée (\(parts.joined(separator: " · ")))."
+                pushTestStatus = tr(
+                    "Notification test envoyée (\(parts.joined(separator: " · "))).",
+                    "Test notification sent (\(parts.joined(separator: " · ")))."
+                )
             } else if let details = resp.details, !details.isEmpty {
                 pushTestStatus = details
             } else {
-                pushTestStatus = "Requête transmise · vérifie que les notifications sont activées sur cet appareil."
+                pushTestStatus = tr(
+                    "Requête transmise · vérifie que les notifications sont activées sur cet appareil.",
+                    "Request sent · verify that notifications are enabled on this device."
+                )
             }
         } catch {
-            pushTestStatus = "Échec du test push : \(error.localizedDescription)"
+            pushTestStatus = tr("Échec du test push : \(error.localizedDescription)", "Push test failed: \(error.localizedDescription)")
         }
     }
 
@@ -1557,7 +1605,7 @@ public final class DotViewModel {
                 copy.authMode = (clientId?.isEmpty == false) ? "byo" : "relay"
                 return copy
             }
-            extensionStatusMessage = "Google Workspace connecté (mode démo)."
+            extensionStatusMessage = tr("Google Workspace connecté (mode démo).", "Google Workspace connected (demo mode).")
             return
         }
         isBusyConnector = true
@@ -1568,7 +1616,7 @@ public final class DotViewModel {
             if let url = URL(string: resp.authUrl) {
                 await UIApplication.shared.open(url)
             } else {
-                extensionStatusMessage = "URL OAuth invalide."
+                extensionStatusMessage = tr("URL OAuth invalide.", "Invalid OAuth URL.")
             }
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -1577,11 +1625,11 @@ public final class DotViewModel {
 
     public func startMcpOAuth(preset: String?, name: String?, url: String?, autonomy: String = "ask_before_write") async {
         if config.isDemoMode {
-            extensionStatusMessage = "OAuth 2.1 MCP disponible dès que tu connectes ta VM Ruzu."
+            extensionStatusMessage = tr("Connexion 1-clic disponible dès que tu connectes ton serveur privé Ruzu.", "1-click sign-in is available once you connect your private Ruzu server.")
             return
         }
         isBusyConnector = true
-        extensionStatusMessage = "Découverte OAuth 2.1…"
+        extensionStatusMessage = tr("Préparation de la connexion…", "Preparing sign-in…")
         defer { isBusyConnector = false }
         do {
             let cleanPreset = (preset?.isEmpty == false && preset != "custom") ? preset : nil
@@ -1594,10 +1642,10 @@ public final class DotViewModel {
                 )
             )
             if let authUrl = URL(string: resp.authorizeUrl) {
-                extensionStatusMessage = "Autorisation \(resp.displayName ?? "MCP") ouverte…"
+                extensionStatusMessage = tr("Autorisation \(resp.displayName ?? "service") ouverte…", "Opening \(resp.displayName ?? "service") authorization…")
                 await UIApplication.shared.open(authUrl)
             } else {
-                extensionStatusMessage = resp.error ?? "URL OAuth MCP invalide."
+                extensionStatusMessage = resp.error ?? tr("URL d'autorisation invalide.", "Invalid authorization URL.")
             }
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -1618,7 +1666,7 @@ public final class DotViewModel {
         do {
             let resp = try await client.bridgeEngineMcp(engineId: engineId, mcpName: mcpName)
             if let ov = resp.overview { gatewayOverview = ov }
-            extensionStatusMessage = "\(mcpName) partagé sur tous tes moteurs ACP."
+            extensionStatusMessage = tr("\(mcpName) partagé sur toutes tes IA.", "\(mcpName) shared across all your AIs.")
             await refreshConnectors()
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -1632,7 +1680,7 @@ public final class DotViewModel {
         do {
             let resp = try await client.removeBridgedStdio(id: id)
             if let ov = resp.overview { gatewayOverview = ov }
-            extensionStatusMessage = "Connecteur partagé retiré."
+            extensionStatusMessage = tr("Connecteur partagé retiré.", "Shared connector removed.")
         } catch {
             extensionStatusMessage = error.localizedDescription
         }
@@ -1646,7 +1694,7 @@ public final class DotViewModel {
         })
         let provider = (map["provider"] ?? "google").lowercased()
         let isMcp = provider == "mcp"
-        let serviceLabel = isMcp ? "Connecteur MCP" : "Google Workspace"
+        let serviceLabel = isMcp ? tr("du service", "service") : "Google Workspace"
         let status = map["status"] ?? ""
         let code = map["code"] ?? ""
         let state = map["state"] ?? ""
@@ -1654,14 +1702,17 @@ public final class DotViewModel {
 
         if status == "error" || !oauthError.isEmpty {
             isExtensionsOpen = true
-            extensionStatusMessage = "Connexion \(serviceLabel) annulée\(oauthError.isEmpty ? "" : " (\(oauthError))")."
+            extensionStatusMessage = tr(
+                "Connexion \(serviceLabel) annulée\(oauthError.isEmpty ? "" : " (\(oauthError))").",
+                "\(serviceLabel.capitalized) connection canceled\(oauthError.isEmpty ? "" : " (\(oauthError))")."
+            )
             return
         }
         if status == "connected" {
             isExtensionsOpen = true
             extensionStatusMessage = isMcp
-                ? "Connecteur MCP connecté et partagé sur tous tes moteurs ACP."
-                : "Google Workspace connecté directement sur ta VM."
+                ? tr("Service connecté et partagé sur toutes tes IA.", "Service connected and shared across all your AIs.")
+                : tr("Google Workspace connecté directement sur ton serveur privé.", "Google Workspace connected directly on your private server.")
             await refreshConnectors()
             await refreshGatewayOverview()
             return
@@ -1669,7 +1720,7 @@ public final class DotViewModel {
         if !code.isEmpty && !state.isEmpty {
             isBusyConnector = true
             isExtensionsOpen = true
-            extensionStatusMessage = "Finalisation sécurisée sur ta VM…"
+            extensionStatusMessage = tr("Finalisation sécurisée sur ton serveur privé…", "Finishing securely on your private server…")
             defer { isBusyConnector = false }
             do {
                 let resp = isMcp
@@ -1677,8 +1728,8 @@ public final class DotViewModel {
                     : try await client.exchangeGoogleConnectorOAuth(state: state, code: code)
                 if let list = resp.connectors { connectors = list }
                 extensionStatusMessage = isMcp
-                    ? "\(resp.connector?.displayName ?? "Serveur MCP") connecté · partagé sur tous les agents ACP."
-                    : "Google Workspace connecté · jetons chiffrés sur ta VM."
+                    ? tr("\(resp.connector?.displayName ?? "Service") connecté · partagé sur toutes tes IA.", "\(resp.connector?.displayName ?? "Service") connected · shared across all your AIs.")
+                    : tr("Google Workspace connecté · accès chiffrés sur ton serveur privé.", "Google Workspace connected · tokens encrypted on your private server.")
                 await refreshGatewayOverview()
             } catch {
                 extensionStatusMessage = error.localizedDescription
@@ -1696,16 +1747,16 @@ public final class DotViewModel {
                 copy.accountLabel = request.email
                 return copy
             }
-            extensionStatusMessage = "Boîte \(request.email) connectée (mode démo)."
+            extensionStatusMessage = tr("Boîte \(request.email) connectée (mode démo).", "Mailbox \(request.email) connected (demo mode).")
             return
         }
         isBusyConnector = true
-        extensionStatusMessage = "Vérification IMAP/SMTP sur ta VM…"
+        extensionStatusMessage = tr("Vérification IMAP/SMTP sur ton serveur privé…", "Verifying IMAP/SMTP on your private server…")
         defer { isBusyConnector = false }
         do {
             let resp = try await client.configureEmailImap(request)
             if let list = resp.connectors { connectors = list }
-            extensionStatusMessage = "Boîte email connectée et chiffrée sur ta VM."
+            extensionStatusMessage = tr("Boîte email connectée et chiffrée sur ton serveur privé.", "Email account connected and encrypted on your private server.")
         } catch {
             extensionStatusMessage = error.localizedDescription
         }
@@ -1744,13 +1795,13 @@ public final class DotViewModel {
                     return copy
                 }
             }
-            extensionStatusMessage = "Connecteur déconnecté (démo)."
+            extensionStatusMessage = tr("Connecteur déconnecté (démo).", "Connector disconnected (demo).")
             return
         }
         do {
             let resp = try await client.disconnectConnector(id: id)
             if let list = resp.connectors { connectors = list }
-            extensionStatusMessage = "Connecteur déconnecté et jetons purgés."
+            extensionStatusMessage = tr("Connecteur déconnecté et jetons purgés.", "Connector disconnected and tokens cleared.")
         } catch {
             extensionStatusMessage = error.localizedDescription
         }
@@ -1790,9 +1841,15 @@ public final class DotViewModel {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             let replyText: String
             if isSentinel && choiceId == "draft" {
-                replyText = "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
+                replyText = tr(
+                    "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé.",
+                    "Draft saved (demo) in Gmail for **alex@example.com** · *\"Tomorrow's project sync\"*. No email was sent."
+                )
             } else if isSentinel && choiceId == "approve_session" {
-                replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* et autorisation accordée pour 30 min sur cette tâche."
+                replyText = tr(
+                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* et autorisation accordée pour 30 min sur cette tâche.",
+                    "Email sent (demo) to **alex@example.com** · *\"Tomorrow's project sync\"* and approval granted for 30 min on this task."
+                )
                 sentinelSessions.removeAll { $0.connectorId == "google_workspace" }
                 sentinelSessions.append(
                     SentinelSessionView(
@@ -1804,9 +1861,15 @@ public final class DotViewModel {
                 )
                 syncWidgetSnapshot()
             } else if isSentinel {
-                replyText = "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
+                replyText = tr(
+                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel.",
+                    "Email sent (demo) to **alex@example.com** · *\"Tomorrow's project sync\"* after Sentinel approval."
+                )
             } else {
-                replyText = "C'est fait (démo) : méthode **« \(label) »** sélectionnée pour **\(approval.domain)**. Sur ta propre VM Ruzu, je finalise ensuite la connexion et la 2FA automatiquement."
+                replyText = tr(
+                    "C'est fait (démo) : méthode **« \(label) »** sélectionnée pour **\(approval.domain)**. Sur ton serveur privé Ruzu, je finalise ensuite la connexion et la 2FA automatiquement.",
+                    "All set (demo): **\"\(label)\"** selected for **\(approval.domain)**. On your private Ruzu server, I then complete the sign-in and 2FA automatically."
+                )
             }
             let reply = ChatMessage(
                 id: now,
@@ -1825,8 +1888,10 @@ public final class DotViewModel {
                         id: now,
                         category: "sentinel",
                         toolName: "gmail_send",
-                        title: choiceId == "draft" ? "Enregistré en brouillon Gmail" : "Email envoyé via Gmail",
-                        detail: "alex@exemple.fr · Point projet de demain",
+                        title: choiceId == "draft"
+                            ? tr("Enregistré en brouillon Gmail", "Saved as Gmail draft")
+                            : tr("Email envoyé via Gmail", "Email sent via Gmail"),
+                        detail: tr("alex@exemple.fr · Point projet de demain", "alex@example.com · Tomorrow's project sync"),
                         status: choiceId == "draft" ? "draft" : "approved",
                         createdAt: now
                     ),
@@ -1875,7 +1940,7 @@ public final class DotViewModel {
     public func disconnectSite(domain: String) async {
         if config.isDemoMode {
             connectedSites.removeAll { $0.domain == domain }
-            extensionStatusMessage = "\(domain) déconnecté (démo)."
+            extensionStatusMessage = tr("\(domain) déconnecté (démo).", "\(domain) disconnected (demo).")
             return
         }
         do {
@@ -1927,7 +1992,7 @@ public final class DotViewModel {
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanEmail.isEmpty else { return }
         isConnectingGoogle = true
-        extensionStatusMessage = "Connexion à Google en cours…"
+        extensionStatusMessage = tr("Connexion à Google en cours…", "Signing in to Google…")
         defer { isConnectingGoogle = false }
 
         do {
@@ -2042,7 +2107,10 @@ public final class DotViewModel {
             if outcome.ok {
                 activeVaultApproval = nil
             } else {
-                approvalFeedbackMessage = outcome.error ?? "Aucun mot de passe trouvé dans Google PM. Utilise le formulaire natif ci-dessous."
+                approvalFeedbackMessage = outcome.error ?? tr(
+                    "Aucun mot de passe trouvé dans Google Password Manager. Utilise le formulaire natif ci-dessous.",
+                    "No password found in Google Password Manager. Use the native form below."
+                )
             }
         } catch {
             approvalFeedbackMessage = error.localizedDescription
@@ -2113,7 +2181,7 @@ public final class DotViewModel {
         case "error":
             activeVaultApproval = resp.nextApproval ?? current
             approvalStep = fallbackStep
-            approvalFeedbackMessage = resp.error ?? resp.promptHint ?? "Identifiants refusés."
+            approvalFeedbackMessage = resp.error ?? resp.promptHint ?? tr("Identifiants refusés.", "Credentials rejected.")
         default:
             activeVaultApproval = nil
             approvalStep = "credentials"
@@ -2304,7 +2372,7 @@ public final class DotViewModel {
 
         do {
             let resp = try await client.sendMessage(
-                text: text.isEmpty ? "(Image envoyée)" : text,
+                text: text.isEmpty ? tr("(Image envoyée)", "(Image sent)") : text,
                 images: images,
                 threadId: targetThreadId
             )
@@ -2398,11 +2466,14 @@ public final class DotViewModel {
     public func pairFromQrPayload(_ rawPayload: String) async {
         guard let parsed = PairingUriParser.parse(rawPayload) else {
             isPairing = false
-            onboardingStatus = "QR code non reconnu. Scanne le QR affiché par ta VM Ruzu."
+            onboardingStatus = tr(
+                "QR code non reconnu. Scanne le QR affiché par ton serveur privé Ruzu.",
+                "Unrecognized QR code. Scan the QR code shown by your private Ruzu server."
+            )
             return
         }
         isPairing = true
-        onboardingStatus = "Couplage sécurisé avec \(parsed.serverUrl)…"
+        onboardingStatus = tr("Couplage sécurisé avec \(parsed.serverUrl)…", "Pairing securely with \(parsed.serverUrl)…")
         do {
             let resp = try await client.exchangePairing(
                 serverUrl: parsed.serverUrl,
@@ -2432,14 +2503,14 @@ public final class DotViewModel {
             await maybePromptNotificationsAfterPairing()
         } catch {
             isPairing = false
-            onboardingStatus = "Échec du couplage : \(error.localizedDescription)"
+            onboardingStatus = tr("Échec du couplage : \(error.localizedDescription)", "Pairing failed: \(error.localizedDescription)")
         }
     }
 
     public func connectManualVm(urlOrPairUri: String, authToken: String) async {
         let trimmed = urlOrPairUri.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            onboardingStatus = "URL de ta VM requise."
+            onboardingStatus = tr("URL de ton serveur privé requise.", "Server URL required.")
             return
         }
         if PairingUriParser.parse(trimmed) != nil {
@@ -2448,11 +2519,11 @@ public final class DotViewModel {
         }
         let normalized = HubUrlHelper.normalizeBaseUrl(trimmed)
         guard PairingUriParser.isValidVmUrl(normalized) else {
-            onboardingStatus = "URL HTTPS invalide (ex. https://203-0-113-42.sslip.io)."
+            onboardingStatus = tr("URL HTTPS invalide (ex. https://203-0-113-42.sslip.io).", "Invalid HTTPS URL (e.g. https://203-0-113-42.sslip.io).")
             return
         }
         isPairing = true
-        onboardingStatus = "Vérification de ta VM…"
+        onboardingStatus = tr("Vérification de ton serveur privé…", "Checking your private server…")
         let probe = HubClient(config: HubConfig(serverUrl: normalized, authToken: authToken.trimmingCharacters(in: .whitespacesAndNewlines), isConfigured: true))
         do {
             _ = try await probe.getHealth()
@@ -2474,7 +2545,7 @@ public final class DotViewModel {
             await maybePromptNotificationsAfterPairing()
         } catch {
             isPairing = false
-            onboardingStatus = "Échec : \(error.localizedDescription)"
+            onboardingStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
@@ -2539,7 +2610,7 @@ public final class DotViewModel {
         lastSpokenTriggerMessage = nil
         health = HealthResponse(
             ok: true,
-            serverName: "Ruzu Démo",
+            serverName: tr("Ruzu Démo", "Ruzu Demo"),
             acpReady: true,
             browserReady: true,
             authMode: "demo",
@@ -2563,7 +2634,7 @@ public final class DotViewModel {
                 id: "google_workspace",
                 kind: "google_workspace",
                 displayName: "Google Workspace",
-                description: "Gmail, Agenda, Drive, Docs et Sheets via API native.",
+                description: tr("Gmail, Agenda, Drive, Docs et Sheets via API native.", "Gmail, Calendar, Drive, Docs, and Sheets via native API."),
                 connected: true,
                 enabled: true,
                 autonomy: "ask_before_write",
@@ -2576,46 +2647,46 @@ public final class DotViewModel {
             ConnectorView(
                 id: "email_imap",
                 kind: "email_imap",
-                displayName: "Email universel (IMAP / SMTP)",
-                description: "Gmail, iCloud, Outlook, OVH Mail, Fastmail — zéro limite OAuth.",
+                displayName: tr("Email universel (IMAP / SMTP)", "Universal Email (IMAP / SMTP)"),
+                description: tr("Gmail, iCloud, Outlook, OVH Mail, Fastmail — sans limite.", "Gmail, iCloud, Outlook, OVH Mail, Fastmail — no limits."),
                 connected: false,
                 enabled: false,
                 autonomy: "ask_before_write",
                 accountLabel: nil,
                 authMode: "imap_smtp",
-                capabilities: ["Recherche", "Lecture", "Brouillons", "Envoi SMTP"],
+                capabilities: [tr("Recherche", "Search"), tr("Lecture", "Read"), tr("Brouillons", "Drafts"), tr("Envoi SMTP", "Send SMTP")],
                 toolsCount: 4,
                 updatedAt: 0
             ),
             ConnectorView(
                 id: "web_fetch",
                 kind: "web_fetch",
-                displayName: "Lecture Web rapide",
-                description: "Lit articles, docs et JSON sans lancer Chrome (protégé anti-SSRF).",
+                displayName: tr("Lecture Web rapide", "Fast Web Reader"),
+                description: tr("Lit articles, docs et JSON instantanément sans ouvrir le navigateur.", "Reads articles, docs, and JSON instantly without launching the browser."),
                 connected: true,
                 enabled: true,
                 autonomy: "autonomous",
-                accountLabel: "Intégré · Zéro configuration",
+                accountLabel: tr("Intégré · Zéro configuration", "Built-in · Zero setup"),
                 authMode: "none",
-                capabilities: ["HTML → Texte", "JSON", "Anti-SSRF"],
+                capabilities: [tr("HTML → Texte", "HTML → Text"), "JSON"],
                 toolsCount: 1,
                 updatedAt: now
             )
         ]
         emailPresets = [
-            EmailPreset(id: "gmail", label: "Gmail (Mot de passe d'application)", imapHost: "imap.gmail.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecure: true),
+            EmailPreset(id: "gmail", label: tr("Gmail (Mot de passe d'application)", "Gmail (App password)"), imapHost: "imap.gmail.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecure: true),
             EmailPreset(id: "icloud", label: "iCloud Mail", imapHost: "imap.mail.me.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.mail.me.com", smtpPort: 587, smtpSecure: false),
             EmailPreset(id: "outlook", label: "Outlook / Office 365", imapHost: "outlook.office365.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.office365.com", smtpPort: 587, smtpSecure: false),
             EmailPreset(id: "ovh", label: "OVHcloud Mail", imapHost: "ssl0.ovh.net", imapPort: 993, imapSecure: true, smtpHost: "ssl0.ovh.net", smtpPort: 465, smtpSecure: true),
             EmailPreset(id: "fastmail", label: "Fastmail", imapHost: "imap.fastmail.com", imapPort: 993, imapSecure: true, smtpHost: "smtp.fastmail.com", smtpPort: 465, smtpSecure: true)
         ]
         remoteMcpPresets = [
-            RemoteMcpPreset(id: "notion", name: "Notion", description: "Pages, bases de données et recherche workspace.", defaultUrl: "https://mcp.notion.com/mcp", authHint: "Token d'intégration interne Notion (ntn_…)", docsUrl: "https://developers.notion.com"),
-            RemoteMcpPreset(id: "github", name: "GitHub", description: "Dépôts, issues, pull requests et recherche code.", defaultUrl: "https://api.githubcopilot.com/mcp/", authHint: "Personal Access Token GitHub (ghp_…)", docsUrl: "https://github.com/settings/tokens"),
-            RemoteMcpPreset(id: "linear", name: "Linear", description: "Issues, projets, cycles et roadmaps produit.", defaultUrl: "https://mcp.linear.app/mcp", authHint: "Clé API Linear (lin_api_…)", docsUrl: "https://linear.app/settings/api"),
-            RemoteMcpPreset(id: "slack", name: "Slack", description: "Canaux, messages et recherche dans l'équipe.", defaultUrl: "https://mcp.slack.com/mcp", authHint: "Bot / User OAuth Token Slack (xoxb-…)", docsUrl: "https://api.slack.com"),
-            RemoteMcpPreset(id: "zapier", name: "Zapier", description: "Déclenche tes automatisations Zapier MCP.", defaultUrl: "https://mcp.zapier.com/api/mcp/mcp", authHint: "Clé Bearer MCP Zapier", docsUrl: "https://zapier.com/mcp"),
-            RemoteMcpPreset(id: "custom", name: "Personnalisé", description: "N'importe quel serveur MCP Streamable HTTP HTTPS.", defaultUrl: "https://", authHint: "Bearer token optionnel selon ton serveur", docsUrl: nil)
+            RemoteMcpPreset(id: "notion", name: "Notion", description: tr("Pages, bases de données et recherche workspace.", "Pages, databases, and workspace search."), defaultUrl: "https://mcp.notion.com/mcp", authHint: tr("Jeton d'intégration interne Notion (ntn_…)", "Notion internal integration token (ntn_…)"), docsUrl: "https://developers.notion.com"),
+            RemoteMcpPreset(id: "github", name: "GitHub", description: tr("Dépôts, issues, pull requests et recherche code.", "Repositories, issues, pull requests, and code search."), defaultUrl: "https://api.githubcopilot.com/mcp/", authHint: tr("Personal Access Token GitHub (ghp_…)", "GitHub Personal Access Token (ghp_…)"), docsUrl: "https://github.com/settings/tokens"),
+            RemoteMcpPreset(id: "linear", name: "Linear", description: tr("Issues, projets, cycles et roadmaps produit.", "Issues, projects, cycles, and product roadmaps."), defaultUrl: "https://mcp.linear.app/mcp", authHint: tr("Clé API Linear (lin_api_…)", "Linear API key (lin_api_…)"), docsUrl: "https://linear.app/settings/api"),
+            RemoteMcpPreset(id: "slack", name: "Slack", description: tr("Canaux, messages et recherche dans l'équipe.", "Channels, messages, and team search."), defaultUrl: "https://mcp.slack.com/mcp", authHint: tr("Bot / User OAuth Token Slack (xoxb-…)", "Slack Bot / User OAuth token (xoxb-…)"), docsUrl: "https://api.slack.com"),
+            RemoteMcpPreset(id: "zapier", name: "Zapier", description: tr("Déclenche tes automatisations Zapier.", "Trigger your Zapier automations."), defaultUrl: "https://mcp.zapier.com/api/mcp/mcp", authHint: tr("Clé Bearer Zapier", "Zapier Bearer key"), docsUrl: "https://zapier.com/mcp"),
+            RemoteMcpPreset(id: "custom", name: tr("Personnalisé", "Custom"), description: tr("N'importe quel service compatible Streamable HTTP HTTPS.", "Any Streamable HTTP HTTPS compatible service."), defaultUrl: "https://", authHint: tr("Jeton Bearer optionnel selon ton service", "Optional Bearer token for your service"), docsUrl: nil)
         ]
 
         let mainMessages = [
@@ -2623,7 +2694,10 @@ public final class DotViewModel {
                 id: 1,
                 threadId: "main",
                 role: "assistant",
-                text: "Bienvenue dans la démo **Ruzu v1.5** (`ruzu.me`).\n\nExplore la **Mémoire souveraine v2** (Profil & Style, Consolidation), les **Sessions Sentinel 30 min**, les **Heures calmes & Digest matinal**, la **Recherche multi-fils** et les raccourcis natifs iOS.",
+                text: tr(
+                    "Bienvenue dans la démo **Ruzu** (`ruzu.me`) — ton gardien IA dans ta maison numérique privée.\n\nExplore ta **Mémoire privée** (Profil & Style, Consolidation), les **Sessions Sentinel 30 min**, les **Heures calmes & Digest matinal**, la **Recherche multi-fils** et les raccourcis natifs iOS.",
+                    "Welcome to the **Ruzu** demo (`ruzu.me`) — your AI Keeper in your private digital home.\n\nExplore your **Private Memory** (Profile & Style, Consolidation), **30-min Sentinel sessions**, **Quiet Hours & Morning Digest**, **Cross-thread search**, and native iOS shortcuts."
+                ),
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
@@ -2636,7 +2710,10 @@ public final class DotViewModel {
                 id: 10,
                 threadId: "demo_goal_japan",
                 role: "assistant",
-                text: "Objectif actif : **Veille voyage Japon**.\n\nJ'ai comparé les vols directs Paris → Tokyo en octobre (à partir de **780 € A/R** avec Air France / JAL) et exporté le tableau **`comparatif-vols.csv`** dans ton onglet **Fichiers**.",
+                text: tr(
+                    "Objectif actif : **Veille voyage Japon**.\n\nJ'ai comparé les vols directs Paris → Tokyo en octobre (à partir de **780 € A/R** avec Air France / JAL) et exporté le tableau **`comparatif-vols.csv`** dans ton onglet **Fichiers**.",
+                    "Active goal: **Japan trip tracker**.\n\nI compared direct Paris → Tokyo flights in October (starting at **€780 round-trip** on Air France / JAL) and exported **`flight-comparison.csv`** to your **Files** tab."
+                ),
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
@@ -2653,25 +2730,31 @@ public final class DotViewModel {
         threads = [
             ThreadRecord(
                 id: "main",
-                title: "Fil principal",
+                title: tr("Fil principal", "Main thread"),
                 kind: "chat",
                 status: "active",
                 goalSummary: "",
                 pinned: true,
                 messageCount: mainMessages.count,
-                lastMessagePreview: "Bienvenue dans la démo Ruzu v1.4…",
+                lastMessagePreview: tr("Bienvenue dans la démo Ruzu…", "Welcome to the Ruzu demo…"),
                 createdAt: now - 86_400_000,
                 updatedAt: now - 300_000
             ),
             ThreadRecord(
                 id: "demo_goal_japan",
-                title: "Veille voyage Japon",
+                title: tr("Veille voyage Japon", "Japan trip tracker"),
                 kind: "goal",
                 status: "active",
-                goalSummary: "Suivre les vols directs Paris → Tokyo en octobre et comparer les hôtels à Kyoto.",
+                goalSummary: tr(
+                    "Suivre les vols directs Paris → Tokyo en octobre et comparer les hôtels à Kyoto.",
+                    "Track direct Paris → Tokyo flights in October and compare Kyoto hotels."
+                ),
                 pinned: false,
                 messageCount: japanMessages.count,
-                lastMessagePreview: "Comparatif vols Paris-Tokyo exporté dans Fichiers.",
+                lastMessagePreview: tr(
+                    "Comparatif vols Paris-Tokyo exporté dans Fichiers.",
+                    "Paris–Tokyo flight comparison exported to Files."
+                ),
                 createdAt: now - 43_200_000,
                 updatedAt: now - 1_800_000
             )
@@ -2680,42 +2763,66 @@ public final class DotViewModel {
         routinePresets = [
             RoutinePreset(
                 id: "proactive_inbox",
-                name: "Veille Emails importants",
-                description: "Surveille les emails non lus toutes les 15 min et alerte uniquement en cas d'urgence.",
+                name: tr("Veille Emails importants", "Important Emails Watcher"),
+                description: tr(
+                    "Surveille les emails non lus toutes les 15 min et alerte uniquement en cas d'urgence.",
+                    "Checks unread emails every 15 min and alerts only when something is urgent."
+                ),
                 kind: "watcher",
                 cron: "*/15 * * * *",
                 notifyOnlyIfRelevant: true,
-                prompt: "Vérifie mes emails non lus récents. S'il y a un email urgent ou actionnable non déjà signalé, fais un résumé concis et propose une action. Sinon réponds exactement [NOTHING_NEW].",
+                prompt: tr(
+                    "Vérifie mes emails non lus récents. S'il y a un email urgent ou actionnable non déjà signalé, fais un résumé concis et propose une action. Sinon réponds exactement [NOTHING_NEW].",
+                    "Check my recent unread emails. If there is an urgent or actionable email not yet reported, summarize it concisely and propose an action. Otherwise reply exactly [NOTHING_NEW]."
+                ),
                 icon: "mail"
             ),
             RoutinePreset(
                 id: "calendar_heads_up",
-                name: "Rappel Agenda imminent",
-                description: "Prépare tes réunions dans les 60 prochaines minutes sans jamais relancer deux fois.",
+                name: tr("Rappel Agenda imminent", "Upcoming Meeting Heads-up"),
+                description: tr(
+                    "Prépare tes réunions dans les 60 prochaines minutes sans jamais relancer deux fois.",
+                    "Preps your meetings in the next 60 minutes without ever pinging twice."
+                ),
                 kind: "watcher",
                 cron: "*/15 * * * *",
                 notifyOnlyIfRelevant: true,
-                prompt: "Vérifie mon agenda des 60 prochaines minutes. Si un événement imminent n'a pas encore été préparé, donne un brief rapide. Sinon réponds [NOTHING_NEW].",
+                prompt: tr(
+                    "Vérifie mon agenda des 60 prochaines minutes. Si un événement imminent n'a pas encore été préparé, donne un brief rapide. Sinon réponds [NOTHING_NEW].",
+                    "Check my calendar for the next 60 minutes. If an upcoming event hasn't been briefed yet, provide a quick brief. Otherwise reply [NOTHING_NEW]."
+                ),
                 icon: "calendar"
             ),
             RoutinePreset(
                 id: "morning_brief",
-                name: "Brief matinal",
-                description: "Chaque matin ouvré à 8h : priorité emails, agenda du jour et points clés.",
+                name: tr("Brief matinal", "Morning Brief"),
+                description: tr(
+                    "Chaque matin ouvré à 8h : priorité emails, agenda du jour et points clés.",
+                    "Every weekday at 8:00 AM: priority emails, today's calendar, and key items."
+                ),
                 kind: "recurring",
                 cron: "0 8 * * 1-5",
                 notifyOnlyIfRelevant: false,
-                prompt: "Prépare mon brief matinal concis : emails importants, rendez-vous du jour et priorités.",
+                prompt: tr(
+                    "Prépare mon brief matinal concis : emails importants, rendez-vous du jour et priorités.",
+                    "Prepare my concise morning brief: important emails, today's meetings, and priorities."
+                ),
                 icon: "sun"
             ),
             RoutinePreset(
                 id: "web_watcher",
-                name: "Veille page web / prix",
-                description: "Suit une page web toutes les 4h et ne te notifie que si quelque chose a changé.",
+                name: tr("Veille page web / prix", "Web Page / Price Watcher"),
+                description: tr(
+                    "Suit une page web toutes les 4h et ne te notifie que si quelque chose a changé.",
+                    "Tracks a web page every 4 hours and notifies you only when something changes."
+                ),
                 kind: "watcher",
                 cron: "0 */4 * * *",
                 notifyOnlyIfRelevant: true,
-                prompt: "Consulte la page suivie et compare avec le dernier état enregistré. Si un prix ou une disponibilité a changé, préviens-moi. Sinon réponds [NOTHING_NEW].",
+                prompt: tr(
+                    "Consulte la page suivie et compare avec le dernier état enregistré. Si un prix ou une disponibilité a changé, préviens-moi. Sinon réponds [NOTHING_NEW].",
+                    "Check the tracked page and compare with the last saved state. If a price or availability changed, let me know. Otherwise reply [NOTHING_NEW]."
+                ),
                 icon: "globe"
             )
         ]
@@ -2723,9 +2830,9 @@ public final class DotViewModel {
         routines = [
             RoutineRecord(
                 id: "demo_routine_1",
-                name: "Brief matinal",
+                name: tr("Brief matinal", "Morning Brief"),
                 cron: "0 8 * * 1-5",
-                prompt: "Résume mes emails prioritaires et mes rendez-vous du jour.",
+                prompt: tr("Résume mes emails prioritaires et mes rendez-vous du jour.", "Summarize my priority emails and today's meetings."),
                 enabled: true,
                 lastRunAt: now - 7_200_000,
                 lastStatus: "ok",
@@ -2737,9 +2844,9 @@ public final class DotViewModel {
             ),
             RoutineRecord(
                 id: "demo_watcher_1",
-                name: "Veille Emails importants",
+                name: tr("Veille Emails importants", "Important Emails Watcher"),
                 cron: "*/15 * * * *",
-                prompt: "Vérifie les emails urgents et réponds [NOTHING_NEW] si rien de nouveau.",
+                prompt: tr("Vérifie les emails urgents et réponds [NOTHING_NEW] si rien de nouveau.", "Check urgent emails and reply [NOTHING_NEW] if there's nothing new."),
                 enabled: true,
                 lastRunAt: now - 900_000,
                 lastStatus: "silent",
@@ -2755,8 +2862,8 @@ public final class DotViewModel {
             ArtifactRecord(
                 id: "demo_art_1",
                 threadId: "main",
-                title: "Synthèse emails prioritaires",
-                filename: "synthese-mails.md",
+                title: tr("Synthèse emails prioritaires", "Priority emails summary"),
+                filename: tr("synthese-mails.md", "priority-emails.md"),
                 mimeType: "text/markdown",
                 sizeBytes: 1_842,
                 downloadUrl: "/api/artifacts/demo_art_1/download",
@@ -2765,8 +2872,8 @@ public final class DotViewModel {
             ArtifactRecord(
                 id: "demo_art_2",
                 threadId: "demo_goal_japan",
-                title: "Comparatif vols Paris–Tokyo",
-                filename: "comparatif-vols.csv",
+                title: tr("Comparatif vols Paris–Tokyo", "Paris–Tokyo flight comparison"),
+                filename: tr("comparatif-vols.csv", "flight-comparison.csv"),
                 mimeType: "text/csv",
                 sizeBytes: 2_460,
                 downloadUrl: "/api/artifacts/demo_art_2/download",
@@ -2778,10 +2885,10 @@ public final class DotViewModel {
         engines = [
             AcpEngineInfo(
                 id: "agy",
-                name: "AGY (Antigravity)",
+                name: "Gemini / AGY",
                 command: "agy",
                 installed: true,
-                description: "Moteur Antigravity par défaut (optimisé Ruzu)",
+                description: tr("IA par défaut, optimisée pour Ruzu", "Default AI, optimized for Ruzu"),
                 installable: false,
                 installing: false,
                 packageName: nil,
@@ -2794,7 +2901,7 @@ public final class DotViewModel {
                 name: "Claude Code",
                 command: "claude-code-acp",
                 installed: true,
-                description: "Agent Anthropic Claude via ACP",
+                description: tr("Anthropic Claude sur ton serveur privé", "Anthropic Claude on your private server"),
                 installable: true,
                 installing: false,
                 packageName: "@zed-industries/claude-code-acp",
@@ -2807,7 +2914,7 @@ public final class DotViewModel {
                 name: "OpenAI Codex",
                 command: "codex-acp",
                 installed: false,
-                description: "Agent OpenAI Codex CLI via ACP",
+                description: tr("OpenAI ChatGPT / Codex sur ton serveur privé", "OpenAI ChatGPT / Codex on your private server"),
                 installable: true,
                 installing: false,
                 packageName: "@zed-industries/codex-acp",
@@ -2820,7 +2927,7 @@ public final class DotViewModel {
                 name: "OpenCode",
                 command: "opencode",
                 installed: false,
-                description: "Agent open-source multi-modèles via ACP",
+                description: tr("Assistant open-source multi-modèles", "Open-source multi-model assistant"),
                 installable: true,
                 installing: false,
                 packageName: "opencode-ai",
@@ -2849,11 +2956,11 @@ public final class DotViewModel {
             ExternalChannelView(
                 id: "demo_webhook",
                 kind: "webhook",
-                displayName: "Bridge WhatsApp / n8n",
+                displayName: tr("Bridge WhatsApp / n8n", "WhatsApp / n8n Bridge"),
                 enabled: true,
                 forwardWatchers: true,
                 forwardSentinel: false,
-                webhookUrl: "https://hooks.exemple.fr/ruzu-whatsapp",
+                webhookUrl: tr("https://hooks.exemple.fr/ruzu-whatsapp", "https://hooks.example.com/ruzu-whatsapp"),
                 inboundPath: "/api/channels/webhook/demo_webhook/inbound",
                 createdAt: now - 7_200_000,
                 updatedAt: now - 1_200_000
@@ -2861,13 +2968,13 @@ public final class DotViewModel {
         ]
 
         userProfile = UserProfile(
-            displayName: "Étienne",
-            tone: "Direct et concis",
-            language: "fr",
-            timezone: "Europe/Paris",
-            emailSignature: "Bien cordialement,\nÉtienne",
-            workContext: "Fondateur produit & tech · voyages réguliers Paris–Tokyo",
-            preferencesSummary: "Privilégier les vols directs le matin et les réponses structurées sur mobile.",
+            displayName: tr("Étienne", "Alex"),
+            tone: tr("Direct et concis", "Direct and concise"),
+            language: L10n.isFr ? "fr" : "en",
+            timezone: L10n.isFr ? "Europe/Paris" : "America/New_York",
+            emailSignature: tr("Bien cordialement,\nÉtienne", "Best regards,\nAlex"),
+            workContext: tr("Fondateur produit & tech · voyages réguliers Paris–Tokyo", "Product & tech founder · frequent Paris–Tokyo traveler"),
+            preferencesSummary: tr("Privilégier les vols directs le matin et les réponses structurées sur mobile.", "Prefer direct morning flights and concise structured answers on mobile."),
             updatedAt: now - 3_600_000
         )
 
@@ -2886,7 +2993,7 @@ public final class DotViewModel {
             startMinute: 30,
             endHour: 7,
             endMinute: 30,
-            timezone: "Europe/Paris",
+            timezone: L10n.isFr ? "Europe/Paris" : "America/New_York",
             allowSentinelUrgent: true,
             digestPendingCount: 2
         )
@@ -2899,7 +3006,7 @@ public final class DotViewModel {
                         routineId: "demo_watcher_1",
                         status: "silent",
                         suppressed: true,
-                        summary: "Aucun nouvel email urgent détecté.",
+                        summary: tr("Aucun nouvel email urgent détecté.", "No new urgent emails detected."),
                         durationMs: 840,
                         createdAt: now - 900_000
                     ),
@@ -2908,7 +3015,7 @@ public final class DotViewModel {
                         routineId: "demo_watcher_1",
                         status: "ok",
                         suppressed: false,
-                        summary: "Alerte envoyée : facture client urgente d'Alex.",
+                        summary: tr("Alerte envoyée : facture client urgente d'Alex.", "Alert sent: urgent client invoice from Alex."),
                         durationMs: 1_240,
                         createdAt: now - 5_400_000
                     ),
@@ -2917,7 +3024,7 @@ public final class DotViewModel {
                         routineId: "demo_watcher_1",
                         status: "silent",
                         suppressed: true,
-                        summary: "Boîte calme, rien à signaler.",
+                        summary: tr("Boîte calme, rien à signaler.", "Quiet inbox, nothing to report."),
                         durationMs: 690,
                         createdAt: now - 9_000_000
                     )
@@ -2931,7 +3038,7 @@ public final class DotViewModel {
                         routineId: "demo_routine_1",
                         status: "ok",
                         suppressed: false,
-                        summary: "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                        summary: tr("3 emails prioritaires et 2 rendez-vous synthétisés.", "3 priority emails and 2 meetings summarized."),
                         durationMs: 2_310,
                         createdAt: now - 7_200_000
                     )
@@ -2944,7 +3051,7 @@ public final class DotViewModel {
             MemoryRecord(
                 id: "demo_mem_1",
                 category: "preference",
-                content: "Réponses concises en français, orientées action sur mobile.",
+                content: tr("Réponses concises en français, orientées action sur mobile.", "Concise, action-oriented answers on mobile."),
                 source: "agent",
                 createdAt: now - 172_800_000,
                 updatedAt: now - 172_800_000,
@@ -2955,7 +3062,7 @@ public final class DotViewModel {
             MemoryRecord(
                 id: "demo_mem_2",
                 category: "instruction",
-                content: "Toujours demander une validation Sentinel avant d'envoyer un email.",
+                content: tr("Toujours demander une validation Sentinel avant d'envoyer un email.", "Always ask for Sentinel approval before sending an email."),
                 source: "user",
                 createdAt: now - 86_400_000,
                 updatedAt: now - 86_400_000,
@@ -2966,7 +3073,7 @@ public final class DotViewModel {
             MemoryRecord(
                 id: "demo_mem_3",
                 category: "preference",
-                content: "Privilégie les vols directs le matin pour Paris → Tokyo.",
+                content: tr("Privilégie les vols directs le matin pour Paris → Tokyo.", "Prefer direct morning flights for Paris → Tokyo."),
                 source: "agent",
                 createdAt: now - 43_200_000,
                 updatedAt: now - 43_200_000,
@@ -2977,7 +3084,7 @@ public final class DotViewModel {
             MemoryRecord(
                 id: "demo_mem_4",
                 category: "preference",
-                content: "Privilégie les vols directs le matin pour Paris → Tokyo",
+                content: tr("Privilégie les vols directs le matin pour Paris → Tokyo", "Prefer direct morning flights for Paris → Tokyo"),
                 source: "agent",
                 createdAt: now - 36_000_000,
                 updatedAt: now - 36_000_000,
@@ -2991,8 +3098,8 @@ public final class DotViewModel {
                 id: 104,
                 category: "sentinel",
                 toolName: "gmail_send",
-                title: "Session Sentinel 30 min accordée",
-                detail: "Google Workspace (Gmail) · autorisé par l'utilisateur",
+                title: tr("Session Sentinel 30 min accordée", "30-min Sentinel session granted"),
+                detail: tr("Google Workspace (Gmail) · autorisé par l'utilisateur", "Google Workspace (Gmail) · approved by user"),
                 status: "approved",
                 createdAt: now - 360_000,
                 threadId: "main",
@@ -3003,8 +3110,8 @@ public final class DotViewModel {
                 id: 103,
                 category: "browser",
                 toolName: "browser_navigate",
-                title: "Comparaison vols Paris → Tokyo",
-                detail: "https://www.airfrance.fr · capture tarif octobre",
+                title: tr("Comparaison vols Paris → Tokyo", "Paris → Tokyo flight comparison"),
+                detail: tr("https://www.airfrance.fr · capture tarif octobre", "https://www.airfrance.com · October fare check"),
                 status: "ok",
                 createdAt: now - 1_800_000,
                 threadId: "demo_goal_japan",
@@ -3015,8 +3122,8 @@ public final class DotViewModel {
                 id: 102,
                 category: "routine",
                 toolName: "routine_run",
-                title: "Routine · Brief matinal",
-                detail: "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                title: tr("Routine · Brief matinal", "Routine · Morning Brief"),
+                detail: tr("3 emails prioritaires et 2 rendez-vous synthétisés.", "3 priority emails and 2 meetings summarized."),
                 status: "ok",
                 createdAt: now - 7_200_000,
                 threadId: "main",
@@ -3027,7 +3134,7 @@ public final class DotViewModel {
                 id: 101,
                 category: "connector",
                 toolName: "web_fetch",
-                title: "Lecture web",
+                title: tr("Lecture web", "Web read"),
                 detail: "https://ruzu.me",
                 status: "ok",
                 createdAt: now - 14_400_000,
@@ -3057,20 +3164,20 @@ public final class DotViewModel {
                 kind: "choice",
                 domain: "sentinel",
                 tabUrl: "",
-                title: "Validation · Envoi d'email",
-                reason: "Ruzu souhaite envoyer cet email via Gmail :",
-                promptHint: "Ruzu souhaite envoyer cet email via Gmail :",
+                title: tr("Validation · Envoi d'email", "Approval · Send Email"),
+                reason: tr("Ruzu souhaite envoyer cet email via Gmail :", "Ruzu wants to send this email via Gmail:"),
+                promptHint: tr("Ruzu souhaite envoyer cet email via Gmail :", "Ruzu wants to send this email via Gmail:"),
                 matchCode: nil,
                 digits: nil,
                 choices: [
-                    VaultChoiceOption(id: "approve", label: "Envoyer l'email", description: "Envoi immédiat via API Gmail", secondary: false),
-                    VaultChoiceOption(id: "approve_session", label: "Autoriser pour cette tâche (30 min)", description: "Ne plus redemander pendant 30 min", secondary: false),
-                    VaultChoiceOption(id: "draft", label: "Enregistrer en brouillon", description: "Aucun envoi — tu pourras relire avant", secondary: false)
+                    VaultChoiceOption(id: "approve", label: tr("Envoyer l'email", "Send email"), description: tr("Envoi immédiat via Gmail", "Send immediately via Gmail"), secondary: false),
+                    VaultChoiceOption(id: "approve_session", label: tr("Autoriser pour cette tâche (30 min)", "Approve for this task (30 min)"), description: tr("Ne plus redemander pendant 30 min", "Don't ask again for 30 min"), secondary: false),
+                    VaultChoiceOption(id: "draft", label: tr("Enregistrer en brouillon", "Save as draft"), description: tr("Aucun envoi — tu pourras relire avant", "Won't send — you can review first"), secondary: false)
                 ],
                 previewFields: [
-                    VaultPreviewField(label: "À", value: "alex@exemple.fr"),
-                    VaultPreviewField(label: "Objet", value: "Point projet de demain"),
-                    VaultPreviewField(label: "Aperçu", value: "Bonjour Alex, je te confirme notre appel demain à 10h. À très vite !")
+                    VaultPreviewField(label: tr("À", "To"), value: tr("alex@exemple.fr", "alex@example.com")),
+                    VaultPreviewField(label: tr("Objet", "Subject"), value: tr("Point projet de demain", "Tomorrow's project sync")),
+                    VaultPreviewField(label: tr("Aperçu", "Preview"), value: tr("Bonjour Alex, je te confirme notre appel demain à 10h. À très vite !", "Hi Alex, confirming our call tomorrow at 10 AM. Talk soon!"))
                 ],
                 secondaryLabel: nil,
                 allowCancel: true,
@@ -3082,7 +3189,7 @@ public final class DotViewModel {
                 expiresAt: now + 300_000
             )
             approvalStep = "choice"
-            approvalPromptHint = "Ruzu souhaite envoyer cet email via Gmail :"
+            approvalPromptHint = tr("Ruzu souhaite envoyer cet email via Gmail :", "Ruzu wants to send this email via Gmail:")
         } else if lower.contains("connect") || lower.contains("eleven") || lower.contains("login") {
             isSending = false
             activeVaultApproval = VaultApprovalRequest(
@@ -3090,18 +3197,18 @@ public final class DotViewModel {
                 kind: "choice",
                 domain: "elevenlabs.io",
                 tabUrl: "https://elevenlabs.io/app/sign-in",
-                title: "Connexion à ElevenLabs",
-                reason: "Choisis ta méthode de connexion préférée :",
-                promptHint: "Choisis ta méthode de connexion :",
+                title: tr("Connexion à ElevenLabs", "Sign in to ElevenLabs"),
+                reason: tr("Choisis ta méthode de connexion préférée :", "Choose your preferred sign-in method:"),
+                promptHint: tr("Choisis ta méthode de connexion :", "Choose your sign-in method:"),
                 matchCode: nil,
                 digits: nil,
                 choices: [
-                    VaultChoiceOption(id: "gpm", label: "Continuer avec Google Password Manager", description: "Remplissage automatique sécurisé", secondary: false),
-                    VaultChoiceOption(id: "google_sso", label: "Se connecter avec Google (Google Sign-In)", description: "Compte Google connecté", secondary: true),
-                    VaultChoiceOption(id: "manual", label: "Saisir mes identifiants", description: "Depuis ton iPhone", secondary: true)
+                    VaultChoiceOption(id: "gpm", label: tr("Continuer avec Google Password Manager", "Continue with Google Password Manager"), description: tr("Remplissage automatique sécurisé", "Secure autofill"), secondary: false),
+                    VaultChoiceOption(id: "google_sso", label: tr("Se connecter avec Google (Google Sign-In)", "Sign in with Google"), description: tr("Compte Google connecté", "Connected Google account"), secondary: true),
+                    VaultChoiceOption(id: "manual", label: tr("Saisir mes identifiants", "Enter my credentials"), description: tr("Depuis ton iPhone", "From your iPhone"), secondary: true)
                 ],
                 previewFields: nil,
-                secondaryLabel: "Autres moyens de se connecter",
+                secondaryLabel: tr("Autres moyens de se connecter", "Other ways to sign in"),
                 allowCancel: true,
                 suggestedEmail: nil,
                 gpmEnabled: true,
@@ -3111,14 +3218,17 @@ public final class DotViewModel {
                 expiresAt: now + 300_000
             )
             approvalStep = "choice"
-            approvalPromptHint = "Choisis ta méthode de connexion :"
+            approvalPromptHint = tr("Choisis ta méthode de connexion :", "Choose your sign-in method:")
         } else {
             isSending = false
             let reply = ChatMessage(
                 id: now + 1,
                 threadId: tid,
                 role: "assistant",
-                text: "Reçu en mode démo dans **\(activeThreadTitle)** ! Sur ta propre VM **Ruzu**, j'agis en autonomie avec tes connecteurs et tes serveurs MCP.\n\nAppuie sur **Connecter ma VM →** en haut pour scanner ton QR code.",
+                text: tr(
+                    "Reçu en mode démo dans **\(activeThreadTitle)** ! Sur ton serveur privé **Ruzu**, j'agis en autonomie avec tes services connectés et l'IA de ton choix.\n\nAppuie sur **Connecter mon serveur →** en haut pour scanner ton QR code.",
+                    "Received in demo mode in **\(activeThreadTitle)**! On your private **Ruzu** server, I work autonomously with your connected services and your AI of choice.\n\nTap **Connect my server →** above to scan your QR code."
+                ),
                 images: [],
                 toolEvents: [],
                 browserUrl: nil,
@@ -3135,10 +3245,10 @@ public final class DotViewModel {
     public func testConnection(serverUrl: String, authToken: String) async {
         let trimmed = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            settingsTestStatus = "URL de ta VM requise."
+            settingsTestStatus = tr("URL de ton serveur privé requise.", "Your private server URL is required.")
             return
         }
-        settingsTestStatus = "Test en cours…"
+        settingsTestStatus = tr("Test en cours…", "Testing connection…")
         let probe = HubClient(
             config: HubConfig(
                 serverUrl: HubUrlHelper.normalizeBaseUrl(trimmed),
@@ -3148,11 +3258,11 @@ public final class DotViewModel {
         do {
             let h = try await probe.getHealth()
             _ = try await probe.getMessages()
-            let acp = h.acpReady ? "ACP prêt" : "ACP…"
-            let browser = h.browserReady ? "Chrome prêt" : "Chrome…"
-            settingsTestStatus = "Connexion réussie · \(acp) · \(browser)"
+            let aiState = h.acpReady ? tr("IA prête", "AI ready") : tr("IA…", "AI…")
+            let browser = h.browserReady ? tr("Navigateur prêt", "Browser ready") : tr("Navigateur…", "Browser…")
+            settingsTestStatus = tr("Connexion réussie · \(aiState) · \(browser)", "Connected · \(aiState) · \(browser)")
         } catch {
-            settingsTestStatus = "Échec : \(error.localizedDescription)"
+            settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
@@ -3294,7 +3404,10 @@ public final class DotViewModel {
                         id: now,
                         threadId: activeThreadId,
                         role: "routine",
-                        text: "**\(r.name)** exécutée (démo) : aucune action bloquante détectée.",
+                        text: tr(
+                            "**\(r.name)** exécutée (démo) : aucune action bloquante détectée.",
+                            "**\(r.name)** ran (demo): no blocking action detected."
+                        ),
                         createdAt: now
                     )
                     messages.append(msg)
@@ -3480,23 +3593,42 @@ public final class DotViewModel {
 
     private func demoArtifactData(for artifact: ArtifactRecord) -> Data {
         if artifact.filename.hasSuffix(".csv") {
-            let csv = """
-            Compagnie,Trajet,Dates,Escales,Prix_EUR
-            Air France,CDG -> HND,12 Oct - 24 Oct,Direct,845
-            Japan Airlines,CDG -> HND,13 Oct - 25 Oct,Direct,780
-            ANA,CDG -> HND,14 Oct - 26 Oct,Direct,815
-            """
+            let csv = tr(
+                """
+                Compagnie,Trajet,Dates,Escales,Prix_EUR
+                Air France,CDG -> HND,12 Oct - 24 Oct,Direct,845
+                Japan Airlines,CDG -> HND,13 Oct - 25 Oct,Direct,780
+                ANA,CDG -> HND,14 Oct - 26 Oct,Direct,815
+                """,
+                """
+                Airline,Route,Dates,Stops,Price_EUR
+                Air France,CDG -> HND,Oct 12 - Oct 24,Direct,845
+                Japan Airlines,CDG -> HND,Oct 13 - Oct 25,Direct,780
+                ANA,CDG -> HND,Oct 14 - Oct 26,Direct,815
+                """
+            )
             return Data(csv.utf8)
         }
-        let md = """
-        # \(artifact.title)
+        let md = tr(
+            """
+            # \(artifact.title)
 
-        Généré par Ruzu (mode démo).
+            Généré par Ruzu (mode démo).
 
-        - **Alex (Projet)** — Confirmation appel demain à 10h
-        - **Facture Cloud** — Échéance dans 5 jours (aucune action urgente)
-        - **Agenda** — 2 réunions préparées dans Google Calendar
-        """
+            - **Alex (Projet)** — Confirmation appel demain à 10h
+            - **Facture Cloud** — Échéance dans 5 jours (aucune action urgente)
+            - **Agenda** — 2 réunions préparées dans Google Calendar
+            """,
+            """
+            # \(artifact.title)
+
+            Generated by Ruzu (demo mode).
+
+            - **Alex (Project)** — Call confirmed for tomorrow at 10 AM
+            - **Cloud Invoice** — Due in 5 days (no urgent action)
+            - **Calendar** — 2 meetings prepped in Google Calendar
+            """
+        )
         return Data(md.utf8)
     }
 
@@ -3538,18 +3670,18 @@ public final class DotViewModel {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             return (try? encoder.encode(bundle)) ?? Data("{}".utf8)
         }
-        var lines: [String] = ["# Mémoire souveraine Ruzu", ""]
+        var lines: [String] = [tr("# Mémoire privée Ruzu", "# Ruzu Private Memory"), ""]
         if !userProfile.displayName.isEmpty || !userProfile.tone.isEmpty {
-            lines.append("## Profil & Style")
-            if !userProfile.displayName.isEmpty { lines.append("- Nom : \(userProfile.displayName)") }
-            if !userProfile.tone.isEmpty { lines.append("- Ton : \(userProfile.tone)") }
-            if !userProfile.workContext.isEmpty { lines.append("- Contexte : \(userProfile.workContext)") }
-            if !userProfile.preferencesSummary.isEmpty { lines.append("- Préférences : \(userProfile.preferencesSummary)") }
+            lines.append(tr("## Profil & Style", "## Profile & Style"))
+            if !userProfile.displayName.isEmpty { lines.append(tr("- Nom : \(userProfile.displayName)", "- Name: \(userProfile.displayName)")) }
+            if !userProfile.tone.isEmpty { lines.append(tr("- Ton : \(userProfile.tone)", "- Tone: \(userProfile.tone)")) }
+            if !userProfile.workContext.isEmpty { lines.append(tr("- Contexte : \(userProfile.workContext)", "- Context: \(userProfile.workContext)")) }
+            if !userProfile.preferencesSummary.isEmpty { lines.append(tr("- Préférences : \(userProfile.preferencesSummary)", "- Preferences: \(userProfile.preferencesSummary)")) }
             lines.append("")
         }
-        lines.append("## Souvenirs (\(memories.count))")
+        lines.append(tr("## Souvenirs (\(memories.count))", "## Memories (\(memories.count))"))
         for mem in memories {
-            let pin = mem.pinned ? " [épinglé]" : ""
+            let pin = mem.pinned ? tr(" [épinglé]", " [pinned]") : ""
             lines.append("- **[\(mem.category)]**\(pin) \(mem.content)")
         }
         return Data(lines.joined(separator: "\n").utf8)

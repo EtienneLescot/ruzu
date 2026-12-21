@@ -15,6 +15,7 @@ import androidx.biometric.BiometricManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.agydots.dot.ui.L10n
 
 enum class PermissionHealth {
     ACTIVE,
@@ -155,10 +156,13 @@ object PermissionsManager {
             battery = inspectBattery(context),
             cameraQr = CapabilityStatus(
                 id = "camera_qr",
-                title = "Caméra (Scanner QR)",
+                title = L10n.tr("Caméra (Scanner QR)", "Camera (QR Scanner)"),
                 subtitle = "Google Play Services Code Scanner",
-                detail = "Scanner natif isolé sans aucune autorisation caméra accordée à Ruzu.",
-                stateLabel = "Actif",
+                detail = L10n.tr(
+                    "Scanner natif isolé sans aucune autorisation caméra accordée à Ruzu.",
+                    "Isolated system scanner — Ruzu never needs camera permission."
+                ),
+                stateLabel = L10n.tr("Actif", "Active"),
                 health = PermissionHealth.ACTIVE
             )
         )
@@ -166,13 +170,21 @@ object PermissionsManager {
 
     private fun inspectNotifications(context: Context, activity: Activity?): CapabilityStatus {
         val granted = isNotificationsGranted(context)
+        val title = L10n.tr("Notifications temps réel", "Real-time notifications")
+        val subtitle = L10n.tr(
+            "Validations Sentinel, veille proactive & briefs",
+            "Sentinel approvals, proactive watchers & briefs"
+        )
         if (granted) {
             return CapabilityStatus(
                 id = "notifications",
-                title = "Notifications temps réel",
-                subtitle = "Validations Sentinel, veille proactive & briefs",
-                detail = "3 canaux actifs (Sentinel, Veille, Briefs) avec chiffrement E2EE.",
-                stateLabel = "Actif",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "3 canaux actifs (Sentinel, Veille, Briefs) chiffrés de bout en bout.",
+                    "3 active channels (Sentinel, Watchers, Briefs) with end-to-end encryption."
+                ),
+                stateLabel = L10n.tr("Actif", "Active"),
                 health = PermissionHealth.ACTIVE
             )
         }
@@ -180,10 +192,13 @@ object PermissionsManager {
         return if (permDenied) {
             CapabilityStatus(
                 id = "notifications",
-                title = "Notifications temps réel",
-                subtitle = "Validations Sentinel, veille proactive & briefs",
-                detail = "Notifications bloquées dans Android. Ouvre les réglages système pour les réactiver.",
-                stateLabel = "Refusé",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Notifications bloquées dans Android. Ouvre les réglages système pour les réactiver.",
+                    "Notifications are blocked in Android. Open system settings to re-enable them."
+                ),
+                stateLabel = L10n.tr("Refusé", "Denied"),
                 health = PermissionHealth.DENIED,
                 canRequestInApp = false,
                 permanentlyDenied = true
@@ -191,10 +206,13 @@ object PermissionsManager {
         } else {
             CapabilityStatus(
                 id = "notifications",
-                title = "Notifications temps réel",
-                subtitle = "Validations Sentinel, veille proactive & briefs",
-                detail = "Indispensable pour recevoir les alertes Sentinel et la veille proactive en arrière-plan.",
-                stateLabel = "À activer",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Indispensable pour recevoir les alertes Sentinel et la veille proactive en arrière-plan.",
+                    "Required to receive Sentinel approvals and proactive watcher alerts in the background."
+                ),
+                stateLabel = L10n.tr("À activer", "Enable"),
                 health = PermissionHealth.ACTION_NEEDED,
                 canRequestInApp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                 permanentlyDenied = false
@@ -203,13 +221,21 @@ object PermissionsManager {
     }
 
     private fun inspectMicrophone(context: Context, activity: Activity?): CapabilityStatus {
+        val title = L10n.tr("Microphone (Dictée vocale)", "Microphone (Voice dictation)")
+        val subtitle = L10n.tr(
+            "Parler directement à Ruzu depuis le compositeur",
+            "Speak directly to Ruzu from the message bar"
+        )
         if (isMicrophoneGranted(context)) {
             return CapabilityStatus(
                 id = "microphone",
-                title = "Microphone (Dictée vocale)",
-                subtitle = "Parler directement à Ruzu depuis le compositeur",
-                detail = "Autorisation accordée · dictée vocale prête à la demande.",
-                stateLabel = "Actif",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Autorisation accordée · dictée vocale prête à la demande.",
+                    "Permission granted · voice dictation ready on demand."
+                ),
+                stateLabel = L10n.tr("Actif", "Active"),
                 health = PermissionHealth.ACTIVE
             )
         }
@@ -217,10 +243,13 @@ object PermissionsManager {
         return if (permDenied) {
             CapabilityStatus(
                 id = "microphone",
-                title = "Microphone (Dictée vocale)",
-                subtitle = "Parler directement à Ruzu depuis le compositeur",
-                detail = "Micro refusé dans Android. Active-le dans les réglages de l'application.",
-                stateLabel = "Refusé",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Micro refusé dans Android. Active-le dans les réglages de l'application.",
+                    "Microphone denied in Android. Enable it in app settings."
+                ),
+                stateLabel = L10n.tr("Refusé", "Denied"),
                 health = PermissionHealth.DENIED,
                 canRequestInApp = false,
                 permanentlyDenied = true
@@ -228,10 +257,13 @@ object PermissionsManager {
         } else {
             CapabilityStatus(
                 id = "microphone",
-                title = "Microphone (Dictée vocale)",
-                subtitle = "Parler directement à Ruzu depuis le compositeur",
-                detail = "Demandé uniquement lorsque tu appuies sur le bouton micro.",
-                stateLabel = "À activer",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Demandé uniquement lorsque tu appuies sur le bouton micro.",
+                    "Only requested when you tap the microphone button."
+                ),
+                stateLabel = L10n.tr("À activer", "Enable"),
                 health = PermissionHealth.ACTION_NEEDED,
                 canRequestInApp = true,
                 permanentlyDenied = false
@@ -243,36 +275,52 @@ object PermissionsManager {
         val status = runCatching {
             BiometricManager.from(context).canAuthenticate(BIOMETRIC_AUTHENTICATORS)
         }.getOrDefault(BiometricManager.BIOMETRIC_STATUS_UNKNOWN)
+        val title = L10n.tr("Biométrie & Coffre-fort", "Biometrics & Vault")
+        val subtitle = L10n.tr(
+            "Empreinte, visage ou code pour le coffre et Sentinel",
+            "Fingerprint, face, or PIN for vault and Sentinel"
+        )
 
         return when (status) {
             BiometricManager.BIOMETRIC_SUCCESS -> CapabilityStatus(
                 id = "biometrics",
-                title = "Biométrie & Coffre-fort",
-                subtitle = "Empreinte, visage ou code pour le coffre et Sentinel",
-                detail = "Authentification matérielle prête pour sceller tes connexions.",
-                stateLabel = "Actif",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Authentification matérielle prête pour sceller tes connexions.",
+                    "Hardware authentication ready to seal your sign-ins."
+                ),
+                stateLabel = L10n.tr("Actif", "Active"),
                 health = PermissionHealth.ACTIVE
             )
             BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> CapabilityStatus(
                 id = "biometrics",
-                title = "Biométrie & Coffre-fort",
-                subtitle = "Empreinte, visage ou code pour le coffre et Sentinel",
-                detail = "Aucune empreinte ni verrouillage d'écran configuré sur cet appareil.",
-                stateLabel = "Non configurée",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Aucune empreinte ni verrouillage d'écran configuré sur cet appareil.",
+                    "No fingerprint or screen lock configured on this device."
+                ),
+                stateLabel = L10n.tr("Non configurée", "Not set up"),
                 health = PermissionHealth.ACTION_NEEDED
             )
             else -> CapabilityStatus(
                 id = "biometrics",
-                title = "Biométrie & Coffre-fort",
-                subtitle = "Empreinte, visage ou code pour le coffre et Sentinel",
-                detail = "Capteur biométrique indisponible sur cet appareil.",
-                stateLabel = "Indisponible",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Capteur biométrique indisponible sur cet appareil.",
+                    "Biometric sensor unavailable on this device."
+                ),
+                stateLabel = L10n.tr("Indisponible", "Unavailable"),
                 health = PermissionHealth.UNAVAILABLE
             )
         }
     }
 
     private fun inspectAppLinks(context: Context): CapabilityStatus {
+        val title = L10n.tr("Liens vérifiés ($APP_LINK_HOST)", "Verified links ($APP_LINK_HOST)")
+        val subtitle = L10n.tr("App Links HTTPS & raccourcis ruzu://", "HTTPS App Links & ruzu:// shortcuts")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val userState = runCatching {
                 val manager = context.getSystemService(DomainVerificationManager::class.java)
@@ -285,34 +333,46 @@ object PermissionsManager {
             return when {
                 !linkHandlingAllowed -> CapabilityStatus(
                     id = "app_links",
-                    title = "Liens vérifiés ($APP_LINK_HOST)",
-                    subtitle = "App Links HTTPS & raccourcis ruzu://",
-                    detail = "L'ouverture des liens pris en charge est désactivée dans Android.",
-                    stateLabel = "Refusé",
+                    title = title,
+                    subtitle = subtitle,
+                    detail = L10n.tr(
+                        "L'ouverture des liens pris en charge est désactivée dans Android.",
+                        "Opening supported links is disabled in Android."
+                    ),
+                    stateLabel = L10n.tr("Refusé", "Denied"),
                     health = PermissionHealth.DENIED
                 )
                 domainState == DomainVerificationUserState.DOMAIN_STATE_VERIFIED -> CapabilityStatus(
                     id = "app_links",
-                    title = "Liens vérifiés ($APP_LINK_HOST)",
-                    subtitle = "App Links HTTPS & raccourcis ruzu://",
-                    detail = "Domaine $APP_LINK_HOST vérifié par Android · ouverture directe dans Ruzu.",
-                    stateLabel = "Actif",
+                    title = title,
+                    subtitle = subtitle,
+                    detail = L10n.tr(
+                        "Domaine $APP_LINK_HOST vérifié par Android · ouverture directe dans Ruzu.",
+                        "Domain $APP_LINK_HOST verified by Android · opens directly in Ruzu."
+                    ),
+                    stateLabel = L10n.tr("Actif", "Active"),
                     health = PermissionHealth.ACTIVE
                 )
                 domainState == DomainVerificationUserState.DOMAIN_STATE_SELECTED -> CapabilityStatus(
                     id = "app_links",
-                    title = "Liens vérifiés ($APP_LINK_HOST)",
-                    subtitle = "App Links HTTPS & raccourcis ruzu://",
-                    detail = "Domaine $APP_LINK_HOST activé par défaut pour Ruzu.",
-                    stateLabel = "Actif",
+                    title = title,
+                    subtitle = subtitle,
+                    detail = L10n.tr(
+                        "Domaine $APP_LINK_HOST activé par défaut pour Ruzu.",
+                        "Domain $APP_LINK_HOST enabled by default for Ruzu."
+                    ),
+                    stateLabel = L10n.tr("Actif", "Active"),
                     health = PermissionHealth.ACTIVE
                 )
                 else -> CapabilityStatus(
                     id = "app_links",
-                    title = "Liens vérifiés ($APP_LINK_HOST)",
-                    subtitle = "App Links HTTPS & raccourcis ruzu://",
-                    detail = "Les liens ruzu:// fonctionnent déjà. Active $APP_LINK_HOST dans « Ouvrir par défaut ».",
-                    stateLabel = "À activer",
+                    title = title,
+                    subtitle = subtitle,
+                    detail = L10n.tr(
+                        "Les liens ruzu:// fonctionnent déjà. Active $APP_LINK_HOST dans « Ouvrir par défaut ».",
+                        "ruzu:// links already work. Enable $APP_LINK_HOST under \"Open by default\"."
+                    ),
+                    stateLabel = L10n.tr("À activer", "Enable"),
                     health = PermissionHealth.ACTION_NEEDED
                 )
             }
@@ -320,10 +380,13 @@ object PermissionsManager {
 
         return CapabilityStatus(
             id = "app_links",
-            title = "Liens vérifiés ($APP_LINK_HOST)",
-            subtitle = "App Links HTTPS & raccourcis ruzu://",
-            detail = "Prise en charge native des liens https://$APP_LINK_HOST et ruzu://.",
-            stateLabel = "Actif",
+            title = title,
+            subtitle = subtitle,
+            detail = L10n.tr(
+                "Prise en charge native des liens https://$APP_LINK_HOST et ruzu://.",
+                "Native support for https://$APP_LINK_HOST and ruzu:// links."
+            ),
+            stateLabel = L10n.tr("Actif", "Active"),
             health = PermissionHealth.ACTIVE
         )
     }
@@ -333,23 +396,31 @@ object PermissionsManager {
         val ignoring = runCatching {
             powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
         }.getOrDefault(false)
+        val title = L10n.tr("Fiabilité arrière-plan (Batterie)", "Background reliability (Battery)")
+        val subtitle = L10n.tr("Maintien des alertes et du temps réel", "Keeps alerts and real-time updates reliable")
 
         return if (ignoring) {
             CapabilityStatus(
                 id = "battery",
-                title = "Fiabilité arrière-plan (Batterie)",
-                subtitle = "Maintien des alertes et du temps réel",
-                detail = "Aucune restriction batterie active · livraison optimale des alertes.",
-                stateLabel = "Actif",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Aucune restriction batterie active · livraison optimale des alertes.",
+                    "No battery restrictions active · optimal alert delivery."
+                ),
+                stateLabel = L10n.tr("Actif", "Active"),
                 health = PermissionHealth.ACTIVE
             )
         } else {
             CapabilityStatus(
                 id = "battery",
-                title = "Fiabilité arrière-plan (Batterie)",
-                subtitle = "Maintien des alertes et du temps réel",
-                detail = "Optionnel : choisis « Batterie → Non restreinte » dans les réglages de l'app.",
-                stateLabel = "À activer",
+                title = title,
+                subtitle = subtitle,
+                detail = L10n.tr(
+                    "Optionnel : choisis « Batterie → Non restreinte » dans les réglages de l'app.",
+                    "Optional: choose \"Battery → Unrestricted\" in app settings."
+                ),
+                stateLabel = L10n.tr("À activer", "Enable"),
                 health = PermissionHealth.ACTION_NEEDED
             )
         }

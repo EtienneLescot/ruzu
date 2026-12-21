@@ -1425,7 +1425,7 @@ public struct UserProfile: Codable, Equatable, Sendable {
     public init(
         displayName: String = "",
         tone: String = "",
-        language: String = "fr",
+        language: String = L10n.isFr ? "fr" : "en",
         timezone: String = "Europe/Paris",
         emailSignature: String = "",
         workContext: String = "",
@@ -1446,7 +1446,7 @@ public struct UserProfile: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
         self.tone = try c.decodeIfPresent(String.self, forKey: .tone) ?? ""
-        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "fr"
+        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? (L10n.isFr ? "fr" : "en")
         self.timezone = try c.decodeIfPresent(String.self, forKey: .timezone) ?? "Europe/Paris"
         self.emailSignature = try c.decodeIfPresent(String.self, forKey: .emailSignature) ?? ""
         self.workContext = try c.decodeIfPresent(String.self, forKey: .workContext) ?? ""
@@ -1675,7 +1675,7 @@ public struct CrossThreadSearchHit: Codable, Equatable, Identifiable, Sendable {
             ?? "main"
         self.threadTitle = try c.decodeIfPresent(String.self, forKey: .threadTitle)
             ?? fb.decodeIfPresent(String.self, forKey: .thread_title)
-            ?? "Fil"
+            ?? tr("Fil", "Thread")
         self.role = try c.decodeIfPresent(String.self, forKey: .role) ?? "assistant"
         self.snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
             ?? fb.decodeIfPresent(String.self, forKey: .text)
@@ -1925,7 +1925,7 @@ public enum WsEvent: Equatable, Sendable {
             return .chatError(
                 runId: (dict["runId"] as? String) ?? "",
                 threadId: eventThreadId,
-                error: (dict["error"] as? String) ?? "Erreur inconnue"
+                error: (dict["error"] as? String) ?? tr("Erreur inconnue", "Unknown error")
             )
         case "routine:done":
             guard let message = decodeField("message", as: ChatMessage.self) else { return .unknown(type) }

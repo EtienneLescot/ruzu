@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.agydots.dot.ui.components.DomainAutofillWebView
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotPrimary
@@ -144,12 +145,12 @@ fun VaultApprovalDialog(
         title = {
             Text(
                 when {
-                    isChoice -> approval.title?.takeIf { it.isNotBlank() } ?: "Fais ton choix"
-                    isSignup -> "Créer un compte · ${approval.domain}"
-                    step == "2fa_code" -> "Code de vérification · ${approval.domain}"
-                    step == "2fa_push" -> "Validation · ${approval.domain}"
-                    step == "captcha" -> "Vérification requise · ${approval.domain}"
-                    else -> "Connexion · ${approval.domain}"
+                    isChoice -> approval.title?.takeIf { it.isNotBlank() } ?: tr("Fais ton choix", "Make your choice")
+                    isSignup -> tr("Créer un compte · ${approval.domain}", "Create account · ${approval.domain}")
+                    step == "2fa_code" -> tr("Code de vérification · ${approval.domain}", "Verification code · ${approval.domain}")
+                    step == "2fa_push" -> tr("Validation · ${approval.domain}", "Approval · ${approval.domain}")
+                    step == "captcha" -> tr("Vérification requise · ${approval.domain}", "Verification required · ${approval.domain}")
+                    else -> tr("Connexion · ${approval.domain}", "Sign in · ${approval.domain}")
                 },
                 fontWeight = FontWeight.Bold
             )
@@ -161,12 +162,27 @@ fun VaultApprovalDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val subtitle = when {
-                    isChoice -> promptHint ?: approval.reason.ifBlank { "Choisis une option :" }
-                    isSignup -> "Un mot de passe sécurisé sera créé et enregistré."
-                    step == "2fa_code" -> promptHint ?: "Saisis le code reçu par SMS, email ou Authenticator."
-                    step == "2fa_push" -> promptHint ?: "Approuve la demande sur ton téléphone — Ruzu attend en arrière-plan."
-                    step == "captcha" -> promptHint ?: "Un CAPTCHA ou blocage imprévu demande une action manuelle."
-                    else -> "Tes mots de passe restent privés — Ruzu n'y a jamais accès."
+                    isChoice -> promptHint ?: approval.reason.ifBlank { tr("Choisis une option :", "Choose an option:") }
+                    isSignup -> tr(
+                        "Un mot de passe sécurisé sera créé et enregistré.",
+                        "A strong password will be created and saved."
+                    )
+                    step == "2fa_code" -> promptHint ?: tr(
+                        "Saisis le code reçu par SMS, email ou Authenticator.",
+                        "Enter the code received by SMS, email, or Authenticator."
+                    )
+                    step == "2fa_push" -> promptHint ?: tr(
+                        "Approuve la demande sur ton téléphone — Ruzu attend en arrière-plan.",
+                        "Approve the prompt on your phone — Ruzu is waiting in the background."
+                    )
+                    step == "captcha" -> promptHint ?: tr(
+                        "Un CAPTCHA ou blocage imprévu demande une action manuelle.",
+                        "A CAPTCHA or unexpected check requires manual action."
+                    )
+                    else -> tr(
+                        "Tes mots de passe restent privés — Ruzu n'y a jamais accès.",
+                        "Your passwords stay private — Ruzu never sees them."
+                    )
                 }
                 Text(
                     subtitle,
@@ -216,7 +232,7 @@ fun VaultApprovalDialog(
                                     ) {
                                         Text(
                                             approval.secondaryLabel?.takeIf { it.isNotBlank() }
-                                                ?: "Autres moyens de se connecter",
+                                                ?: tr("Autres moyens de se connecter", "Other sign-in options"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = DotTextMuted
                                         )
@@ -250,7 +266,7 @@ fun VaultApprovalDialog(
                         OutlinedTextField(
                             value = username,
                             onValueChange = { username = it },
-                            label = { Text("Adresse email") },
+                            label = { Text(tr("Adresse email", "Email address")) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             modifier = Modifier
@@ -261,7 +277,7 @@ fun VaultApprovalDialog(
                             OutlinedTextField(
                                 value = password,
                                 onValueChange = { password = it },
-                                label = { Text("Mot de passe personnalisé (optionnel)") },
+                                label = { Text(tr("Mot de passe personnalisé (optionnel)", "Custom password (optional)")) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 visualTransformation = PasswordVisualTransformation(),
@@ -277,7 +293,7 @@ fun VaultApprovalDialog(
                         OutlinedTextField(
                             value = otpCode,
                             onValueChange = { otpCode = it.take(16) },
-                            label = { Text("Code à $digitsCount chiffres") },
+                            label = { Text(tr("Code à $digitsCount chiffres", "$digitsCount-digit code")) },
                             placeholder = { Text("123456") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
@@ -310,7 +326,7 @@ fun VaultApprovalDialog(
                                         modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
                                     ) {
                                         Text(
-                                            "Nombre à sélectionner",
+                                            tr("Nombre à sélectionner", "Number to tap"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = DotTextMuted
                                         )
@@ -335,7 +351,10 @@ fun VaultApprovalDialog(
                                     color = DotEmerald
                                 )
                                 Text(
-                                    "Valide sur ton téléphone puis appuie sur « C'est validé ».",
+                                    tr(
+                                        "Valide sur ton téléphone puis appuie sur « C'est validé ».",
+                                        "Approve on your phone, then tap \"Approved\"."
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DotText
                                 )
@@ -350,21 +369,21 @@ fun VaultApprovalDialog(
                         ) {
                             Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Ouvrir le navigateur pour débloquer")
+                            Text(tr("Ouvrir le navigateur pour débloquer", "Open browser to complete check"))
                         }
                     }
 
                     else -> {
                         if (approval.gpmEnabled && !useManualCredentials) {
                             TextButton(onClick = { useManualCredentials = true }) {
-                                Text("Utiliser un autre identifiant")
+                                Text(tr("Utiliser un autre identifiant", "Use another account"))
                             }
                         } else {
                             DomainAutofillWebView(
                                 domain = approval.domain,
-                                usernameLabel = "Identifiant ou email",
-                                usernamePlaceholder = "nom@exemple.com",
-                                passwordLabel = "Mot de passe",
+                                usernameLabel = tr("Identifiant ou email", "Username or email"),
+                                usernamePlaceholder = tr("nom@exemple.com", "name@example.com"),
+                                passwordLabel = tr("Mot de passe", "Password"),
                                 passwordPlaceholder = "••••••••",
                                 initialUsername = username,
                                 isEmail = true,
@@ -408,7 +427,7 @@ fun VaultApprovalDialog(
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Créer le compte", fontWeight = FontWeight.Bold)
+                        Text(tr("Créer le compte", "Create account"), fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -424,7 +443,7 @@ fun VaultApprovalDialog(
                             Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Valider", fontWeight = FontWeight.Bold)
+                        Text(tr("Valider", "Verify"), fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -440,7 +459,7 @@ fun VaultApprovalDialog(
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("C'est validé", fontWeight = FontWeight.Bold)
+                        Text(tr("C'est validé", "Approved"), fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -452,7 +471,7 @@ fun VaultApprovalDialog(
                             contentColor = RuzuOnInk
                         )
                     ) {
-                        Text("Prendre la main", fontWeight = FontWeight.Bold)
+                        Text(tr("Prendre la main", "Take over"), fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -473,7 +492,7 @@ fun VaultApprovalDialog(
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Continuer", fontWeight = FontWeight.Bold)
+                        Text(tr("Continuer", "Continue"), fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -494,7 +513,7 @@ fun VaultApprovalDialog(
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Se connecter", fontWeight = FontWeight.Bold)
+                        Text(tr("Se connecter", "Sign in"), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -507,7 +526,7 @@ fun VaultApprovalDialog(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
                     border = BorderStroke(1.dp, DotBorder)
                 ) {
-                    Text("Annuler")
+                    Text(tr("Annuler", "Cancel"))
                 }
             }
         }
@@ -533,7 +552,7 @@ private fun SentinelPreviewCard(fields: List<VaultPreviewField>) {
                 shape = RoundedCornerShape(6.dp)
             ) {
                 Text(
-                    "Vérification Sentinel",
+                    tr("Vérification Sentinel", "Sentinel check"),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuAccent,
@@ -595,7 +614,7 @@ private fun ChoiceOptionCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            "Recommandé",
+                            tr("Recommandé", "Recommended"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuJadeOnBadge,

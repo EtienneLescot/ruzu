@@ -24,7 +24,7 @@ struct MobileWebLoginSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text(localWarning ?? viewModel.approvalFeedbackMessage ?? "Connecte-toi et valide la 2FA ici, puis appuie sur « Connecté ».")
+                Text(localWarning ?? viewModel.approvalFeedbackMessage ?? tr("Connecte-toi et valide la 2FA ici, puis appuie sur « Connecté ».", "Sign in and complete 2FA here, then tap \"Connected\"."))
                     .font(.caption2)
                     .foregroundStyle((localWarning != nil || viewModel.approvalFeedbackMessage != nil) ? .orange : .secondary)
                     .padding(.horizontal, 14)
@@ -50,7 +50,7 @@ struct MobileWebLoginSheet: View {
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text("Connexion · \(approval.domain)").font(.subheadline.bold())
+                        Text(tr("Connexion · \(approval.domain)", "Sign in · \(approval.domain)")).font(.subheadline.bold())
                         Text(currentUrlString.isEmpty ? initialUrl.absoluteString : currentUrlString)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -64,7 +64,7 @@ struct MobileWebLoginSheet: View {
                         if viewModel.isFulfillingApproval || isCapturing {
                             ProgressView()
                         } else {
-                            Text("Connecté").bold()
+                            Text(tr("Connecté", "Connected")).bold()
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -122,7 +122,10 @@ struct MobileWebLoginSheet: View {
         }
 
         guard !matchingCookies.isEmpty || !localMap.isEmpty || !sessionMap.isEmpty else {
-            localWarning = "Aucune session active détectée. Termine la connexion (et la 2FA) avant d'appuyer sur Connecté."
+            localWarning = tr(
+                "Aucune session active détectée. Termine la connexion (et la 2FA) avant d'appuyer sur Connecté.",
+                "No active session detected. Finish signing in (and 2FA) before tapping Connected."
+            )
             return
         }
 
@@ -131,7 +134,7 @@ struct MobileWebLoginSheet: View {
             : initialUrl.absoluteString
 
         do {
-            try await BiometricAuth.authenticate(reason: "Connexion à \(approval.domain)")
+            try await BiometricAuth.authenticate(reason: tr("Connexion à \(approval.domain)", "Sign in to \(approval.domain)"))
             let captured = CapturedMobileSession(
                 sessionUrl: finalUrl,
                 cookies: matchingCookies,

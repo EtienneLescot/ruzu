@@ -30,8 +30,8 @@ public enum BiometryKind: String, Equatable, Sendable {
         case .faceID: return "Face ID"
         case .touchID: return "Touch ID"
         case .opticID: return "Optic ID"
-        case .passcode: return "Code de l'appareil"
-        case .unavailable: return "Non configurée"
+        case .passcode: return tr("Code de l'appareil", "Device Passcode")
+        case .unavailable: return tr("Non configurée", "Not configured")
         }
     }
 }
@@ -58,7 +58,7 @@ public final class PermissionsManager {
     }
 
     public var summaryBadge: String {
-        "\(activeCount)/\(totalCount) actives"
+        tr("\(activeCount)/\(totalCount) actives", "\(activeCount)/\(totalCount) active")
     }
 
     public func refreshAll() async {

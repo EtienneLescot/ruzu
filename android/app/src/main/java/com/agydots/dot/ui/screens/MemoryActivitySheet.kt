@@ -81,7 +81,10 @@ import com.agydots.dot.data.ActivityLogRecord
 import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.UserProfile
+import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
@@ -99,39 +102,39 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val MEMORY_CATEGORIES = listOf(
-    "preference" to "Préférence",
-    "fact" to "Fait",
-    "instruction" to "Consigne",
-    "contact" to "Contact",
-    "goal" to "Objectif"
+private fun memoryCategories(locale: Locale): List<Pair<String, String>> = listOf(
+    "preference" to L10n.tr("Préférence", "Preference", locale),
+    "fact" to L10n.tr("Fait", "Fact", locale),
+    "instruction" to L10n.tr("Consigne", "Instruction", locale),
+    "contact" to L10n.tr("Contact", "Contact", locale),
+    "goal" to L10n.tr("Objectif", "Goal", locale)
 )
 
-private val ACTIVITY_CATEGORIES = listOf(
-    "all" to "Toutes",
+private fun activityCategories(locale: Locale): List<Pair<String, String>> = listOf(
+    "all" to L10n.tr("Toutes", "All", locale),
     "sentinel" to "Sentinel",
-    "connector" to "Connecteur",
-    "browser" to "Navigateur",
-    "routine" to "Veille",
-    "memory" to "Mémoire",
-    "channel" to "Canal",
+    "connector" to L10n.tr("Connecteur", "Connector", locale),
+    "browser" to L10n.tr("Navigateur", "Browser", locale),
+    "routine" to L10n.tr("Veille", "Watcher", locale),
+    "memory" to L10n.tr("Mémoire", "Memory", locale),
+    "channel" to L10n.tr("Canal", "Channel", locale),
     "workspace" to "Workspace",
-    "vault" to "Vault"
+    "vault" to L10n.tr("Coffre", "Vault", locale)
 )
 
-private val ACTIVITY_STATUSES = listOf(
-    "all" to "Tous",
-    "ok" to "Exécuté",
-    "approved" to "Validé",
-    "denied" to "Refusé / Bloqué",
-    "error" to "Erreur"
+private fun activityStatuses(locale: Locale): List<Pair<String, String>> = listOf(
+    "all" to L10n.tr("Tous", "All", locale),
+    "ok" to L10n.tr("Exécuté", "Completed", locale),
+    "approved" to L10n.tr("Validé", "Approved", locale),
+    "denied" to L10n.tr("Refusé / Bloqué", "Denied / Blocked", locale),
+    "error" to L10n.tr("Erreur", "Error", locale)
 )
 
-private val TONE_QUICK_OPTIONS = listOf(
-    "Direct et concis",
-    "Professionnel",
-    "Chaleureux",
-    "Technique"
+private fun toneQuickOptions(locale: Locale): List<String> = listOf(
+    L10n.tr("Direct et concis", "Direct and concise", locale),
+    L10n.tr("Professionnel", "Professional", locale),
+    L10n.tr("Chaleureux", "Warm", locale),
+    L10n.tr("Technique", "Technical", locale)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -166,6 +169,10 @@ fun MemoryActivitySheet(
     onDeleteArtifact: (id: String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uiLocale = currentUiLocale()
+    val memCategories = remember(uiLocale) { memoryCategories(uiLocale) }
+    val actCategories = remember(uiLocale) { activityCategories(uiLocale) }
+    val actStatuses = remember(uiLocale) { activityStatuses(uiLocale) }
     var selectedTab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     LaunchedEffect(initialTab) {
         selectedTab = initialTab.coerceIn(0, 2)
@@ -250,9 +257,9 @@ fun MemoryActivitySheet(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     when (selectedTab) {
-                        0 -> "Mémoire souveraine"
-                        1 -> "Journal d'activité"
-                        else -> "Fichiers & livrables"
+                        0 -> tr("Ta mémoire privée", "Your private memory")
+                        1 -> tr("Journal d'activité", "Activity log")
+                        else -> tr("Fichiers & livrables", "Files & deliverables")
                     },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
@@ -260,25 +267,25 @@ fun MemoryActivitySheet(
                 )
             }
 
-            // Segmented 3-tab selector: Mémoire · Activité · Fichiers
+            // Segmented 3-tab selector: Memory · Activity · Files
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 TabPillButton(
-                    label = "Mémoire (${memories.size})",
+                    label = tr("Mémoire (${memories.size})", "Memory (${memories.size})"),
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     modifier = Modifier.weight(1f)
                 )
                 TabPillButton(
-                    label = "Activité (${activityLog.size})",
+                    label = tr("Activité (${activityLog.size})", "Activity (${activityLog.size})"),
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     modifier = Modifier.weight(1f)
                 )
                 TabPillButton(
-                    label = "Fichiers (${artifacts.size})",
+                    label = tr("Fichiers (${artifacts.size})", "Files (${artifacts.size})"),
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     modifier = Modifier.weight(1f)
@@ -288,7 +295,10 @@ fun MemoryActivitySheet(
             when (selectedTab) {
                 0 -> {
                     Text(
-                        "Dis simplement à Ruzu dans le chat ce qu'il doit retenir, modifier ou oublier. Ici tu peux consulter, effacer ou exporter.",
+                        tr(
+                            "Dis simplement à Ruzu dans le chat ce qu'il doit retenir, modifier ou oublier. Ici tu peux consulter, effacer ou exporter.",
+                            "Just tell Ruzu in chat what to remember, update, or forget. Here you can inspect, delete, or export."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = DotTextMuted
                     )
@@ -321,7 +331,7 @@ fun MemoryActivitySheet(
                             }
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Consolider",
+                                tr("Consolider", "Consolidate"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
@@ -343,7 +353,7 @@ fun MemoryActivitySheet(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                "Export MD",
+                                tr("Export MD", "Export MD"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
@@ -394,7 +404,7 @@ fun MemoryActivitySheet(
                         value = memorySearchQuery,
                         onValueChange = { memorySearchQuery = it },
                         singleLine = true,
-                        placeholder = { Text("Rechercher dans la mémoire…", color = DotTextMuted) },
+                        placeholder = { Text(tr("Rechercher dans la mémoire…", "Search memory…"), color = DotTextMuted) },
                         leadingIcon = {
                             Icon(
                                 Icons.Rounded.Search,
@@ -411,7 +421,7 @@ fun MemoryActivitySheet(
                                 ) {
                                     Icon(
                                         Icons.Rounded.Close,
-                                        contentDescription = "Effacer",
+                                        contentDescription = tr("Effacer", "Clear"),
                                         tint = DotTextMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -442,8 +452,8 @@ fun MemoryActivitySheet(
                             selectedContainerColor = RuzuPositiveTint,
                             selectedLabelColor = DotEmerald
                         )
-                        listOf("all" to "Toutes", "pinned" to "Épinglées")
-                            .plus(MEMORY_CATEGORIES)
+                        listOf("all" to tr("Toutes", "All"), "pinned" to tr("Épinglées", "Pinned"))
+                            .plus(memCategories)
                             .forEach { (key, label) ->
                                 FilterChip(
                                     selected = memoryFilterCategory == key,
@@ -466,16 +476,26 @@ fun MemoryActivitySheet(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    if (memories.isEmpty()) "Aucune mémoire enregistrée" else "Aucun souvenir correspondant",
+                                    if (memories.isEmpty()) {
+                                        tr("Aucune mémoire enregistrée", "No memories saved yet")
+                                    } else {
+                                        tr("Aucun souvenir correspondant", "No matching memories")
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = RuzuTextHi,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
                                     if (memories.isEmpty()) {
-                                        "Dis simplement à Ruzu dans la conversation ce qu'il doit retenir (ex. « Retiens que je préfère les vols le matin »)."
+                                        tr(
+                                            "Dis simplement à Ruzu dans la conversation ce qu'il doit retenir (ex. « Retiens que je préfère les vols le matin »).",
+                                            "Just tell Ruzu in chat what to remember (e.g. \"Remember I prefer morning flights\")."
+                                        )
                                     } else {
-                                        "Essaie un autre mot-clé ou réinitialise le filtre de catégorie."
+                                        tr(
+                                            "Essaie un autre mot-clé ou réinitialise le filtre de catégorie.",
+                                            "Try another keyword or reset the category filter."
+                                        )
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DotTextMuted
@@ -505,7 +525,10 @@ fun MemoryActivitySheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "Audit transparent des actions, validations Sentinel, navigation et routines.",
+                            tr(
+                                "Audit transparent des actions, validations Sentinel, navigation et routines.",
+                                "Transparent log of actions, Sentinel approvals, browsing, and routines."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted,
                             modifier = Modifier.weight(1f)
@@ -524,7 +547,7 @@ fun MemoryActivitySheet(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                "Exporter CSV",
+                                tr("Exporter CSV", "Export CSV"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -536,7 +559,7 @@ fun MemoryActivitySheet(
                         value = activitySearchQuery,
                         onValueChange = { activitySearchQuery = it },
                         singleLine = true,
-                        placeholder = { Text("Rechercher dans le journal…", color = DotTextMuted) },
+                        placeholder = { Text(tr("Rechercher dans le journal…", "Search activity log…"), color = DotTextMuted) },
                         leadingIcon = {
                             Icon(
                                 Icons.Rounded.Search,
@@ -553,7 +576,7 @@ fun MemoryActivitySheet(
                                 ) {
                                     Icon(
                                         Icons.Rounded.Close,
-                                        contentDescription = "Effacer",
+                                        contentDescription = tr("Effacer", "Clear"),
                                         tint = DotTextMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -585,7 +608,7 @@ fun MemoryActivitySheet(
                             selectedContainerColor = RuzuPositiveTint,
                             selectedLabelColor = DotEmerald
                         )
-                        ACTIVITY_CATEGORIES.forEach { (key, label) ->
+                        actCategories.forEach { (key, label) ->
                             FilterChip(
                                 selected = activityFilterCategory == key,
                                 onClick = { activityFilterCategory = key },
@@ -608,7 +631,7 @@ fun MemoryActivitySheet(
                             selectedContainerColor = RuzuAccentSoft,
                             selectedLabelColor = DotAmber
                         )
-                        ACTIVITY_STATUSES.forEach { (key, label) ->
+                        actStatuses.forEach { (key, label) ->
                             FilterChip(
                                 selected = activityFilterStatus == key,
                                 onClick = { activityFilterStatus = key },
@@ -630,16 +653,26 @@ fun MemoryActivitySheet(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    if (activityLog.isEmpty()) "Aucune activité récente" else "Aucune action correspondante",
+                                    if (activityLog.isEmpty()) {
+                                        tr("Aucune activité récente", "No recent activity")
+                                    } else {
+                                        tr("Aucune action correspondante", "No matching actions")
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = RuzuTextHi,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
                                     if (activityLog.isEmpty()) {
-                                        "Dès que Ruzu lit une page web, consulte un connecteur ou demande une validation Sentinel, l'action apparaît ici."
+                                        tr(
+                                            "Dès que Ruzu lit une page web, consulte un connecteur ou demande une validation Sentinel, l'action apparaît ici.",
+                                            "Whenever Ruzu reads a web page, uses a service, or requests a Sentinel approval, it appears here."
+                                        )
                                     } else {
-                                        "Essaie d'élargir les filtres de catégorie ou de statut."
+                                        tr(
+                                            "Essaie d'élargir les filtres de catégorie ou de statut.",
+                                            "Try broadening your category or status filters."
+                                        )
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DotTextMuted
@@ -660,7 +693,10 @@ fun MemoryActivitySheet(
 
                 else -> {
                     Text(
-                        "Rapports, tableaux CSV, synthèses et fichiers publiés par Ruzu depuis ta VM — prêts à ouvrir ou partager.",
+                        tr(
+                            "Rapports, tableaux CSV, synthèses et fichiers créés par Ruzu sur ton serveur privé — prêts à ouvrir ou partager.",
+                            "Reports, CSV spreadsheets, summaries, and files created by Ruzu on your private server — ready to open or share."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = DotTextMuted
                     )
@@ -677,13 +713,16 @@ fun MemoryActivitySheet(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    "Aucun fichier disponible",
+                                    tr("Aucun fichier disponible", "No files yet"),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = RuzuTextHi,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    "Demande à Ruzu de préparer un comparatif CSV, un compte-rendu ou un rapport et retrouve-le ici.",
+                                    tr(
+                                        "Demande à Ruzu de préparer un comparatif CSV, un compte-rendu ou un rapport et retrouve-le ici.",
+                                        "Ask Ruzu to create a CSV comparison, summary, or report and find it here."
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DotTextMuted
                                 )
@@ -722,6 +761,8 @@ private fun UserProfileStyleCard(
         preferencesSummary: String
     ) -> Unit
 ) {
+    val uiLocale = currentUiLocale()
+    val toneOptions = remember(uiLocale) { toneQuickOptions(uiLocale) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var displayName by remember(profile) { mutableStateOf(profile.displayName) }
     var tone by remember(profile) { mutableStateOf(profile.tone) }
@@ -729,11 +770,17 @@ private fun UserProfileStyleCard(
     var workContext by remember(profile) { mutableStateOf(profile.workContext) }
     var preferencesSummary by remember(profile) { mutableStateOf(profile.preferencesSummary) }
 
-    val summaryLine = remember(profile) {
+    val summaryLine = remember(profile, uiLocale) {
         listOf(profile.displayName, profile.tone, profile.workContext)
             .filter { it.isNotBlank() }
             .joinToString(" · ")
-            .ifBlank { "Personnalise ton nom, ton style et ta signature" }
+            .ifBlank {
+                L10n.tr(
+                    "Personnalise ton nom, ton style et ta signature",
+                    "Customize your name, tone, and email signature",
+                    uiLocale
+                )
+            }
     }
 
     Surface(
@@ -760,7 +807,7 @@ private fun UserProfileStyleCard(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Mon Profil & Style",
+                        text = tr("Mon Profil & Style", "My Profile & Style"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi
@@ -775,7 +822,7 @@ private fun UserProfileStyleCard(
                 }
                 Icon(
                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Réduire" else "Ouvrir",
+                    contentDescription = if (expanded) tr("Réduire", "Collapse") else tr("Ouvrir", "Expand"),
                     tint = DotTextMuted,
                     modifier = Modifier.size(20.dp)
                 )
@@ -792,7 +839,7 @@ private fun UserProfileStyleCard(
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Prénom / Nom") },
+                        label = { Text(tr("Prénom / Nom", "Name")) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
@@ -800,7 +847,7 @@ private fun UserProfileStyleCard(
                     OutlinedTextField(
                         value = tone,
                         onValueChange = { tone = it },
-                        label = { Text("Ton préféré") },
+                        label = { Text(tr("Ton préféré", "Preferred tone")) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
@@ -817,7 +864,7 @@ private fun UserProfileStyleCard(
                             selectedContainerColor = RuzuPositiveTint,
                             selectedLabelColor = DotEmerald
                         )
-                        TONE_QUICK_OPTIONS.forEach { preset ->
+                        toneOptions.forEach { preset ->
                             FilterChip(
                                 selected = tone.equals(preset, ignoreCase = true),
                                 onClick = { tone = preset },
@@ -829,7 +876,7 @@ private fun UserProfileStyleCard(
                     OutlinedTextField(
                         value = emailSignature,
                         onValueChange = { emailSignature = it },
-                        label = { Text("Signature email") },
+                        label = { Text(tr("Signature email", "Email signature")) },
                         minLines = 2,
                         maxLines = 3,
                         colors = fieldColors,
@@ -838,7 +885,7 @@ private fun UserProfileStyleCard(
                     OutlinedTextField(
                         value = workContext,
                         onValueChange = { workContext = it },
-                        label = { Text("Contexte pro / perso") },
+                        label = { Text(tr("Contexte pro / perso", "Work / personal context")) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
@@ -846,7 +893,7 @@ private fun UserProfileStyleCard(
                     OutlinedTextField(
                         value = preferencesSummary,
                         onValueChange = { preferencesSummary = it },
-                        label = { Text("Préférences clés") },
+                        label = { Text(tr("Préférences clés", "Key preferences")) },
                         minLines = 2,
                         maxLines = 3,
                         colors = fieldColors,
@@ -879,11 +926,11 @@ private fun UserProfileStyleCard(
                                 color = RuzuOnInk
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Enregistrement…", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Enregistrement…", "Saving…"), fontWeight = FontWeight.SemiBold)
                         } else {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Enregistrer le profil", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Enregistrer le profil", "Save profile"), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -932,11 +979,12 @@ private fun ArtifactItemCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val uiLocale = currentUiLocale()
     val icon = remember(artifact.mimeType, artifact.filename) {
         artifactIconFor(artifact.mimeType, artifact.filename)
     }
-    val sizeText = remember(artifact.sizeBytes) { formatFileSize(artifact.sizeBytes) }
-    val timeText = remember(artifact.createdAt) { formatRelativeTimestamp(artifact.createdAt) }
+    val sizeText = remember(artifact.sizeBytes, uiLocale) { formatFileSize(artifact.sizeBytes, uiLocale) }
+    val timeText = remember(artifact.createdAt, uiLocale) { formatRelativeTimestamp(artifact.createdAt, uiLocale) }
     val displayTitle = artifact.title.ifBlank { artifact.filename }
 
     Surface(
@@ -987,7 +1035,7 @@ private fun ArtifactItemCard(
                 IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                     Icon(
                         Icons.Rounded.DeleteOutline,
-                        contentDescription = "Supprimer le fichier",
+                        contentDescription = tr("Supprimer le fichier", "Delete file"),
                         tint = DotError,
                         modifier = Modifier.size(19.dp)
                     )
@@ -1012,7 +1060,7 @@ private fun ArtifactItemCard(
                         color = DotEmerald
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Téléchargement…", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("Téléchargement…", "Downloading…"), style = MaterialTheme.typography.labelMedium)
                 } else {
                     Icon(
                         Icons.Rounded.Share,
@@ -1021,7 +1069,7 @@ private fun ArtifactItemCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Ouvrir / Partager", fontWeight = FontWeight.SemiBold)
+                    Text(tr("Ouvrir / Partager", "Open / Share"), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1043,12 +1091,13 @@ private fun artifactIconFor(mimeType: String, filename: String): ImageVector {
     }
 }
 
-fun formatFileSize(bytes: Long): String {
+fun formatFileSize(bytes: Long, locale: Locale = Locale.getDefault()): String {
     if (bytes <= 0L) return ""
+    val numLoc = L10n.numberLocale(locale)
     return when {
-        bytes < 1024L -> "$bytes o"
-        bytes < 1024L * 1024L -> String.format(Locale.FRANCE, "%.1f Ko", bytes / 1024.0)
-        else -> String.format(Locale.FRANCE, "%.1f Mo", bytes / (1024.0 * 1024.0))
+        bytes < 1024L -> L10n.tr("$bytes o", "$bytes B", locale)
+        bytes < 1024L * 1024L -> String.format(numLoc, L10n.tr("%.1f Ko", "%.1f KB", locale), bytes / 1024.0)
+        else -> String.format(numLoc, L10n.tr("%.1f Mo", "%.1f MB", locale), bytes / (1024.0 * 1024.0))
     }
 }
 
@@ -1059,7 +1108,9 @@ private fun MemoryItemCard(
     onSaveEdit: (content: String, category: String) -> Unit,
     onDelete: () -> Unit
 ) {
-    val categoryLabel = MEMORY_CATEGORIES.firstOrNull { it.first == mem.category }?.second ?: "Fait"
+    val uiLocale = currentUiLocale()
+    val memCategories = remember(uiLocale) { memoryCategories(uiLocale) }
+    val categoryLabel = memCategories.firstOrNull { it.first == mem.category }?.second ?: tr("Fait", "Fact")
     var isEditing by remember(mem.id) { mutableStateOf(false) }
     var editDraft by remember(mem.id, mem.content) { mutableStateOf(mem.content) }
     var editCategory by remember(mem.id, mem.category) { mutableStateOf(mem.category) }
@@ -1097,7 +1148,7 @@ private fun MemoryItemCard(
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
-                                    text = "Épinglé",
+                                    text = tr("Épinglé", "Pinned"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DotAmber,
                                     fontWeight = FontWeight.SemiBold,
@@ -1118,7 +1169,7 @@ private fun MemoryItemCard(
                             )
                         }
                         Text(
-                            text = if (mem.source == "user") "Toi" else "Ruzu",
+                            text = if (mem.source == "user") tr("Toi", "You") else "Ruzu",
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted
                         )
@@ -1135,7 +1186,7 @@ private fun MemoryItemCard(
                     IconButton(onClick = onTogglePin, modifier = Modifier.size(34.dp)) {
                         Icon(
                             Icons.Rounded.PushPin,
-                            contentDescription = if (mem.pinned) "Désépingler" else "Épingler",
+                            contentDescription = if (mem.pinned) tr("Désépingler", "Unpin") else tr("Épingler", "Pin"),
                             tint = if (mem.pinned) DotAmber else DotTextMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1154,7 +1205,7 @@ private fun MemoryItemCard(
                     ) {
                         Icon(
                             if (isEditing) Icons.Rounded.Close else Icons.Rounded.Edit,
-                            contentDescription = if (isEditing) "Annuler" else "Modifier",
+                            contentDescription = if (isEditing) tr("Annuler", "Cancel") else tr("Modifier", "Edit"),
                             tint = DotTextMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1162,7 +1213,7 @@ private fun MemoryItemCard(
                     IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
-                            contentDescription = "Oublier",
+                            contentDescription = tr("Oublier", "Forget"),
                             tint = DotError,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1200,7 +1251,7 @@ private fun MemoryItemCard(
                             selectedContainerColor = RuzuPositiveTint,
                             selectedLabelColor = DotEmerald
                         )
-                        MEMORY_CATEGORIES.forEach { (key, label) ->
+                        memCategories.forEach { (key, label) ->
                             FilterChip(
                                 selected = editCategory == key,
                                 onClick = { editCategory = key },
@@ -1226,7 +1277,7 @@ private fun MemoryItemCard(
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Enregistrer", fontWeight = FontWeight.SemiBold)
+                        Text(tr("Enregistrer", "Save"), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1239,17 +1290,18 @@ private fun ActivityItemCard(
     entry: ActivityLogRecord,
     onJumpToThread: (String) -> Unit
 ) {
+    val uiLocale = currentUiLocale()
     val (statusLabel, statusBg, statusFg, icon) = when (entry.status) {
-        "approved" -> Quad("Validé Sentinel", RuzuPositiveTint, DotEmerald, Icons.Rounded.Shield)
-        "draft" -> Quad("Brouillon", RuzuPositiveTint, DotEmerald, Icons.Rounded.CheckCircle)
-        "denied" -> Quad("Refusé", RuzuAccentSoft, DotAmber, Icons.Rounded.Shield)
-        "blocked" -> Quad("Bloqué", RuzuAccentSoft, DotAmber, Icons.Rounded.Shield)
-        "error" -> Quad("Erreur", DotError.copy(alpha = 0.16f), DotError, Icons.Rounded.ErrorOutline)
-        else -> Quad("Exécuté", RuzuPositiveTint, DotEmerald, Icons.Rounded.AutoAwesome)
+        "approved" -> Quad(tr("Validé Sentinel", "Sentinel Approved"), RuzuPositiveTint, DotEmerald, Icons.Rounded.Shield)
+        "draft" -> Quad(tr("Brouillon", "Draft"), RuzuPositiveTint, DotEmerald, Icons.Rounded.CheckCircle)
+        "denied" -> Quad(tr("Refusé", "Denied"), RuzuAccentSoft, DotAmber, Icons.Rounded.Shield)
+        "blocked" -> Quad(tr("Bloqué", "Blocked"), RuzuAccentSoft, DotAmber, Icons.Rounded.Shield)
+        "error" -> Quad(tr("Erreur", "Error"), DotError.copy(alpha = 0.16f), DotError, Icons.Rounded.ErrorOutline)
+        else -> Quad(tr("Exécuté", "Completed"), RuzuPositiveTint, DotEmerald, Icons.Rounded.AutoAwesome)
     }
 
-    val timeLabel = remember(entry.createdAt) { formatRelativeTimestamp(entry.createdAt) }
-    val durationLabel = remember(entry.durationMs) { formatActivityDuration(entry.durationMs) }
+    val timeLabel = remember(entry.createdAt, uiLocale) { formatRelativeTimestamp(entry.createdAt, uiLocale) }
+    val durationLabel = remember(entry.durationMs, uiLocale) { formatActivityDuration(entry.durationMs, uiLocale) }
     val threadId = entry.threadId?.takeIf { it.isNotBlank() }
 
     Surface(
@@ -1353,7 +1405,7 @@ private fun ActivityItemCard(
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = "Voir le fil",
+                            text = tr("Voir le fil", "Open thread"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = DotEmerald
@@ -1371,25 +1423,28 @@ private fun ActivityItemCard(
     }
 }
 
-private fun formatActivityDuration(durationMs: Long?): String? {
+private fun formatActivityDuration(durationMs: Long?, locale: Locale = Locale.getDefault()): String? {
     if (durationMs == null || durationMs <= 0L) return null
     return if (durationMs < 1_000L) {
         "${durationMs} ms"
     } else {
-        String.format(Locale.FRANCE, "%.1f s", durationMs / 1000.0)
+        String.format(L10n.numberLocale(locale), "%.1f s", durationMs / 1000.0)
     }
 }
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
-private fun formatRelativeTimestamp(ts: Long): String {
+private fun formatRelativeTimestamp(ts: Long, locale: Locale = Locale.getDefault()): String {
     if (ts <= 0L) return ""
     val diffMs = (System.currentTimeMillis() - ts).coerceAtLeast(0L)
     val mins = diffMs / 60_000L
     return when {
-        mins < 1L -> "À l'instant"
-        mins < 60L -> "Il y a ${mins} min"
-        mins < 24L * 60L -> "Il y a ${mins / 60L} h"
-        else -> SimpleDateFormat("dd MMM · HH:mm", Locale.FRENCH).format(Date(ts))
+        mins < 1L -> L10n.tr("À l'instant", "Just now", locale)
+        mins < 60L -> L10n.tr("Il y a ${mins} min", "${mins} min ago", locale)
+        mins < 24L * 60L -> L10n.tr("Il y a ${mins / 60L} h", "${mins / 60L} h ago", locale)
+        else -> {
+            val pattern = if (L10n.isFr(locale)) "dd MMM · HH:mm" else "MMM d · HH:mm"
+            SimpleDateFormat(pattern, L10n.localeFor(locale)).format(Date(ts))
+        }
     }
 }

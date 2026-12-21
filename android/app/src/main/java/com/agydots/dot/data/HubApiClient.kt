@@ -1,5 +1,6 @@
 package com.agydots.dot.data
 
+import com.agydots.dot.ui.L10n
 import com.agydots.dot.vault.ActivateGpmResponse
 import com.agydots.dot.vault.BridgeMcpRequest
 import com.agydots.dot.vault.ConnectedSiteRecord
@@ -318,7 +319,12 @@ class HubApiClient {
                     }
                 }
             } else {
-                throw IOException("Impossible d'enregistrer les notifications ($primaryCode)")
+                throw IOException(
+                    L10n.tr(
+                        "Impossible d'enregistrer les notifications ($primaryCode)",
+                        "Unable to register notifications ($primaryCode)"
+                    )
+                )
             }
         }
     }
@@ -477,7 +483,7 @@ class HubApiClient {
                     val raw = response.body?.string().orEmpty()
                     throw IOException(extractError(response.code, raw))
                 }
-                val body = response.body ?: throw IOException("Fichier vide")
+                val body = response.body ?: throw IOException(L10n.tr("Fichier vide", "Empty file"))
                 targetFile.parentFile?.mkdirs()
                 body.byteStream().use { input ->
                     targetFile.outputStream().use { output ->
@@ -725,7 +731,7 @@ class HubApiClient {
                     val raw = response.body?.string().orEmpty()
                     throw IOException(extractError(response.code, raw))
                 }
-                val body = response.body ?: throw IOException("Fichier vide")
+                val body = response.body ?: throw IOException(L10n.tr("Fichier vide", "Empty file"))
                 targetFile.parentFile?.mkdirs()
                 body.byteStream().use { input ->
                     targetFile.outputStream().use { output ->
@@ -873,7 +879,12 @@ class HubApiClient {
     }
 
     private fun extractError(code: Int, raw: String): String {
-        if (code == 401) return "Authentification requise (vérifie le token dans Réglages)"
+        if (code == 401) {
+            return L10n.tr(
+                "Authentification requise (vérifie le jeton dans Paramètres)",
+                "Authentication required (check your access token in Settings)"
+            )
+        }
         val parsedMsg = runCatching {
             val obj = hubJson.parseToJsonElement(raw)
             if (obj is kotlinx.serialization.json.JsonObject) {
@@ -884,7 +895,7 @@ class HubApiClient {
         }.getOrNull()
         if (!parsedMsg.isNullOrBlank()) return parsedMsg
         val snippet = raw.take(160).trim()
-        return if (snippet.isNotEmpty()) snippet else "Erreur de connexion ($code)"
+        return if (snippet.isNotEmpty()) snippet else L10n.tr("Erreur de connexion ($code)", "Connection error ($code)")
     }
 
     companion object {

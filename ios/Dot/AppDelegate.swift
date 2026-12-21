@@ -84,17 +84,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     private func registerNotificationCategories(on center: UNUserNotificationCenter) {
         let approveSentinelAction = UNNotificationAction(
             identifier: RuzuNotificationAction.approveSentinel,
-            title: "Autoriser",
+            title: tr("Autoriser", "Approve"),
             options: [.authenticationRequired]
         )
         let denySentinelAction = UNNotificationAction(
             identifier: RuzuNotificationAction.denySentinel,
-            title: "Refuser",
+            title: tr("Refuser", "Deny"),
             options: [.destructive, .authenticationRequired]
         )
         let openApprovalAction = UNNotificationAction(
             identifier: RuzuNotificationAction.openApproval,
-            title: "Voir",
+            title: tr("Voir", "View"),
             options: [.foreground]
         )
         let sentinelCategory = UNNotificationCategory(
@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
         let openBrowserAction = UNNotificationAction(
             identifier: RuzuNotificationAction.openBrowser,
-            title: "Prendre la main",
+            title: tr("Prendre la main", "Take control"),
             options: [.foreground]
         )
         let takeoverCategory = UNNotificationCategory(
@@ -123,19 +123,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         )
         let snooze1hAction = UNNotificationAction(
             identifier: RuzuNotificationAction.snooze1h,
-            title: "+1 h",
+            title: tr("+1 h", "+1 hr"),
             options: []
         )
         let quickReplyAction = UNTextInputNotificationAction(
             identifier: RuzuNotificationAction.quickReply,
-            title: "Répondre",
+            title: tr("Répondre", "Reply"),
             options: [],
-            textInputButtonTitle: "Envoyer",
-            textInputPlaceholder: "Réponse rapide à Ruzu…"
+            textInputButtonTitle: tr("Envoyer", "Send"),
+            textInputPlaceholder: tr("Réponse rapide à Ruzu…", "Quick reply to Ruzu…")
         )
         let openThreadAction = UNNotificationAction(
             identifier: RuzuNotificationAction.openThread,
-            title: "Ouvrir le fil",
+            title: tr("Ouvrir le fil", "Open thread"),
             options: [.foreground]
         )
         let watcherCategory = UNNotificationCategory(

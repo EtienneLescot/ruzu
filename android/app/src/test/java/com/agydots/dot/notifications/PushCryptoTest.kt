@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Locale
 
 class PushCryptoTest {
 
@@ -112,15 +113,27 @@ class PushCryptoTest {
         )
         assertEquals(
             "Ouvrir la validation",
-            DotNotifications.actionLabelForDeepLink("ruzu://approval/a1")
+            DotNotifications.actionLabelForDeepLink("ruzu://approval/a1", locale = Locale.FRENCH)
+        )
+        assertEquals(
+            "Open approval",
+            DotNotifications.actionLabelForDeepLink("ruzu://approval/a1", locale = Locale.ENGLISH)
         )
         assertEquals(
             "Ouvrir le navigateur",
-            DotNotifications.actionLabelForDeepLink("ruzu://browser")
+            DotNotifications.actionLabelForDeepLink("ruzu://browser", locale = Locale.FRENCH)
+        )
+        assertEquals(
+            "Open browser",
+            DotNotifications.actionLabelForDeepLink("ruzu://browser", locale = Locale.ENGLISH)
         )
         assertEquals(
             "Voir le fil",
-            DotNotifications.actionLabelForDeepLink("ruzu://thread/main")
+            DotNotifications.actionLabelForDeepLink("ruzu://thread/main", locale = Locale.FRENCH)
+        )
+        assertEquals(
+            "View thread",
+            DotNotifications.actionLabelForDeepLink("ruzu://thread/main", locale = Locale.ENGLISH)
         )
     }
 }

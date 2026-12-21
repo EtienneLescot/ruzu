@@ -382,7 +382,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 if (!isAppInForeground && event.message.takeoverRequested) {
                     DotNotifications.showAlert(
                         context = getApplication(),
-                        title = "Ruzu attend ton action",
+                        title = L10n.tr("Ruzu attend ton action", "Ruzu is waiting for you"),
                         body = event.message.text,
                         openBrowser = true,
                         channel = "sentinel",
@@ -432,7 +432,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     val isWatcher = event.routine?.kind == "watcher" || event.routine?.notifyOnlyIfRelevant == true
                     DotNotifications.showAlert(
                         context = getApplication(),
-                        title = "Routine ${event.routine?.name ?: "Ruzu"} terminée",
+                        title = L10n.tr(
+                            "Routine ${event.routine?.name ?: "Ruzu"} terminée",
+                            "Routine ${event.routine?.name ?: "Ruzu"} finished"
+                        ),
                         body = event.message.text,
                         openBrowser = event.message.takeoverRequested,
                         channel = if (isWatcher) "watchers" else "routines",
@@ -468,16 +471,28 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!isAppInForeground) {
                     val title = when (event.approval.kind) {
-                        "signup" -> "Ruzu · Créer un compte sur ${event.approval.domain}"
-                        "otp" -> "Ruzu · Code de vérification (${event.approval.domain})"
-                        "push" -> "Ruzu · Validation (${event.approval.domain})"
-                        "choice" -> "Ruzu · ${event.approval.title ?: "Ton choix est requis"}"
-                        else -> "Ruzu · Connexion à ${event.approval.domain}"
+                        "signup" -> L10n.tr(
+                            "Ruzu · Créer un compte sur ${event.approval.domain}",
+                            "Ruzu · Create an account on ${event.approval.domain}"
+                        )
+                        "otp" -> L10n.tr(
+                            "Ruzu · Code de vérification (${event.approval.domain})",
+                            "Ruzu · Verification code (${event.approval.domain})"
+                        )
+                        "push" -> L10n.tr(
+                            "Ruzu · Validation (${event.approval.domain})",
+                            "Ruzu · Approval (${event.approval.domain})"
+                        )
+                        "choice" -> "Ruzu · ${event.approval.title ?: L10n.tr("Ton choix est requis", "Your choice is needed")}"
+                        else -> L10n.tr(
+                            "Ruzu · Connexion à ${event.approval.domain}",
+                            "Ruzu · Sign in to ${event.approval.domain}"
+                        )
                     }
                     DotNotifications.showAlert(
                         context = getApplication(),
                         title = title,
-                        body = event.approval.reason.ifBlank { "Action demandée" },
+                        body = event.approval.reason.ifBlank { L10n.tr("Action demandée", "Action requested") },
                         openBrowser = false,
                         channel = "sentinel",
                         deepLink = "ruzu://approval/${event.approval.id}",
@@ -660,11 +675,21 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (_uiState.value.config.isDemoMode) {
             _uiState.update {
-                it.copy(extensionStatusMessage = "OAuth 2.1 MCP disponible dès que tu connectes ta VM Ruzu.")
+                it.copy(
+                    extensionStatusMessage = L10n.tr(
+                        "La connexion OAuth sera disponible dès que tu connecteras ton serveur privé Ruzu.",
+                        "OAuth sign-in is available once you connect your private Ruzu server."
+                    )
+                )
             }
             return
         }
-        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = "Découverte OAuth 2.1…") }
+        _uiState.update {
+            it.copy(
+                isBusyConnector = true,
+                extensionStatusMessage = L10n.tr("Préparation de la connexion sécurisée…", "Preparing secure sign-in…")
+            )
+        }
         viewModelScope.launch {
             runCatching {
                 apiClient.startMcpOAuth(
@@ -680,14 +705,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = resp.error ?: "URL OAuth MCP indisponible."
+                            extensionStatusMessage = resp.error
+                                ?: L10n.tr("URL d'autorisation indisponible.", "Authorization URL unavailable.")
                         )
                     }
                 } else {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = "Autorisation ${resp.displayName} ouverte…",
+                            extensionStatusMessage = L10n.tr(
+                                "Autorisation ${resp.displayName} ouverte…",
+                                "Opened ${resp.displayName} authorization…"
+                            ),
                             pendingOAuthLaunchUrl = resp.authorizeUrl
                         )
                     }
@@ -697,7 +726,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isBusyConnector = false,
-                        extensionStatusMessage = err.message ?: "Ce serveur MCP nécessite peut-être une clé API."
+                        extensionStatusMessage = err.message
+                            ?: L10n.tr("Cette application nécessite peut-être une clé API.", "This app may require an API key.")
                     )
                 }
             }
@@ -706,7 +736,15 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun bridgeEngineMcp(engineId: String, mcpName: String) {
         if (!canCallLiveHub()) return
-        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = "Partage de $mcpName vers tous les agents…") }
+        _uiState.update {
+            it.copy(
+                isBusyConnector = true,
+                extensionStatusMessage = L10n.tr(
+                    "Partage de $mcpName vers toutes tes IA…",
+                    "Sharing $mcpName across all your AIs…"
+                )
+            )
+        }
         viewModelScope.launch {
             runCatching { apiClient.bridgeEngineMcp(engineId, mcpName) }
                 .onSuccess { resp ->
@@ -714,7 +752,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isBusyConnector = false,
                             gatewayOverview = resp.overview ?: it.gatewayOverview,
-                            extensionStatusMessage = "$mcpName partagé sur tous tes moteurs ACP."
+                            extensionStatusMessage = L10n.tr(
+                                "$mcpName partagé sur toutes tes IA.",
+                                "$mcpName shared across all your AIs."
+                            )
                         )
                     }
                     refreshConnectors()
@@ -723,7 +764,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = err.message ?: "Impossible de partager $mcpName."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Impossible de partager $mcpName.", "Unable to share $mcpName.")
                         )
                     }
                 }
@@ -740,7 +782,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isBusyConnector = false,
                             gatewayOverview = resp.overview ?: it.gatewayOverview,
-                            extensionStatusMessage = "Connecteur partagé retiré."
+                            extensionStatusMessage = L10n.tr("Outil partagé retiré.", "Shared tool removed.")
                         )
                     }
                 }
@@ -748,7 +790,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = err.message ?: "Impossible de retirer le connecteur."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Impossible de retirer cet outil.", "Unable to remove this tool.")
                         )
                     }
                 }
@@ -770,7 +813,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 state.copy(
                     connectors = updated,
-                    extensionStatusMessage = "Google Workspace connecté (mode démo)."
+                    extensionStatusMessage = L10n.tr(
+                        "Google Workspace connecté (mode démo).",
+                        "Google Workspace connected (demo mode)."
+                    )
                 )
             }
             return
@@ -783,7 +829,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 isBusyConnector = false,
-                                extensionStatusMessage = "URL OAuth indisponible."
+                                extensionStatusMessage = L10n.tr("URL d'autorisation indisponible.", "Authorization URL unavailable.")
                             )
                         }
                     } else {
@@ -800,7 +846,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = err.message ?: "Impossible de démarrer la connexion Google."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Impossible de démarrer la connexion Google.", "Unable to start Google sign-in.")
                         )
                     }
                 }
@@ -829,7 +876,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         provider: String = "google"
     ) {
         val isMcp = provider.equals("mcp", ignoreCase = true)
-        val serviceLabel = if (isMcp) "Connecteur MCP" else "Google Workspace"
+        val serviceLabel = if (isMcp) L10n.tr("Application", "App") else "Google Workspace"
 
         if (status == "error" || oauthError.isNotEmpty()) {
             _uiState.update {
@@ -838,7 +885,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
                     settingsInitialTab = 1,
-                    extensionStatusMessage = "Connexion $serviceLabel annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
+                    extensionStatusMessage = L10n.tr(
+                        "Connexion $serviceLabel annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}.",
+                        "$serviceLabel sign-in cancelled${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
+                    )
                 )
             }
             return
@@ -852,9 +902,15 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isSettingsOpen = true,
                     settingsInitialTab = 1,
                     extensionStatusMessage = if (isMcp) {
-                        "Connecteur MCP connecté et partagé sur tous tes moteurs ACP."
+                        L10n.tr(
+                            "Application connectée et partagée avec toutes tes IA.",
+                            "App connected and shared across all your AIs."
+                        )
                     } else {
-                        "Google Workspace connecté directement sur ta VM."
+                        L10n.tr(
+                            "Google Workspace connecté sur ton serveur privé.",
+                            "Google Workspace connected on your private server."
+                        )
                     }
                 )
             }
@@ -869,7 +925,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
                     settingsInitialTab = 1,
-                    extensionStatusMessage = "Finalisation sécurisée sur ta VM…"
+                    extensionStatusMessage = L10n.tr(
+                        "Finalisation sécurisée sur ton serveur privé…",
+                        "Finishing secure setup on your private server…"
+                    )
                 )
             }
             viewModelScope.launch {
@@ -886,9 +945,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                 isBusyConnector = false,
                                 connectors = resp.connectors.ifEmpty { it.connectors },
                                 extensionStatusMessage = if (isMcp) {
-                                    "${resp.connector?.displayName ?: "Serveur MCP"} connecté · partagé sur tous les agents ACP."
+                                    val name = resp.connector?.displayName ?: L10n.tr("Application", "App")
+                                    L10n.tr(
+                                        "$name connecté · partagé avec toutes tes IA.",
+                                        "$name connected · shared across all your AIs."
+                                    )
                                 } else {
-                                    "Google Workspace connecté · jetons chiffrés sur ta VM."
+                                    L10n.tr(
+                                        "Google Workspace connecté · accès chiffrés sur ton serveur privé.",
+                                        "Google Workspace connected · tokens encrypted on your private server."
+                                    )
                                 }
                             )
                         }
@@ -898,7 +964,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 isBusyConnector = false,
-                                extensionStatusMessage = err.message ?: "Échec de l'échange OAuth."
+                                extensionStatusMessage = err.message
+                                    ?: L10n.tr("Échec de l'échange OAuth.", "OAuth sign-in failed.")
                             )
                         }
                     }
@@ -921,7 +988,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 state.copy(
                     connectors = updated,
-                    extensionStatusMessage = "Boîte ${request.email.trim()} connectée (mode démo)."
+                    extensionStatusMessage = L10n.tr(
+                        "Boîte ${request.email.trim()} connectée (mode démo).",
+                        "Mailbox ${request.email.trim()} connected (demo mode)."
+                    )
                 )
             }
             return
@@ -929,7 +999,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isBusyConnector = true,
-                extensionStatusMessage = "Vérification IMAP/SMTP sur ta VM…"
+                extensionStatusMessage = L10n.tr(
+                    "Vérification IMAP/SMTP sur ton serveur privé…",
+                    "Verifying IMAP/SMTP on your private server…"
+                )
             )
         }
         viewModelScope.launch {
@@ -939,7 +1012,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isBusyConnector = false,
                             connectors = resp.connectors.ifEmpty { it.connectors },
-                            extensionStatusMessage = "Boîte email connectée et chiffrée sur ta VM."
+                            extensionStatusMessage = L10n.tr(
+                                "Boîte email connectée et chiffrée sur ton serveur privé.",
+                                "Mailbox connected and encrypted on your private server."
+                            )
                         )
                     }
                 }
@@ -947,7 +1023,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = err.message ?: "Connexion IMAP/SMTP refusée."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Connexion IMAP/SMTP refusée.", "IMAP/SMTP connection refused.")
                         )
                     }
                 }
@@ -982,7 +1059,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(extensionStatusMessage = err.message ?: "Mise à jour impossible.")
+                        it.copy(
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Mise à jour impossible.", "Unable to update.")
+                        )
                     }
                 }
         }
@@ -1008,7 +1088,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 id = "mcp_${slug}_${now % 1000}",
                 kind = "remote_mcp",
                 displayName = cleanName,
-                description = "Serveur MCP distant connecté en mode démo.",
+                description = L10n.tr(
+                    "Application distante connectée en mode démo.",
+                    "Remote app connected in demo mode."
+                ),
                 connected = true,
                 enabled = true,
                 autonomy = request.autonomy,
@@ -1022,7 +1105,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 state.copy(
                     connectors = state.connectors + added,
-                    extensionStatusMessage = "Serveur MCP « $cleanName » connecté · ${demoTools.size} outils découverts (démo)."
+                    extensionStatusMessage = L10n.tr(
+                        "« $cleanName » connecté · ${demoTools.size} outils découverts (démo).",
+                        "\"$cleanName\" connected · ${demoTools.size} tools discovered (demo)."
+                    )
                 )
             }
             return
@@ -1031,7 +1117,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isBusyConnector = true,
-                extensionStatusMessage = "Connexion au serveur MCP « $cleanName »…"
+                extensionStatusMessage = L10n.tr(
+                    "Connexion à « $cleanName »…",
+                    "Connecting to \"$cleanName\"…"
+                )
             )
         }
         viewModelScope.launch {
@@ -1042,7 +1131,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isBusyConnector = false,
                             connectors = resp.connectors.ifEmpty { it.connectors },
-                            extensionStatusMessage = "Serveur MCP « $cleanName » connecté ($count outils)."
+                            extensionStatusMessage = L10n.tr(
+                                "« $cleanName » connecté ($count outils).",
+                                "\"$cleanName\" connected ($count tools)."
+                            )
                         )
                     }
                 }
@@ -1050,7 +1142,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = err.message ?: "Impossible de connecter le serveur MCP."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Impossible de connecter cette application.", "Unable to connect this app.")
                         )
                     }
                 }
@@ -1066,12 +1159,20 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     connectors = state.connectors.map { c ->
                         if (c.id == id) c.copy(updatedAt = now) else c
                     },
-                    extensionStatusMessage = "Outils de « ${target?.displayName ?: id} » actualisés (démo)."
+                    extensionStatusMessage = L10n.tr(
+                        "Outils de « ${target?.displayName ?: id} » actualisés (démo).",
+                        "Tools for \"${target?.displayName ?: id}\" refreshed (demo)."
+                    )
                 )
             }
             return
         }
-        _uiState.update { it.copy(isBusyConnector = true, extensionStatusMessage = "Actualisation des outils MCP…") }
+        _uiState.update {
+            it.copy(
+                isBusyConnector = true,
+                extensionStatusMessage = L10n.tr("Actualisation des outils…", "Refreshing tools…")
+            )
+        }
         viewModelScope.launch {
             runCatching { apiClient.refreshRemoteMcpConnector(id) }
                 .onSuccess { resp ->
@@ -1080,7 +1181,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isBusyConnector = false,
                             connectors = resp.connectors.ifEmpty { it.connectors },
-                            extensionStatusMessage = "Outils MCP actualisés ($count outils découverts)."
+                            extensionStatusMessage = L10n.tr(
+                                "Outils actualisés ($count outils découverts).",
+                                "Tools refreshed ($count tools found)."
+                            )
                         )
                     }
                 }
@@ -1088,7 +1192,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyConnector = false,
-                            extensionStatusMessage = err.message ?: "Actualisation MCP impossible."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Actualisation impossible.", "Unable to refresh tools.")
                         )
                     }
                 }
@@ -1114,7 +1219,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 state.copy(
                     connectors = updated,
-                    extensionStatusMessage = "Connecteur déconnecté (démo)."
+                    extensionStatusMessage = L10n.tr("Service déconnecté (démo).", "Service disconnected (demo).")
                 )
             }
             return
@@ -1125,13 +1230,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             connectors = resp.connectors.ifEmpty { it.connectors },
-                            extensionStatusMessage = "Connecteur déconnecté et jetons purgés."
+                            extensionStatusMessage = L10n.tr(
+                                "Service déconnecté et accès supprimés.",
+                                "Service disconnected and tokens cleared."
+                            )
                         )
                     }
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(extensionStatusMessage = err.message ?: "Déconnexion impossible.")
+                        it.copy(
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Déconnexion impossible.", "Unable to disconnect.")
+                        )
                     }
                 }
         }
@@ -1163,7 +1274,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { apiClient.startAgentSiteConnection(domain, url) }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(errorMessage = err.message ?: "Impossible de démarrer la connexion.")
+                        it.copy(
+                            errorMessage = err.message
+                                ?: L10n.tr("Impossible de démarrer la connexion.", "Unable to start sign-in.")
+                        )
                     }
                 }
         }
@@ -1183,25 +1297,43 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             val isSentinel = approval.domain == "sentinel" || !approval.previewFields.isNullOrEmpty()
             val now = System.currentTimeMillis()
             val replyText = when {
-                isSentinel && choiceId == "draft" ->
-                    "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé."
-                isSentinel && choiceId == "approve_session" ->
-                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »*. Sentinel est autorisé pour cette tâche pendant **30 minutes**."
-                isSentinel ->
-                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel."
-                else ->
-                    "C'est fait (démo) : méthode **« $chosenLabel »** sélectionnée pour **${approval.domain}**. Sur ta propre VM Ruzu, je finalise ensuite la connexion et la 2FA automatiquement en arrière-plan."
+                isSentinel && choiceId == "draft" -> L10n.tr(
+                    "Brouillon enregistré (démo) dans Gmail pour **alex@exemple.fr** · *« Point projet de demain »*. Aucun email n'a été envoyé.",
+                    "Draft saved (demo) in Gmail for **alex@example.com** · *\"Tomorrow's project sync\"*. No email was sent."
+                )
+                isSentinel && choiceId == "approve_session" -> L10n.tr(
+                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »*. Sentinel est autorisé pour cette tâche pendant **30 minutes**.",
+                    "Email sent (demo) to **alex@example.com** · *\"Tomorrow's project sync\"*. Sentinel is approved for this task for **30 minutes**."
+                )
+                isSentinel -> L10n.tr(
+                    "Email envoyé (démo) à **alex@exemple.fr** · *« Point projet de demain »* après validation Sentinel.",
+                    "Email sent (demo) to **alex@example.com** · *\"Tomorrow's project sync\"* after Sentinel approval."
+                )
+                else -> L10n.tr(
+                    "C'est fait (démo) : méthode **« $chosenLabel »** sélectionnée pour **${approval.domain}**. Sur ton serveur privé Ruzu, je finalise ensuite la connexion et la 2FA automatiquement en arrière-plan.",
+                    "Done (demo): selected **\"$chosenLabel\"** for **${approval.domain}**. On your private Ruzu server, I then complete sign-in and 2FA automatically in the background."
+                )
             }
             val demoAct = if (isSentinel) {
                 ActivityLogRecord(
                     id = now,
                     category = "sentinel",
                     toolName = "gmail_send",
-                    title = if (choiceId == "draft") "Enregistré en brouillon Gmail" else "Email envoyé via Gmail",
-                    detail = if (choiceId == "approve_session") {
-                        "alex@exemple.fr · Autorisé pour cette tâche (30 min)"
+                    title = if (choiceId == "draft") {
+                        L10n.tr("Enregistré en brouillon Gmail", "Saved as Gmail draft")
                     } else {
-                        "alex@exemple.fr · Point projet de demain"
+                        L10n.tr("Email envoyé via Gmail", "Email sent via Gmail")
+                    },
+                    detail = if (choiceId == "approve_session") {
+                        L10n.tr(
+                            "alex@exemple.fr · Autorisé pour cette tâche (30 min)",
+                            "alex@example.com · Approved for this task (30 min)"
+                        )
+                    } else {
+                        L10n.tr(
+                            "alex@exemple.fr · Point projet de demain",
+                            "alex@example.com · Tomorrow's project sync"
+                        )
                     },
                     status = if (choiceId == "draft") "draft" else "approved",
                     createdAt = now
@@ -1264,7 +1396,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isFulfillingApproval = false,
-                            approvalFeedbackMessage = err.message ?: "Impossible d'envoyer ton choix."
+                            approvalFeedbackMessage = err.message
+                                ?: L10n.tr("Impossible d'envoyer ton choix.", "Unable to send your choice.")
                         )
                     }
                 }
@@ -1293,7 +1426,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isFulfillingApproval = false,
-                            approvalFeedbackMessage = err.message ?: "Impossible de confirmer la validation."
+                            approvalFeedbackMessage = err.message
+                                ?: L10n.tr("Impossible de confirmer la validation.", "Unable to confirm approval.")
                         )
                     }
                 }
@@ -1305,7 +1439,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 state.copy(
                     connectedSites = state.connectedSites.filterNot { it.domain == domain },
-                    extensionStatusMessage = "$domain déconnecté (démo)."
+                    extensionStatusMessage = L10n.tr("$domain déconnecté (démo).", "$domain disconnected (demo).")
                 )
             }
             return
@@ -1359,7 +1493,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isConnectingGoogle = false,
-                            extensionStatusMessage = err.message ?: "Impossible d'activer Google Password Manager."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr(
+                                    "Impossible d'activer Google Password Manager.",
+                                    "Unable to enable Google Password Manager."
+                                )
                         )
                     }
                 }
@@ -1379,7 +1517,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isConnectingGoogle = true,
-                extensionStatusMessage = "Connexion à Google en cours…"
+                extensionStatusMessage = L10n.tr("Connexion à Google en cours…", "Signing in to Google…")
             )
         }
         viewModelScope.launch {
@@ -1416,7 +1554,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isConnectingGoogle = false,
                         isGoogleSignInFlow = false,
-                        extensionStatusMessage = err.message ?: "Impossible de se connecter à Google pour le moment."
+                        extensionStatusMessage = err.message
+                            ?: L10n.tr(
+                                "Impossible de se connecter à Google pour le moment.",
+                                "Unable to sign in to Google right now."
+                            )
                     )
                 }
             }
@@ -1467,7 +1609,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             extensionStatusMessage = err.message
-                                ?: "Aucun onglet web ouvert."
+                                ?: L10n.tr("Aucun onglet web ouvert.", "No web tab is currently open.")
                         )
                     }
                 }
@@ -1523,7 +1665,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isFulfillingApproval = false,
-                        approvalFeedbackMessage = err.message ?: "Impossible de transférer la session."
+                        approvalFeedbackMessage = err.message
+                            ?: L10n.tr("Impossible de transférer la session.", "Unable to transfer the session.")
                     )
                 }
             }
@@ -1606,7 +1749,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(
                                 isFulfillingApproval = false,
                                 approvalFeedbackMessage = outcome.error
-                                    ?: "Aucun mot de passe trouvé dans Google Password Manager pour ${approval.domain}. Utilise le formulaire natif ci-dessous."
+                                    ?: L10n.tr(
+                                        "Aucun mot de passe trouvé dans Google Password Manager pour ${approval.domain}. Utilise le formulaire ci-dessous.",
+                                        "No password found in Google Password Manager for ${approval.domain}. Use the form below instead."
+                                    )
                             )
                         }
                     }
@@ -1650,7 +1796,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isFulfillingApproval = false,
-                        approvalFeedbackMessage = err.message ?: "Échec de la connexion"
+                        approvalFeedbackMessage = err.message ?: L10n.tr("Échec de la connexion", "Sign-in failed")
                     )
                 }
             }
@@ -1683,7 +1829,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isFulfillingApproval = false,
-                        approvalFeedbackMessage = err.message ?: "Échec de validation du code"
+                        approvalFeedbackMessage = err.message
+                            ?: L10n.tr("Échec de validation du code", "Code verification failed")
                     )
                 }
             }
@@ -1737,7 +1884,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         activeVaultApproval = resp.nextApproval ?: currentApproval,
                         approvalStep = fallbackStep,
-                        approvalFeedbackMessage = resp.error ?: resp.promptHint ?: "Identifiants refusés par le site.",
+                        approvalFeedbackMessage = resp.error ?: resp.promptHint
+                            ?: L10n.tr("Identifiants refusés par le site.", "Credentials rejected by the site."),
                         isFulfillingApproval = false
                     )
                 }
@@ -1817,7 +1965,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            runCatching { apiClient.rejectVaultApproval(approval.id, "Reprise manuelle dans le navigateur") }
+            runCatching {
+                apiClient.rejectVaultApproval(
+                    approval.id,
+                    L10n.tr("Reprise manuelle dans le navigateur", "Manual takeover in browser")
+                )
+            }
         }
     }
 
@@ -1996,7 +2149,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     CrossThreadSearchHit(
                         messageId = msg.id,
                         threadId = tid,
-                        threadTitle = titleById[tid] ?: "Fil principal",
+                        threadTitle = titleById[tid] ?: L10n.tr("Fil principal", "Main thread"),
                         role = msg.role,
                         snippet = snippet,
                         createdAt = msg.createdAt
@@ -2134,11 +2287,21 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         threadId = newId,
                         role = "assistant",
                         text = buildString {
-                            append("Objectif **« $cleanTitle »** créé (mode démo).")
+                            append(
+                                L10n.tr(
+                                    "Objectif **« $cleanTitle »** créé (mode démo).",
+                                    "Goal **\"$cleanTitle\"** created (demo mode)."
+                                )
+                            )
                             if (cleanGoal.isNotEmpty()) {
-                                append("\n\nBrief retenu : *$cleanGoal*")
+                                append(L10n.tr("\n\nBrief retenu : *$cleanGoal*", "\n\nSaved brief: *$cleanGoal*"))
                             }
-                            append("\n\nDis-moi par quoi tu veux commencer ou active une veille proactive dédiée.")
+                            append(
+                                L10n.tr(
+                                    "\n\nDis-moi par quoi tu veux commencer ou active une veille proactive dédiée.",
+                                    "\n\nTell me where you'd like to start, or turn on a dedicated proactive watcher."
+                                )
+                            )
                         },
                         createdAt = now
                     )
@@ -2192,7 +2355,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     refreshHealthAndMessages()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Impossible de créer le fil.") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = err.message ?: L10n.tr("Impossible de créer le fil.", "Unable to create thread.")
+                        )
+                    }
                 }
         }
     }
@@ -2306,7 +2473,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             runCatching {
-                apiClient.sendMessage(text.ifEmpty { "(Image envoyée)" }, images, threadId = threadId)
+                apiClient.sendMessage(
+                    text.ifEmpty { L10n.tr("(Image envoyée)", "(Image sent)") },
+                    images,
+                    threadId = threadId
+                )
             }.onSuccess { resp ->
                 if (_uiState.value.activeThreadId == threadId) {
                     val shouldAutoRead = _uiState.value.autoReadAloud &&
@@ -2343,7 +2514,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isSending = false,
-                        errorMessage = err.message ?: "Impossible d'envoyer le message"
+                        errorMessage = err.message
+                            ?: L10n.tr("Impossible d'envoyer le message", "Unable to send message")
                     )
                 }
             }
@@ -2399,7 +2571,14 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             if (attachment != null) {
                 _uiState.update { it.copy(pendingImages = it.pendingImages + attachment) }
             } else {
-                _uiState.update { it.copy(errorMessage = "Impossible de lire l'image sélectionnée") }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = L10n.tr(
+                            "Impossible de lire l'image sélectionnée",
+                            "Unable to read the selected image"
+                        )
+                    )
+                }
             }
         }
     }
@@ -2413,7 +2592,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun setLiveBrowserOpen(open: Boolean) {
         if (open && _uiState.value.config.isDemoMode) {
             _uiState.update {
-                it.copy(errorMessage = "Le navigateur en direct fonctionne avec ta propre VM Ruzu. Appuie sur « Connecter ma VM → » pour l'activer.")
+                it.copy(
+                    errorMessage = L10n.tr(
+                        "Le navigateur en direct fonctionne avec ton serveur privé Ruzu. Appuie sur « Connecter mon serveur → » pour l'activer.",
+                        "Live browser works with your private Ruzu server. Tap \"Connect my server →\" to enable it."
+                    )
+                )
             }
             return
         }
@@ -2503,12 +2687,20 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 val withoutOld = state.externalChannels.filterNot { it.kind == "telegram" }
                 state.copy(
                     externalChannels = listOf(updatedChannel) + withoutOld,
-                    extensionStatusMessage = "Bot Telegram connecté (démo) · envoie /pair $code au bot."
+                    extensionStatusMessage = L10n.tr(
+                        "Bot Telegram connecté (démo) · envoie /pair $code au bot.",
+                        "Telegram bot connected (demo) · send /pair $code to the bot."
+                    )
                 )
             }
             return
         }
-        _uiState.update { it.copy(isBusyChannel = true, extensionStatusMessage = "Vérification du bot Telegram…") }
+        _uiState.update {
+            it.copy(
+                isBusyChannel = true,
+                extensionStatusMessage = L10n.tr("Vérification du bot Telegram…", "Checking Telegram bot…")
+            )
+        }
         viewModelScope.launch {
             runCatching {
                 apiClient.setupTelegramChannel(
@@ -2520,7 +2712,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }.onSuccess { resp ->
-                val codeMsg = resp.pairingCode?.takeIf { it.isNotBlank() }?.let { " · Code : $it" }.orEmpty()
+                val codeMsg = resp.pairingCode?.takeIf { it.isNotBlank() }
+                    ?.let { L10n.tr(" · Code : $it", " · Code: $it") }
+                    .orEmpty()
                 _uiState.update { state ->
                     val nextList = when {
                         resp.channels.isNotEmpty() -> resp.channels
@@ -2530,14 +2724,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         isBusyChannel = false,
                         externalChannels = nextList,
-                        extensionStatusMessage = "Bot Telegram configuré$codeMsg"
+                        extensionStatusMessage = L10n.tr(
+                            "Bot Telegram configuré$codeMsg",
+                            "Telegram bot configured$codeMsg"
+                        )
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isBusyChannel = false,
-                        extensionStatusMessage = err.message ?: "Impossible de connecter le bot Telegram."
+                        extensionStatusMessage = err.message
+                            ?: L10n.tr("Impossible de connecter le bot Telegram.", "Unable to connect Telegram bot.")
                     )
                 }
             }
@@ -2559,7 +2757,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         } else ch
                     },
-                    extensionStatusMessage = "Nouveau code d'appairage Telegram généré : $code (démo)."
+                    extensionStatusMessage = L10n.tr(
+                        "Nouveau code d'appairage Telegram généré : $code (démo).",
+                        "New Telegram pairing code generated: $code (demo)."
+                    )
                 )
             }
             return
@@ -2582,7 +2783,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             isBusyChannel = false,
                             externalChannels = nextList,
-                            extensionStatusMessage = if (code.isNotBlank()) "Nouveau code Zero-Trust : $code" else "Code régénéré."
+                            extensionStatusMessage = if (code.isNotBlank()) {
+                                L10n.tr("Nouveau code d'appairage : $code", "New pairing code: $code")
+                            } else {
+                                L10n.tr("Code régénéré.", "Code regenerated.")
+                            }
                         )
                     }
                 }
@@ -2590,7 +2795,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyChannel = false,
-                            extensionStatusMessage = err.message ?: "Impossible de régénérer le code Telegram."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Impossible de régénérer le code Telegram.", "Unable to regenerate Telegram code.")
                         )
                     }
                 }
@@ -2630,13 +2836,21 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     externalChannels = state.externalChannels + created,
                     lastCreatedWebhookSecret = generatedSecret,
-                    extensionStatusMessage = "Pont « $cleanName » ajouté avec signature HMAC-SHA256 (démo)."
+                    extensionStatusMessage = L10n.tr(
+                        "Pont « $cleanName » ajouté avec signature sécurisée (démo).",
+                        "Bridge \"$cleanName\" added with signed webhooks (demo)."
+                    )
                 )
             }
             return
         }
 
-        _uiState.update { it.copy(isBusyChannel = true, extensionStatusMessage = "Configuration du webhook…") }
+        _uiState.update {
+            it.copy(
+                isBusyChannel = true,
+                extensionStatusMessage = L10n.tr("Configuration du webhook…", "Setting up webhook…")
+            )
+        }
         viewModelScope.launch {
             runCatching {
                 apiClient.setupWebhookChannel(
@@ -2659,14 +2873,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         isBusyChannel = false,
                         externalChannels = nextList,
                         lastCreatedWebhookSecret = resp.signingSecret?.takeIf { it.isNotBlank() },
-                        extensionStatusMessage = "Pont « $cleanName » connecté · signature HMAC activée."
+                        extensionStatusMessage = L10n.tr(
+                            "Pont « $cleanName » connecté · signature sécurisée activée.",
+                            "Bridge \"$cleanName\" connected · signed webhooks enabled."
+                        )
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isBusyChannel = false,
-                        extensionStatusMessage = err.message ?: "Impossible d'ajouter le webhook."
+                        extensionStatusMessage = err.message
+                            ?: L10n.tr("Impossible d'ajouter le webhook.", "Unable to add webhook.")
                     )
                 }
             }
@@ -2716,7 +2934,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(externalChannels = nextList)
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(extensionStatusMessage = err.message ?: "Mise à jour du canal impossible.") }
+                _uiState.update {
+                    it.copy(
+                        extensionStatusMessage = err.message
+                            ?: L10n.tr("Mise à jour du canal impossible.", "Unable to update channel.")
+                    )
+                }
             }
         }
     }
@@ -2726,7 +2949,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 state.copy(
                     externalChannels = state.externalChannels.filterNot { it.id == id },
-                    extensionStatusMessage = "Canal externe déconnecté (démo)."
+                    extensionStatusMessage = L10n.tr("Canal externe déconnecté (démo).", "External channel disconnected (demo).")
                 )
             }
             return
@@ -2739,7 +2962,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             isBusyChannel = false,
                             externalChannels = resp.channels.ifEmpty { state.externalChannels.filterNot { it.id == id } },
-                            extensionStatusMessage = "Canal externe supprimé et secrets purgés."
+                            extensionStatusMessage = L10n.tr(
+                                "Canal externe supprimé et secrets effacés.",
+                                "External channel removed and secrets cleared."
+                            )
                         )
                     }
                 }
@@ -2747,7 +2973,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusyChannel = false,
-                            extensionStatusMessage = err.message ?: "Suppression du canal impossible."
+                            extensionStatusMessage = err.message
+                                ?: L10n.tr("Suppression du canal impossible.", "Unable to delete channel.")
                         )
                     }
                 }
@@ -2818,8 +3045,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.config.isDemoMode) {
             val posted = DotNotifications.showAlert(
                 context = getApplication(),
-                title = "Ruzu · Test de notification",
-                body = "Les notifications temps réel fonctionnent ! Appuie ici pour revenir aux autorisations.",
+                title = L10n.tr("Ruzu · Test de notification", "Ruzu · Test notification"),
+                body = L10n.tr(
+                    "Les notifications temps réel fonctionnent ! Appuie ici pour revenir aux autorisations.",
+                    "Real-time notifications work! Tap here to return to permissions."
+                ),
                 openBrowser = false,
                 channel = "routines",
                 deepLink = "ruzu://permissions",
@@ -2829,16 +3059,27 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     isSendingTestPush = false,
                     pushTestStatus = if (posted) {
-                        "Notification test envoyée ! Vérifie la barre de notifications Android."
+                        L10n.tr(
+                            "Notification test envoyée ! Vérifie la barre de notifications Android.",
+                            "Test notification sent! Check your Android notification shade."
+                        )
                     } else {
-                        "Notifications désactivées sur cet appareil — active-les ci-dessus puis réessaie."
+                        L10n.tr(
+                            "Notifications désactivées sur cet appareil — active-les ci-dessus puis réessaie.",
+                            "Notifications are disabled on this device — turn them on above and try again."
+                        )
                     }
                 )
             }
             return
         }
 
-        _uiState.update { it.copy(isSendingTestPush = true, pushTestStatus = "Envoi d'une notification test…") }
+        _uiState.update {
+            it.copy(
+                isSendingTestPush = true,
+                pushTestStatus = L10n.tr("Envoi d'une notification test…", "Sending test notification…")
+            )
+        }
         viewModelScope.launch {
             runCatching { apiClient.sendTestPush() }
                 .onSuccess { resp ->
@@ -2851,9 +3092,15 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val detail = resp.detailsText()
                     val statusMsg = when {
-                        parts.isNotEmpty() -> "Test envoyé (${parts.joinToString(", ")})${detail?.let { " · $it" }.orEmpty()}."
+                        parts.isNotEmpty() -> L10n.tr(
+                            "Test envoyé (${parts.joinToString(", ")})${detail?.let { " · $it" }.orEmpty()}.",
+                            "Test sent (${parts.joinToString(", ")})${detail?.let { " · $it" }.orEmpty()}."
+                        )
                         !detail.isNullOrBlank() -> detail
-                        else -> "Requête envoyée à ta VM (aucun appareil push enregistré — vérifie les autorisations)."
+                        else -> L10n.tr(
+                            "Requête envoyée à ton serveur privé (aucun appareil push enregistré — vérifie les autorisations).",
+                            "Request sent to your private server (no push device registered — check permissions)."
+                        )
                     }
                     _uiState.update {
                         it.copy(
@@ -2866,7 +3113,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSendingTestPush = false,
-                            pushTestStatus = "Échec : ${err.message ?: "VM injoignable"}"
+                            pushTestStatus = L10n.tr(
+                                "Échec : ${err.message ?: "serveur injoignable"}",
+                                "Failed: ${err.message ?: "server unreachable"}"
+                            )
                         )
                     }
                 }
@@ -2965,18 +3215,43 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             val demoApproval = VaultApprovalRequest(
                 id = approvalId.ifBlank { "demo-sentinel" },
                 domain = "sentinel",
-                reason = "Validation Sentinel ouverte via lien natif :",
+                reason = L10n.tr(
+                    "Validation Sentinel ouverte via lien natif :",
+                    "Sentinel approval opened via direct link:"
+                ),
                 kind = "choice",
-                title = "Validation · Envoi d'email",
+                title = L10n.tr("Validation · Envoi d'email", "Approval · Send email"),
                 allowCancel = true,
                 previewFields = listOf(
-                    VaultPreviewField("À", "alex@exemple.fr"),
-                    VaultPreviewField("Objet", "Point projet de demain"),
-                    VaultPreviewField("Aperçu", "Bonjour Alex, je te confirme notre appel demain à 10h.")
+                    VaultPreviewField(
+                        L10n.tr("À", "To"),
+                        L10n.tr("alex@exemple.fr", "alex@example.com")
+                    ),
+                    VaultPreviewField(
+                        L10n.tr("Objet", "Subject"),
+                        L10n.tr("Point projet de demain", "Tomorrow's project sync")
+                    ),
+                    VaultPreviewField(
+                        L10n.tr("Aperçu", "Preview"),
+                        L10n.tr(
+                            "Bonjour Alex, je te confirme notre appel demain à 10h.",
+                            "Hi Alex, confirming our call tomorrow at 10 AM."
+                        )
+                    )
                 ),
                 choices = listOf(
-                    VaultChoiceOption("approve", "Envoyer l'email", "Envoi immédiat via API Gmail", false),
-                    VaultChoiceOption("draft", "Enregistrer en brouillon", "Aucun envoi immédiat", false)
+                    VaultChoiceOption(
+                        "approve",
+                        L10n.tr("Envoyer l'email", "Send email"),
+                        L10n.tr("Envoi immédiat via Gmail", "Send immediately via Gmail"),
+                        false
+                    ),
+                    VaultChoiceOption(
+                        "draft",
+                        L10n.tr("Enregistrer en brouillon", "Save as draft"),
+                        L10n.tr("Aucun envoi immédiat", "Do not send yet"),
+                        false
+                    )
                 ),
                 hubPublicKeySpkiB64 = ""
             )
@@ -3017,12 +3292,22 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } else {
                         _uiState.update {
-                            it.copy(errorMessage = "Cette validation Sentinel a déjà été traitée ou a expiré.")
+                            it.copy(
+                                errorMessage = L10n.tr(
+                                    "Cette validation Sentinel a déjà été traitée ou a expiré.",
+                                    "This Sentinel approval has already been handled or expired."
+                                )
+                            )
                         }
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Impossible de charger la validation.") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = err.message
+                                ?: L10n.tr("Impossible de charger la validation.", "Unable to load approval.")
+                        )
+                    }
                 }
         }
     }
@@ -3040,7 +3325,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadAndShareArtifact(artifact: ArtifactRecord) {
         val safeName = artifact.filename
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .ifBlank { "fichier_${artifact.id}" }
+            .ifBlank { L10n.tr("fichier_${artifact.id}", "file_${artifact.id}") }
         val cacheDir = File(getApplication<Application>().cacheDir, "artifacts")
         val targetFile = File(cacheDir, safeName)
 
@@ -3063,7 +3348,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }.onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Impossible de préparer le fichier.") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = err.message
+                                ?: L10n.tr("Impossible de préparer le fichier.", "Unable to prepare file.")
+                        )
+                    }
                 }
             }
             return
@@ -3088,7 +3378,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             downloadingArtifactId = null,
-                            errorMessage = err.message ?: "Téléchargement impossible."
+                            errorMessage = err.message
+                                ?: L10n.tr("Téléchargement impossible.", "Download failed.")
                         )
                     }
                 }
@@ -3146,12 +3437,20 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     activeEngineId = id,
-                    engineStatusMessage = "Moteur basculé sur ${chosen.name} (mode démo)."
+                    engineStatusMessage = L10n.tr(
+                        "IA basculée sur ${chosen.name} (mode démo).",
+                        "Switched AI to ${chosen.name} (demo mode)."
+                    )
                 )
             }
             return
         }
-        _uiState.update { it.copy(isSwitchingEngine = true, engineStatusMessage = "Bascule du moteur en cours…") }
+        _uiState.update {
+            it.copy(
+                isSwitchingEngine = true,
+                engineStatusMessage = L10n.tr("Changement d'IA en cours…", "Switching AI…")
+            )
+        }
         viewModelScope.launch {
             runCatching { apiClient.setActiveEngine(id) }
                 .onSuccess { resp ->
@@ -3161,7 +3460,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             isSwitchingEngine = false,
                             activeEngineId = resp.active.ifBlank { id },
                             engines = resp.engines.ifEmpty { it.engines },
-                            engineStatusMessage = "Moteur actif : $activeName."
+                            engineStatusMessage = L10n.tr("IA active : $activeName.", "Active AI: $activeName.")
                         )
                     }
                 }
@@ -3169,7 +3468,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSwitchingEngine = false,
-                            engineStatusMessage = err.message ?: "Impossible de changer de moteur."
+                            engineStatusMessage = err.message
+                                ?: L10n.tr("Impossible de changer d'IA.", "Unable to switch AI.")
                         )
                     }
                 }
@@ -3184,7 +3484,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     installingEngineId = id,
                     engines = state.engines.map { if (it.id == id) it.copy(installing = true) else it },
-                    engineStatusMessage = "Installation de ${target.name} en cours (démo)…"
+                    engineStatusMessage = L10n.tr(
+                        "Installation de ${target.name} en cours (démo)…",
+                        "Installing ${target.name} (demo)…"
+                    )
                 )
             }
             viewModelScope.launch {
@@ -3195,7 +3498,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         engines = state.engines.map {
                             if (it.id == id) it.copy(installed = true, installing = false) else it
                         },
-                        engineStatusMessage = "${target.name} installé (mode démo). Tu peux maintenant l'activer."
+                        engineStatusMessage = L10n.tr(
+                            "${target.name} installé (mode démo). Tu peux maintenant l'activer.",
+                            "${target.name} installed (demo mode). You can now activate it."
+                        )
                     )
                 }
             }
@@ -3207,7 +3513,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 installingEngineId = id,
                 engines = state.engines.map { if (it.id == id) it.copy(installing = true) else it },
-                engineStatusMessage = "Installation de $targetName sur ta VM (1–2 min)…"
+                engineStatusMessage = L10n.tr(
+                    "Installation de $targetName sur ton serveur privé (1–2 min)…",
+                    "Installing $targetName on your private server (1–2 min)…"
+                )
             )
         }
         viewModelScope.launch {
@@ -3222,7 +3531,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                     if (it.id == id) it.copy(installed = true, installing = false) else it
                                 }
                             },
-                            engineStatusMessage = resp.message ?: "$targetName installé sur ta VM."
+                            engineStatusMessage = resp.message
+                                ?: L10n.tr(
+                                    "$targetName installé sur ton serveur privé.",
+                                    "$targetName installed on your private server."
+                                )
                         )
                     }
                 }
@@ -3231,7 +3544,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             installingEngineId = null,
                             engines = state.engines.map { if (it.id == id) it.copy(installing = false) else it },
-                            engineStatusMessage = err.message ?: "Échec de l'installation de $targetName."
+                            engineStatusMessage = err.message
+                                ?: L10n.tr("Échec de l'installation de $targetName.", "Failed to install $targetName.")
                         )
                     }
                 }
@@ -3249,7 +3563,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     engines = state.engines.map {
                         if (it.id == id) it.copy(hasCredentials = true, credentialHint = hint) else it
                     },
-                    engineStatusMessage = "Clé API enregistrée pour $targetName ($hint · démo)."
+                    engineStatusMessage = L10n.tr(
+                        "Clé API enregistrée pour $targetName ($hint · démo).",
+                        "API key saved for $targetName ($hint · demo)."
+                    )
                 )
             }
             return
@@ -3259,7 +3576,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isSavingEngineCredentials = true,
-                engineStatusMessage = "Chiffrement de la clé API sur ta VM…"
+                engineStatusMessage = L10n.tr(
+                    "Chiffrement de la clé API sur ton serveur privé…",
+                    "Encrypting API key on your private server…"
+                )
             )
         }
         viewModelScope.launch {
@@ -3273,7 +3593,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                     if (it.id == id) it.copy(hasCredentials = true, credentialHint = maskApiKeyHint(cleanKey)) else it
                                 }
                             },
-                            engineStatusMessage = "Clé API chiffrée en AES-256-GCM pour $targetName."
+                            engineStatusMessage = L10n.tr(
+                                "Clé API chiffrée et enregistrée pour $targetName.",
+                                "API key encrypted and saved for $targetName."
+                            )
                         )
                     }
                 }
@@ -3281,7 +3604,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSavingEngineCredentials = false,
-                            engineStatusMessage = err.message ?: "Impossible d'enregistrer la clé API."
+                            engineStatusMessage = err.message
+                                ?: L10n.tr("Impossible d'enregistrer la clé API.", "Unable to save API key.")
                         )
                     }
                 }
@@ -3296,7 +3620,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     engines = state.engines.map {
                         if (it.id == id) it.copy(hasCredentials = false, credentialHint = null) else it
                     },
-                    engineStatusMessage = "Clé API supprimée pour $targetName (démo)."
+                    engineStatusMessage = L10n.tr(
+                        "Clé API supprimée pour $targetName (démo).",
+                        "API key removed for $targetName (demo)."
+                    )
                 )
             }
             return
@@ -3315,7 +3642,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                     if (it.id == id) it.copy(hasCredentials = false, credentialHint = null) else it
                                 }
                             },
-                            engineStatusMessage = "Clé API purgée pour $targetName."
+                            engineStatusMessage = L10n.tr(
+                                "Clé API supprimée pour $targetName.",
+                                "API key removed for $targetName."
+                            )
                         )
                     }
                 }
@@ -3323,7 +3653,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSavingEngineCredentials = false,
-                            engineStatusMessage = err.message ?: "Suppression de la clé impossible."
+                            engineStatusMessage = err.message
+                                ?: L10n.tr("Suppression de la clé impossible.", "Unable to remove API key.")
                         )
                     }
                 }
@@ -3370,7 +3701,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         preferencesSummary = preferencesSummary.trim(),
                         updatedAt = now
                     ),
-                    profileStatusMessage = "Profil et style enregistrés (mode démo)."
+                    profileStatusMessage = L10n.tr(
+                        "Profil et style enregistrés (mode démo).",
+                        "Profile & style saved (demo mode)."
+                    )
                 )
             }
             return
@@ -3392,14 +3726,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         userProfile = prof,
                         isSavingProfile = false,
-                        profileStatusMessage = "Profil enregistré sur ta VM."
+                        profileStatusMessage = L10n.tr(
+                            "Profil enregistré sur ton serveur privé.",
+                            "Profile saved on your private server."
+                        )
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isSavingProfile = false,
-                        profileStatusMessage = err.message ?: "Impossible d'enregistrer le profil."
+                        profileStatusMessage = err.message
+                            ?: L10n.tr("Impossible d'enregistrer le profil.", "Unable to save profile.")
                     )
                 }
             }
@@ -3478,7 +3816,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(memories = sortMemoriesPinnedFirst(next))
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message ?: "Mise à jour impossible.") }
+                _uiState.update {
+                    it.copy(errorMessage = err.message ?: L10n.tr("Mise à jour impossible.", "Unable to update."))
+                }
             }
         }
     }
@@ -3504,9 +3844,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val msg = when (mergedCount) {
-                0 -> "Mémoire déjà propre — aucun doublon détecté."
-                1 -> "1 doublon fusionné · ${kept.size} souvenirs conservés."
-                else -> "$mergedCount doublons fusionnés · ${kept.size} souvenirs conservés."
+                0 -> L10n.tr("Mémoire déjà propre — aucun doublon détecté.", "Memory already clean — no duplicates found.")
+                1 -> L10n.tr("1 doublon fusionné · ${kept.size} souvenirs conservés.", "1 duplicate merged · ${kept.size} memories kept.")
+                else -> L10n.tr(
+                    "$mergedCount doublons fusionnés · ${kept.size} souvenirs conservés.",
+                    "$mergedCount duplicates merged · ${kept.size} memories kept."
+                )
             }
             _uiState.update { state ->
                 state.copy(
@@ -3522,9 +3865,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { apiClient.consolidateMemories() }
                 .onSuccess { resp ->
                     val msg = when (resp.mergedCount) {
-                        0 -> "Mémoire déjà consolidée — aucun doublon détecté."
-                        1 -> "1 doublon fusionné · ${resp.memories.size} souvenirs."
-                        else -> "${resp.mergedCount} doublons fusionnés · ${resp.memories.size} souvenirs."
+                        0 -> L10n.tr(
+                            "Mémoire déjà consolidée — aucun doublon détecté.",
+                            "Memory already tidy — no duplicates found."
+                        )
+                        1 -> L10n.tr(
+                            "1 doublon fusionné · ${resp.memories.size} souvenirs.",
+                            "1 duplicate merged · ${resp.memories.size} memories."
+                        )
+                        else -> L10n.tr(
+                            "${resp.mergedCount} doublons fusionnés · ${resp.memories.size} souvenirs.",
+                            "${resp.mergedCount} duplicates merged · ${resp.memories.size} memories."
+                        )
                     }
                     _uiState.update {
                         it.copy(
@@ -3538,7 +3890,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isConsolidatingMemories = false,
-                            memoryStatusMessage = err.message ?: "Consolidation impossible."
+                            memoryStatusMessage = err.message
+                                ?: L10n.tr("Consolidation impossible.", "Unable to tidy memory.")
                         )
                     }
                 }
@@ -3548,7 +3901,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun exportMemories(format: String = "md") {
         val ext = if (format.equals("json", ignoreCase = true)) "json" else "md"
         val mime = if (ext == "json") "application/json" else "text/markdown"
-        val filename = "ruzu-memoire.$ext"
+        val filename = L10n.tr("ruzu-memoire.$ext", "ruzu-memory.$ext")
         val cacheDir = File(getApplication<Application>().cacheDir, "artifacts")
         val targetFile = File(cacheDir, filename)
 
@@ -3572,13 +3925,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             pendingArtifactShare = PendingArtifactShare(
                                 file = file,
                                 mimeType = mime,
-                                title = "Export Mémoire Ruzu ($ext)"
+                                title = L10n.tr("Export Mémoire Ruzu ($ext)", "Ruzu Memory Export ($ext)")
                             ),
-                            memoryStatusMessage = "Export $ext prêt à partager."
+                            memoryStatusMessage = L10n.tr(
+                                "Export $ext prêt à partager.",
+                                "$ext export ready to share."
+                            )
                         )
                     }
                 }.onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Export impossible.") }
+                    _uiState.update {
+                        it.copy(errorMessage = err.message ?: L10n.tr("Export impossible.", "Export failed."))
+                    }
                 }
             }
             return
@@ -3592,14 +3950,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             pendingArtifactShare = PendingArtifactShare(
                                 file = file,
                                 mimeType = mime,
-                                title = "Export Mémoire Ruzu ($ext)"
+                                title = L10n.tr("Export Mémoire Ruzu ($ext)", "Ruzu Memory Export ($ext)")
                             ),
-                            memoryStatusMessage = "Export $ext prêt à partager."
+                            memoryStatusMessage = L10n.tr(
+                                "Export $ext prêt à partager.",
+                                "$ext export ready to share."
+                            )
                         )
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Export impossible.") }
+                    _uiState.update {
+                        it.copy(errorMessage = err.message ?: L10n.tr("Export impossible.", "Export failed."))
+                    }
                 }
         }
     }
@@ -3626,7 +3989,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportActivityCsv() {
         val cacheDir = File(getApplication<Application>().cacheDir, "artifacts")
-        val targetFile = File(cacheDir, "ruzu-activite.csv")
+        val targetFile = File(cacheDir, L10n.tr("ruzu-activite.csv", "ruzu-activity.csv"))
 
         if (_uiState.value.config.isDemoMode) {
             val items = _uiState.value.activityLog
@@ -3643,12 +4006,14 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             pendingArtifactShare = PendingArtifactShare(
                                 file = file,
                                 mimeType = "text/csv",
-                                title = "Journal d'activité Ruzu (CSV)"
+                                title = L10n.tr("Journal d'activité Ruzu (CSV)", "Ruzu Activity Log (CSV)")
                             )
                         )
                     }
                 }.onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Export CSV impossible.") }
+                    _uiState.update {
+                        it.copy(errorMessage = err.message ?: L10n.tr("Export CSV impossible.", "CSV export failed."))
+                    }
                 }
             }
             return
@@ -3662,13 +4027,15 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             pendingArtifactShare = PendingArtifactShare(
                                 file = file,
                                 mimeType = "text/csv",
-                                title = "Journal d'activité Ruzu (CSV)"
+                                title = L10n.tr("Journal d'activité Ruzu (CSV)", "Ruzu Activity Log (CSV)")
                             )
                         )
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Export CSV impossible.") }
+                    _uiState.update {
+                        it.copy(errorMessage = err.message ?: L10n.tr("Export CSV impossible.", "CSV export failed."))
+                    }
                 }
         }
     }
@@ -3697,8 +4064,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 id = now,
                 category = "sentinel",
                 toolName = "sentinel_revoke",
-                title = "Session Sentinel révoquée · $label",
-                detail = "Autorisation 30 min révoquée immédiatement par le propriétaire.",
+                title = L10n.tr("Session Sentinel révoquée · $label", "Sentinel session revoked · $label"),
+                detail = L10n.tr(
+                    "Autorisation 30 min révoquée immédiatement par le propriétaire.",
+                    "30-minute permission revoked immediately by owner."
+                ),
                 status = "denied",
                 createdAt = now,
                 threadId = _uiState.value.activeThreadId,
@@ -3719,7 +4089,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     refreshActivity()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Révocation impossible.") }
+                    _uiState.update {
+                        it.copy(errorMessage = err.message ?: L10n.tr("Révocation impossible.", "Unable to revoke session."))
+                    }
                 }
         }
     }
@@ -3752,23 +4124,25 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildDemoMemoriesMarkdown(profile: UserProfile, memories: List<MemoryRecord>): String = buildString {
-        appendLine("# Mémoire Souveraine Ruzu")
+        appendLine(L10n.tr("# Mémoire privée Ruzu", "# Ruzu Private Memory"))
         appendLine()
-        appendLine("## Profil & Style")
-        if (profile.displayName.isNotBlank()) appendLine("- **Nom** : ${profile.displayName}")
-        if (profile.tone.isNotBlank()) appendLine("- **Ton** : ${profile.tone}")
-        if (profile.workContext.isNotBlank()) appendLine("- **Contexte** : ${profile.workContext}")
-        if (profile.preferencesSummary.isNotBlank()) appendLine("- **Préférences** : ${profile.preferencesSummary}")
+        appendLine(L10n.tr("## Profil & Style", "## Profile & Style"))
+        if (profile.displayName.isNotBlank()) appendLine(L10n.tr("- **Nom** : ", "- **Name**: ") + profile.displayName)
+        if (profile.tone.isNotBlank()) appendLine(L10n.tr("- **Ton** : ", "- **Tone**: ") + profile.tone)
+        if (profile.workContext.isNotBlank()) appendLine(L10n.tr("- **Contexte** : ", "- **Context**: ") + profile.workContext)
+        if (profile.preferencesSummary.isNotBlank()) {
+            appendLine(L10n.tr("- **Préférences** : ", "- **Preferences**: ") + profile.preferencesSummary)
+        }
         if (profile.emailSignature.isNotBlank()) {
-            appendLine("- **Signature** :")
+            appendLine(L10n.tr("- **Signature** :", "- **Signature**:"))
             appendLine("```")
             appendLine(profile.emailSignature)
             appendLine("```")
         }
         appendLine()
-        appendLine("## Souvenirs (${memories.size})")
+        appendLine(L10n.tr("## Souvenirs (${memories.size})", "## Memories (${memories.size})"))
         memories.forEach { m ->
-            val pin = if (m.pinned) "[Épinglé] " else ""
+            val pin = if (m.pinned) L10n.tr("[Épinglé] ", "[Pinned] ") else ""
             appendLine("- $pin**${m.category}** — ${m.content}")
         }
     }
@@ -3875,9 +4249,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
         val sizeLabel = if (sizeBytes > 0L) {
             if (sizeBytes < 1024L * 1024L) {
-                " · ${(sizeBytes / 1024L).coerceAtLeast(1L)} Ko"
+                L10n.tr(
+                    " · ${(sizeBytes / 1024L).coerceAtLeast(1L)} Ko",
+                    " · ${(sizeBytes / 1024L).coerceAtLeast(1L)} KB"
+                )
             } else {
-                String.format(java.util.Locale.FRANCE, " · %.1f Mo", sizeBytes / (1024.0 * 1024.0))
+                String.format(
+                    L10n.numberLocale(),
+                    L10n.tr(" · %.1f Mo", " · %.1f MB"),
+                    sizeBytes / (1024.0 * 1024.0)
+                )
             }
         } else {
             ""
@@ -3893,14 +4274,18 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     if (read > 0) String(buffer, 0, read, Charsets.UTF_8).trim() else ""
                 }
             }.getOrNull().orEmpty()
+            val header = L10n.tr("[Fichier partagé : $displayName$sizeLabel]", "[Shared file: $displayName$sizeLabel]")
             return if (snippet.isNotEmpty()) {
-                "[Fichier partagé : $displayName$sizeLabel]\n$snippet"
+                "$header\n$snippet"
             } else {
-                "[Fichier partagé : $displayName$sizeLabel]"
+                header
             }
         }
 
-        return "[Document PDF partagé : $displayName$sizeLabel]\nAnalyse ce document ou dis-moi de quoi tu as besoin."
+        return L10n.tr(
+            "[Document PDF partagé : $displayName$sizeLabel]\nAnalyse ce document ou dis-moi de quoi tu as besoin.",
+            "[Shared PDF document: $displayName$sizeLabel]\nAnalyze this document or tell me what you need."
+        )
     }
 
     fun consumePendingSharedText() {
@@ -3937,14 +4322,14 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun currentActiveScreenLabel(): String {
         val s = _uiState.value
         return when {
-            s.isLiveBrowserOpen -> "Navigateur live"
-            s.isExtensionsOpen -> "Connecteurs"
-            s.isMemoryActivityOpen -> "Mémoire & Activité"
-            s.isRoutinesOpen -> "Routines"
-            s.isPermissionsOpen -> "Autorisations"
-            s.isSettingsOpen -> "Réglages"
-            s.isThreadsOpen -> "Fils"
-            else -> "Fil (${s.activeThreadId})"
+            s.isLiveBrowserOpen -> L10n.tr("Navigateur live", "Live browser")
+            s.isExtensionsOpen -> L10n.tr("Comptes & Apps", "Accounts & Apps")
+            s.isMemoryActivityOpen -> L10n.tr("Mémoire & Activité", "Memory & Activity")
+            s.isRoutinesOpen -> L10n.tr("Routines", "Routines")
+            s.isPermissionsOpen -> L10n.tr("Autorisations", "Permissions")
+            s.isSettingsOpen -> L10n.tr("Réglages", "Settings")
+            s.isThreadsOpen -> L10n.tr("Fils", "Threads")
+            else -> L10n.tr("Fil (${s.activeThreadId})", "Thread (${s.activeThreadId})")
         }
     }
 
@@ -3955,7 +4340,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         if (!canCallLiveHub()) {
             _uiState.update {
                 it.copy(
-                    frictionStatusMessage = "Enregistré localement (mode démo / hors ligne)."
+                    frictionStatusMessage = L10n.tr(
+                        "Enregistré localement (mode démo / hors ligne).",
+                        "Saved locally (demo / offline mode)."
+                    )
                 )
             }
             return
@@ -3978,7 +4366,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSubmittingFriction = false,
-                            frictionStatusMessage = "Friction enregistrée sur ta VM. Merci !"
+                            frictionStatusMessage = L10n.tr(
+                                "Retour enregistré sur ton serveur privé. Merci !",
+                                "Feedback saved on your private server. Thanks!"
+                            )
                         )
                     }
                     delay(900L)
@@ -3993,7 +4384,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSubmittingFriction = false,
-                            frictionStatusMessage = err.message ?: "Impossible d'envoyer vers la VM."
+                            frictionStatusMessage = err.message
+                                ?: L10n.tr(
+                                    "Impossible d'envoyer vers ton serveur privé.",
+                                    "Unable to send to your private server."
+                                )
                         )
                     }
                 }
@@ -4095,7 +4490,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSettings(serverUrl: String, authToken: String) {
         val trimmed = serverUrl.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(settingsTestStatus = "URL de ta VM requise.") }
+            _uiState.update {
+                it.copy(settingsTestStatus = L10n.tr("Adresse du serveur requise.", "Server URL is required."))
+            }
             return
         }
         if (PairingUriParser.parse(trimmed) != null || trimmed.startsWith("ruzu://", ignoreCase = true)) {
@@ -4125,8 +4522,13 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isPairing = false,
-                    onboardingStatus = "QR code non reconnu. Scanne le QR affiché par ta VM Ruzu.",
-                    errorMessage = if (it.config.isConfigured) "QR code Ruzu invalide." else null
+                    onboardingStatus = L10n.tr(
+                        "QR code non reconnu. Scanne le QR code affiché par ton serveur privé Ruzu.",
+                        "Unrecognized QR code. Scan the QR code shown by your private Ruzu server."
+                    ),
+                    errorMessage = if (it.config.isConfigured) {
+                        L10n.tr("QR code Ruzu invalide.", "Invalid Ruzu QR code.")
+                    } else null
                 )
             }
             return
@@ -4135,7 +4537,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isPairing = true,
-                onboardingStatus = "Couplage sécurisé avec ${parsed.serverUrl}…"
+                onboardingStatus = L10n.tr(
+                    "Couplage sécurisé avec ${parsed.serverUrl}…",
+                    "Securely pairing with ${parsed.serverUrl}…"
+                )
             )
         }
 
@@ -4180,7 +4585,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isPairing = false,
-                        onboardingStatus = "Échec du couplage : ${err.message ?: "code expiré ou VM injoignable"}"
+                        onboardingStatus = L10n.tr(
+                            "Échec du couplage : ${err.message ?: "code expiré ou serveur injoignable"}",
+                            "Pairing failed: ${err.message ?: "expired code or server unreachable"}"
+                        )
                     )
                 }
             }
@@ -4190,7 +4598,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun connectManualVm(urlOrPairUri: String, authToken: String) {
         val trimmed = urlOrPairUri.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(onboardingStatus = "URL de ta VM requise.") }
+            _uiState.update {
+                it.copy(onboardingStatus = L10n.tr("Adresse du serveur requise.", "Server URL is required."))
+            }
             return
         }
         if (PairingUriParser.parse(trimmed) != null || trimmed.startsWith("ruzu://", ignoreCase = true)) {
@@ -4199,10 +4609,22 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
         val normalized = HubApiClient.normalizeBaseUrl(trimmed)
         if (!PairingUriParser.isValidVmUrl(normalized)) {
-            _uiState.update { it.copy(onboardingStatus = "URL HTTPS invalide (ex. https://203-0-113-42.sslip.io).") }
+            _uiState.update {
+                it.copy(
+                    onboardingStatus = L10n.tr(
+                        "URL HTTPS invalide (ex. https://203-0-113-42.sslip.io).",
+                        "Invalid HTTPS URL (e.g. https://203-0-113-42.sslip.io)."
+                    )
+                )
+            }
             return
         }
-        _uiState.update { it.copy(isPairing = true, onboardingStatus = "Vérification de ta VM…") }
+        _uiState.update {
+            it.copy(
+                isPairing = true,
+                onboardingStatus = L10n.tr("Vérification de ton serveur privé…", "Checking your private server…")
+            )
+        }
         val probeApi = HubApiClient().apply {
             config = HubConfig(serverUrl = normalized, authToken = authToken.trim(), isConfigured = true)
         }
@@ -4237,7 +4659,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isPairing = false,
-                        onboardingStatus = "Échec : ${err.message ?: "VM injoignable"}"
+                        onboardingStatus = L10n.tr(
+                            "Échec : ${err.message ?: "serveur injoignable"}",
+                            "Failed: ${err.message ?: "server unreachable"}"
+                        )
                     )
                 }
             }
@@ -4270,14 +4695,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             id = 1L,
             threadId = "main",
             role = "assistant",
-            text = "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste les **Fils & Objectifs**, la validation **Sentinel**, la **Veille proactive**, les serveurs **MCP distants**, tes **Fichiers** et le **Mode Voix** avec les raccourcis ci-dessous.",
+            text = L10n.tr(
+                "Bienvenue dans la démo **Ruzu** (`ruzu.me`).\n\nTeste les **Fils & Objectifs**, la validation **Sentinel**, la **Veille proactive**, tes **Applications connectées**, tes **Fichiers** et le **Mode Voix** avec les raccourcis ci-dessous.",
+                "Welcome to the **Ruzu** demo (`ruzu.me`).\n\nTry **Threads & Goals**, **Sentinel** approvals, **Proactive Watchers**, **Connected Apps**, **Files**, and **Voice Mode** using the shortcuts below."
+            ),
             createdAt = now - 300_000L
         )
         val japanArtifact = ArtifactRecord(
             id = "demo_art_2",
             threadId = "demo_goal_japan",
-            title = "Comparatif vols Paris → Tokyo",
-            filename = "comparatif-vols.csv",
+            title = L10n.tr("Comparatif vols Paris → Tokyo", "Paris → Tokyo flight comparison"),
+            filename = L10n.tr("comparatif-vols.csv", "flight-comparison.csv"),
             mimeType = "text/csv",
             sizeBytes = 1860L,
             downloadUrl = "/api/artifacts/demo_art_2/download",
@@ -4288,14 +4716,20 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 id = 10L,
                 threadId = "demo_goal_japan",
                 role = "user",
-                text = "Surveille les vols directs Paris → Tokyo en octobre sous 850€ et prépare un comparatif CSV.",
+                text = L10n.tr(
+                    "Surveille les vols directs Paris → Tokyo en octobre sous 850€ et prépare un comparatif CSV.",
+                    "Watch direct Paris → Tokyo flights in October under €850 and prepare a CSV comparison."
+                ),
                 createdAt = now - 3_600_000L
             ),
             ChatMessage(
                 id = 11L,
                 threadId = "demo_goal_japan",
                 role = "assistant",
-                text = "J'ai comparé 6 vols directs **Air France** et **ANA** pour octobre.\n\n- Meilleur tarif repéré : **812 € A/R** (ANA NH216, 12–26 oct.)\n- Le tableau complet est prêt dans l'onglet **Fichiers** (`comparatif-vols.csv`).\n\nJe continue la veille silencieuse toutes les 4h et je te préviens si un tarif passe sous 780 €.",
+                text = L10n.tr(
+                    "J'ai comparé 6 vols directs **Air France** et **ANA** pour octobre.\n\n- Meilleur tarif repéré : **812 € A/R** (ANA NH216, 12–26 oct.)\n- Le tableau complet est prêt dans l'onglet **Fichiers** (`comparatif-vols.csv`).\n\nJe continue la veille silencieuse toutes les 4h et je te préviens si un tarif passe sous 780 €.",
+                    "I compared 6 direct **Air France** and **ANA** flights for October.\n\n- Best fare found: **€812 round-trip** (ANA NH216, Oct 12–26)\n- The full table is ready in the **Files** tab (`flight-comparison.csv`).\n\nI'll keep watching quietly every 4h and alert you if a fare drops below €780."
+                ),
                 createdAt = now - 1_800_000L,
                 artifacts = listOf(japanArtifact)
             )
@@ -4307,25 +4741,34 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         val demoThreads = listOf(
             ThreadRecord(
                 id = "main",
-                title = "Fil principal",
+                title = L10n.tr("Fil principal", "Main thread"),
                 kind = "chat",
                 status = "active",
                 goalSummary = "",
                 pinned = true,
                 messageCount = 1,
-                lastMessagePreview = "Bienvenue dans la démo Ruzu — teste Sentinel, Veille et MCP.",
+                lastMessagePreview = L10n.tr(
+                    "Bienvenue dans la démo Ruzu — teste Sentinel, Veille et tes Apps.",
+                    "Welcome to the Ruzu demo — try Sentinel, Watchers, and Connected Apps."
+                ),
                 createdAt = now - 86_400_000L,
                 updatedAt = now - 300_000L
             ),
             ThreadRecord(
                 id = "demo_goal_japan",
-                title = "Veille voyage Japon",
+                title = L10n.tr("Veille voyage Japon", "Japan trip watcher"),
                 kind = "goal",
                 status = "active",
-                goalSummary = "Trouver un vol direct Paris-Tokyo en octobre sous 850€ et comparer les tarifs.",
+                goalSummary = L10n.tr(
+                    "Trouver un vol direct Paris-Tokyo en octobre sous 850€ et comparer les tarifs.",
+                    "Find a direct Paris–Tokyo flight in October under €850 and compare fares."
+                ),
                 pinned = false,
                 messageCount = 2,
-                lastMessagePreview = "Meilleur tarif repéré : 812 € A/R (ANA NH216, 12–26 oct.).",
+                lastMessagePreview = L10n.tr(
+                    "Meilleur tarif repéré : 812 € A/R (ANA NH216, 12–26 oct.).",
+                    "Best fare found: €812 round-trip (ANA NH216, Oct 12–26)."
+                ),
                 createdAt = now - 7_200_000L,
                 updatedAt = now - 1_800_000L
             )
@@ -4334,42 +4777,66 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         val demoRoutinePresets = listOf(
             RoutinePreset(
                 id = "proactive_inbox",
-                name = "Veille Emails importants",
-                description = "Vérifie tes emails non lus toutes les 15 min et te prévient uniquement en cas d'urgence.",
+                name = L10n.tr("Veille Emails importants", "Important Email Watcher"),
+                description = L10n.tr(
+                    "Vérifie tes emails non lus toutes les 15 min et te prévient uniquement en cas d'urgence.",
+                    "Checks your unread emails every 15 min and alerts you only when something is urgent."
+                ),
                 kind = "watcher",
                 cron = "*/15 * * * *",
                 notifyOnlyIfRelevant = true,
-                prompt = "Vérifie mes emails non lus récents. Alerte-moi uniquement s'il y a un email urgent ou actionnable avec un résumé court, sinon réponds [NOTHING_NEW].",
+                prompt = L10n.tr(
+                    "Vérifie mes emails non lus récents. Alerte-moi uniquement s'il y a un email urgent ou actionnable avec un résumé court, sinon réponds [NOTHING_NEW].",
+                    "Check my recent unread emails. Alert me only if there is an urgent or actionable email with a short summary, otherwise reply [NOTHING_NEW]."
+                ),
                 icon = "mail"
             ),
             RoutinePreset(
                 id = "calendar_heads_up",
-                name = "Rappel Agenda imminent",
-                description = "Te prévient avant chaque rendez-vous imminent avec un bref mémo de préparation.",
+                name = L10n.tr("Rappel Agenda imminent", "Upcoming Meeting Heads-up"),
+                description = L10n.tr(
+                    "Te prévient avant chaque rendez-vous imminent avec un bref mémo de préparation.",
+                    "Notifies you before upcoming meetings with a quick prep brief."
+                ),
                 kind = "watcher",
                 cron = "*/15 * * * *",
                 notifyOnlyIfRelevant = true,
-                prompt = "Vérifie mes rendez-vous dans les 60 prochaines minutes. Si un événement approche et n'a pas encore été signalé, prépare un court brief. Sinon réponds [NOTHING_NEW].",
+                prompt = L10n.tr(
+                    "Vérifie mes rendez-vous dans les 60 prochaines minutes. Si un événement approche et n'a pas encore été signalé, prépare un court brief. Sinon réponds [NOTHING_NEW].",
+                    "Check my calendar for the next 60 minutes. If an event is coming up and hasn't been flagged yet, prepare a short brief. Otherwise reply [NOTHING_NEW]."
+                ),
                 icon = "event"
             ),
             RoutinePreset(
                 id = "morning_brief",
-                name = "Brief matinal",
-                description = "Chaque matin ouvré à 8h : emails prioritaires, agenda et rappels clés.",
+                name = L10n.tr("Brief matinal", "Morning Brief"),
+                description = L10n.tr(
+                    "Chaque matin ouvré à 8h : emails prioritaires, agenda et rappels clés.",
+                    "Every weekday at 8:00 AM: priority emails, calendar, and key reminders."
+                ),
                 kind = "recurring",
                 cron = "0 8 * * 1-5",
                 notifyOnlyIfRelevant = false,
-                prompt = "Prépare mon brief matinal : emails importants, rendez-vous du jour et priorités.",
+                prompt = L10n.tr(
+                    "Prépare mon brief matinal : emails importants, rendez-vous du jour et priorités.",
+                    "Prepare my morning brief: important emails, today's schedule, and top priorities."
+                ),
                 icon = "wb_sunny"
             ),
             RoutinePreset(
                 id = "web_watcher",
-                name = "Veille page web / prix",
-                description = "Surveille un tarif ou une page toutes les 4h et n'alerte qu'en cas de changement.",
+                name = L10n.tr("Veille page web / prix", "Web Page & Price Watcher"),
+                description = L10n.tr(
+                    "Surveille un tarif ou une page toutes les 4h et n'alerte qu'en cas de changement.",
+                    "Watches a price or webpage every 4h and alerts you only when something changes."
+                ),
                 kind = "watcher",
                 cron = "0 */4 * * *",
                 notifyOnlyIfRelevant = true,
-                prompt = "Vérifie la page suivie et compare avec l'état précédent. Alerte-moi uniquement si le prix ou le contenu a changé, sinon réponds [NOTHING_NEW].",
+                prompt = L10n.tr(
+                    "Vérifie la page suivie et compare avec l'état précédent. Alerte-moi uniquement si le prix ou le contenu a changé, sinon réponds [NOTHING_NEW].",
+                    "Check the tracked page and compare with the previous state. Alert me only if the price or content changed, otherwise reply [NOTHING_NEW]."
+                ),
                 icon = "travel_explore"
             )
         )
@@ -4378,44 +4845,62 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             RemoteMcpPreset(
                 id = "notion",
                 name = "Notion",
-                description = "Pages, bases de données et notes Notion via MCP distant.",
+                description = L10n.tr(
+                    "Pages, bases de données et notes Notion connectées.",
+                    "Connect your Notion pages, databases, and notes."
+                ),
                 defaultUrl = "https://mcp.notion.com/mcp",
-                authHint = "Jeton d'intégration Notion (ntn_…)"
+                authHint = L10n.tr("Jeton d'intégration Notion (ntn_…)", "Notion integration token (ntn_…)")
             ),
             RemoteMcpPreset(
                 id = "github",
                 name = "GitHub",
-                description = "Issues, pull requests, dépôts et recherche de code.",
+                description = L10n.tr(
+                    "Issues, pull requests, dépôts et recherche de code.",
+                    "Issues, pull requests, repositories, and code search."
+                ),
                 defaultUrl = "https://api.githubcopilot.com/mcp/",
-                authHint = "Personal Access Token GitHub (ghp_…)"
+                authHint = L10n.tr("Personal Access Token GitHub (ghp_…)", "GitHub Personal Access Token (ghp_…)")
             ),
             RemoteMcpPreset(
                 id = "linear",
                 name = "Linear",
-                description = "Tickets, cycles et feuilles de route produit.",
+                description = L10n.tr(
+                    "Tickets, cycles et feuilles de route produit.",
+                    "Issues, cycles, and product roadmaps."
+                ),
                 defaultUrl = "https://mcp.linear.app/mcp",
-                authHint = "Clé API Linear (lin_api_…)"
+                authHint = L10n.tr("Clé API Linear (lin_api_…)", "Linear API key (lin_api_…)")
             ),
             RemoteMcpPreset(
                 id = "slack",
                 name = "Slack",
-                description = "Canaux, messages et résumés d'équipe.",
+                description = L10n.tr(
+                    "Canaux, messages et résumés d'équipe.",
+                    "Channels, messages, and team recaps."
+                ),
                 defaultUrl = "https://mcp.slack.com/mcp",
-                authHint = "Jeton Bot ou Utilisateur Slack (xoxb-…)"
+                authHint = L10n.tr("Jeton Bot ou Utilisateur Slack (xoxb-…)", "Slack Bot or User token (xoxb-…)")
             ),
             RemoteMcpPreset(
                 id = "zapier",
                 name = "Zapier",
-                description = "Déclenche des milliers d'automatisations tierces.",
+                description = L10n.tr(
+                    "Déclenche des milliers d'automatisations tierces.",
+                    "Trigger thousands of third-party automations."
+                ),
                 defaultUrl = "https://mcp.zapier.com/api/mcp/mcp",
-                authHint = "Clé MCP Zapier"
+                authHint = L10n.tr("Clé d'accès Zapier", "Zapier access key")
             ),
             RemoteMcpPreset(
                 id = "custom",
-                name = "Personnalisé",
-                description = "N'importe quel serveur MCP Streamable HTTP HTTPS.",
+                name = L10n.tr("Personnalisé", "Custom"),
+                description = L10n.tr(
+                    "N'importe quel service compatible HTTPS.",
+                    "Any compatible HTTPS tool server."
+                ),
                 defaultUrl = "",
-                authHint = "Jeton Bearer optionnel"
+                authHint = L10n.tr("Jeton d'accès optionnel", "Optional access token")
             )
         )
 
@@ -4423,8 +4908,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             ArtifactRecord(
                 id = "demo_art_1",
                 threadId = "main",
-                title = "Synthèse des emails prioritaires",
-                filename = "synthese-mails.md",
+                title = L10n.tr("Synthèse des emails prioritaires", "Priority emails digest"),
+                filename = L10n.tr("synthese-mails.md", "email-digest.md"),
                 mimeType = "text/markdown",
                 sizeBytes = 3420L,
                 downloadUrl = "/api/artifacts/demo_art_1/download",
@@ -4439,7 +4924,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 name = "AGY (Antigravity)",
                 command = "agy",
                 installed = true,
-                description = "Moteur par défaut · navigation, connecteurs et tâches autonomes",
+                description = L10n.tr(
+                    "IA par défaut · navigation, connecteurs et tâches autonomes",
+                    "Default AI · browsing, connected apps, and autonomous tasks"
+                ),
                 installable = false
             ),
             AcpEngineInfo(
@@ -4447,7 +4935,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 name = "Claude Code",
                 command = "claude",
                 installed = true,
-                description = "Agent Anthropic ACP · analyse approfondie et code",
+                description = L10n.tr(
+                    "IA Anthropic · analyse approfondie et code",
+                    "Anthropic AI · deep analysis and coding"
+                ),
                 installable = true,
                 packageName = "@zed-industries/claude-code-acp",
                 envKeyName = "ANTHROPIC_API_KEY",
@@ -4459,7 +4950,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 name = "Codex CLI",
                 command = "codex",
                 installed = false,
-                description = "Agent OpenAI ACP · automatisation et scripts",
+                description = L10n.tr(
+                    "IA OpenAI · automatisation et scripts",
+                    "OpenAI · automation and scripting"
+                ),
                 installable = true,
                 packageName = "@zed-industries/codex-acp",
                 envKeyName = "OPENAI_API_KEY",
@@ -4470,7 +4964,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 name = "OpenCode",
                 command = "opencode",
                 installed = false,
-                description = "Agent open-source ACP multi-modèles",
+                description = L10n.tr(
+                    "IA open-source multi-modèles",
+                    "Open-source multi-model AI"
+                ),
                 installable = true,
                 packageName = "opencode-ai",
                 envKeyName = "OPENROUTER_API_KEY",
@@ -4498,10 +4995,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             ExternalChannelView(
                 id = "webhook_demo_1",
                 kind = "webhook",
-                displayName = "Pont WhatsApp / Webhook",
+                displayName = L10n.tr("Pont WhatsApp / Webhook", "WhatsApp / Webhook Bridge"),
                 enabled = true,
                 connected = true,
-                webhookUrl = "https://hooks.exemple.fr/ruzu-whatsapp",
+                webhookUrl = L10n.tr("https://hooks.exemple.fr/ruzu-whatsapp", "https://hooks.example.com/ruzu-whatsapp"),
                 inboundPath = "/api/channels/webhook/webhook_demo_1/inbound",
                 hasSecret = true,
                 forwardWatchers = true,
@@ -4520,7 +5017,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     routineId = "demo_routine_1",
                     status = "ok",
                     suppressed = false,
-                    summary = "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                    summary = L10n.tr(
+                        "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                        "Summarized 3 priority emails and 2 meetings."
+                    ),
                     durationMs = 1420L,
                     createdAt = now - 7_200_000L
                 ),
@@ -4529,7 +5029,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     routineId = "demo_routine_1",
                     status = "ok",
                     suppressed = false,
-                    summary = "Brief matinal envoyé (1 facture à valider, 3 réunions).",
+                    summary = L10n.tr(
+                        "Brief matinal envoyé (1 facture à valider, 3 réunions).",
+                        "Morning brief sent (1 invoice to review, 3 meetings)."
+                    ),
                     durationMs = 1180L,
                     createdAt = now - 93_600_000L
                 )
@@ -4543,7 +5046,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     routineId = "demo_routine_2",
                     status = "silent",
                     suppressed = true,
-                    summary = "Meilleur vol stable à 812 € (ANA NH216) — aucun changement.",
+                    summary = L10n.tr(
+                        "Meilleur vol stable à 812 € (ANA NH216) — aucun changement.",
+                        "Best fare unchanged at €812 (ANA NH216) — no change."
+                    ),
                     durationMs = 640L,
                     createdAt = now - 1_800_000L
                 ),
@@ -4552,7 +5058,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     routineId = "demo_routine_2",
                     status = "silent",
                     suppressed = true,
-                    summary = "Tarif inchangé à 812 € — veille silencieuse.",
+                    summary = L10n.tr(
+                        "Tarif inchangé à 812 € — veille silencieuse.",
+                        "Fare still €812 — quiet check."
+                    ),
                     durationMs = 590L,
                     createdAt = now - 16_200_000L
                 ),
@@ -4561,7 +5070,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     routineId = "demo_routine_2",
                     status = "ok",
                     suppressed = false,
-                    summary = "Baisse détectée : ANA NH216 passé de 849 € à 812 € A/R.",
+                    summary = L10n.tr(
+                        "Baisse détectée : ANA NH216 passé de 849 € à 812 € A/R.",
+                        "Price drop detected: ANA NH216 down from €849 to €812 round-trip."
+                    ),
                     durationMs = 1850L,
                     createdAt = now - 30_600_000L
                 )
@@ -4570,13 +5082,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         val demoProfile = UserProfile(
-            displayName = "Étienne",
-            tone = "Direct et concis",
-            language = "fr",
-            timezone = "Europe/Paris",
-            emailSignature = "Bien cordialement,\nÉtienne",
-            workContext = "Fondateur produit · Paris",
-            preferencesSummary = "Vols directs le matin, réponses courtes orientées action.",
+            displayName = L10n.tr("Étienne", "Alex"),
+            tone = L10n.tr("Direct et concis", "Direct & concise"),
+            language = L10n.tr("fr", "en"),
+            timezone = java.util.TimeZone.getDefault().id.ifBlank { "Europe/Paris" },
+            emailSignature = L10n.tr("Bien cordialement,\nÉtienne", "Best,\nAlex"),
+            workContext = L10n.tr("Fondateur produit · Paris", "Product builder · Paris"),
+            preferencesSummary = L10n.tr(
+                "Vols directs le matin, réponses courtes orientées action.",
+                "Morning direct flights, concise action-oriented replies."
+            ),
             updatedAt = now - 86_400_000L
         )
 
@@ -4595,7 +5110,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             startMinute = 30,
             endHour = 7,
             endMinute = 30,
-            timezone = "Europe/Paris",
+            timezone = java.util.TimeZone.getDefault().id.ifBlank { "Europe/Paris" },
             allowSentinelUrgent = true,
             digestPendingCount = 2
         )
@@ -4604,7 +5119,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 config = state.config.copy(isDemoMode = true),
                 wsState = WsConnectionState.CONNECTED,
-                health = HealthResponse(ok = true, serverName = "Ruzu Démo", acpReady = true, browserReady = true),
+                health = HealthResponse(
+                    ok = true,
+                    serverName = L10n.tr("Ruzu Démo", "Ruzu Demo"),
+                    acpReady = true,
+                    browserReady = true
+                ),
                 activeThreadId = "main",
                 threads = demoThreads,
                 gpmConfig = GpmExtensionConfig(
@@ -4622,7 +5142,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         id = "google_workspace",
                         kind = "google_workspace",
                         displayName = "Google Workspace",
-                        description = "Gmail, Agenda, Drive, Docs et Sheets via API native (10× plus rapide que le navigateur).",
+                        description = L10n.tr(
+                            "Gmail, Agenda, Drive, Docs et Sheets via API native (10× plus rapide que le navigateur).",
+                            "Gmail, Calendar, Drive, Docs, and Sheets via native API (10× faster than browsing)."
+                        ),
                         connected = true,
                         enabled = true,
                         autonomy = "ask_before_write",
@@ -4634,33 +5157,49 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     ConnectorView(
                         id = "email_imap",
                         kind = "email_imap",
-                        displayName = "Email universel (IMAP / SMTP)",
-                        description = "Gmail (mot de passe d'application), iCloud, Outlook, OVH Mail, Fastmail — zéro limite OAuth.",
+                        displayName = L10n.tr("Email universel (IMAP / SMTP)", "Universal Email (IMAP / SMTP)"),
+                        description = L10n.tr(
+                            "Gmail (mot de passe d'application), iCloud, Outlook, OVH Mail, Fastmail — zéro limite OAuth.",
+                            "Gmail (app password), iCloud, Outlook, OVH Mail, Fastmail — no OAuth limits."
+                        ),
                         connected = false,
                         enabled = false,
                         autonomy = "ask_before_write",
                         authMode = "imap_smtp",
-                        capabilities = listOf("Recherche", "Lecture", "Brouillons", "Envoi SMTP"),
+                        capabilities = L10n.tr(
+                            "Recherche|Lecture|Brouillons|Envoi SMTP",
+                            "Search|Read|Drafts|SMTP Send"
+                        ).split("|"),
                         toolsCount = 4
                     ),
                     ConnectorView(
                         id = "web_fetch",
                         kind = "web_fetch",
-                        displayName = "Lecture Web rapide",
-                        description = "Lit instantanément articles, docs et JSON sans lancer Chrome (protégé anti-SSRF).",
+                        displayName = L10n.tr("Lecture Web rapide", "Fast Web Reader"),
+                        description = L10n.tr(
+                            "Lit instantanément articles, docs et JSON sans lancer le navigateur.",
+                            "Instantly reads articles, docs, and JSON without launching a browser."
+                        ),
                         connected = true,
                         enabled = true,
                         autonomy = "autonomous",
-                        accountLabel = "Intégré · Zéro configuration",
+                        accountLabel = L10n.tr("Intégré · Zéro configuration", "Built-in · Zero setup"),
                         authMode = "none",
-                        capabilities = listOf("HTML → Texte", "JSON", "Anti-SSRF"),
+                        capabilities = listOf(
+                            L10n.tr("HTML → Texte", "HTML → Text"),
+                            "JSON",
+                            L10n.tr("Sécurisé", "Protected")
+                        ),
                         toolsCount = 1
                     ),
                     ConnectorView(
                         id = "mcp_notion",
                         kind = "remote_mcp",
                         displayName = "Notion",
-                        description = "Pages et bases Notion connectées via MCP distant.",
+                        description = L10n.tr(
+                            "Pages et bases Notion connectées à ton gardien.",
+                            "Notion pages and databases connected to your keeper."
+                        ),
                         connected = true,
                         enabled = true,
                         autonomy = "ask_before_write",
@@ -4673,7 +5212,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 ),
                 emailPresets = listOf(
-                    EmailPreset("gmail", "Gmail (Mot de passe d'application)", "imap.gmail.com", 993, true, "smtp.gmail.com", 465, true),
+                    EmailPreset(
+                        "gmail",
+                        L10n.tr("Gmail (Mot de passe d'application)", "Gmail (App Password)"),
+                        "imap.gmail.com", 993, true, "smtp.gmail.com", 465, true
+                    ),
                     EmailPreset("icloud", "iCloud Mail", "imap.mail.me.com", 993, true, "smtp.mail.me.com", 587, false),
                     EmailPreset("outlook", "Outlook / Office 365", "outlook.office365.com", 993, true, "smtp.office365.com", 587, false),
                     EmailPreset("ovh", "OVHcloud Mail", "ssl0.ovh.net", 993, true, "ssl0.ovh.net", 465, true),
@@ -4689,9 +5232,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 routines = listOf(
                     RoutineRecord(
                         id = "demo_routine_1",
-                        name = "Brief matinal",
+                        name = L10n.tr("Brief matinal", "Morning Brief"),
                         cron = "0 8 * * 1-5",
-                        prompt = "Résume mes emails prioritaires et mes rendez-vous du jour.",
+                        prompt = L10n.tr(
+                            "Résume mes emails prioritaires et mes rendez-vous du jour.",
+                            "Summarize my priority emails and today's meetings."
+                        ),
                         enabled = true,
                         kind = "recurring",
                         notifyOnlyIfRelevant = false,
@@ -4702,9 +5248,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                     RoutineRecord(
                         id = "demo_routine_2",
-                        name = "Veille vols Tokyo",
+                        name = L10n.tr("Veille vols Tokyo", "Tokyo Flight Watcher"),
                         cron = "0 */4 * * *",
-                        prompt = "Vérifie si un vol direct Paris-Tokyo passe sous 780€, sinon [NOTHING_NEW].",
+                        prompt = L10n.tr(
+                            "Vérifie si un vol direct Paris-Tokyo passe sous 780€, sinon [NOTHING_NEW].",
+                            "Check if a direct Paris–Tokyo flight drops under €780, otherwise [NOTHING_NEW]."
+                        ),
                         enabled = true,
                         kind = "watcher",
                         notifyOnlyIfRelevant = true,
@@ -4725,7 +5274,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     MemoryRecord(
                         id = "demo_mem_2",
                         category = "instruction",
-                        content = "Toujours demander une validation Sentinel avant d'envoyer un email.",
+                        content = L10n.tr(
+                            "Toujours demander une validation Sentinel avant d'envoyer un email.",
+                            "Always ask for Sentinel approval before sending an email."
+                        ),
                         source = "user",
                         pinned = true,
                         confidence = 1.0,
@@ -4736,7 +5288,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     MemoryRecord(
                         id = "demo_mem_1",
                         category = "preference",
-                        content = "Réponses concises en français, orientées action sur mobile.",
+                        content = L10n.tr(
+                            "Réponses concises en français, orientées action sur mobile.",
+                            "Concise, action-oriented answers on mobile."
+                        ),
                         source = "agent",
                         pinned = false,
                         confidence = 0.96,
@@ -4747,7 +5302,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     MemoryRecord(
                         id = "demo_mem_3",
                         category = "preference",
-                        content = "Préfère les réponses concises en français orientées action sur mobile.",
+                        content = L10n.tr(
+                            "Préfère les réponses concises en français orientées action sur mobile.",
+                            "Prefers concise action-oriented answers on mobile."
+                        ),
                         source = "agent",
                         pinned = false,
                         confidence = 0.85,
@@ -4757,7 +5315,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     MemoryRecord(
                         id = "demo_mem_4",
                         category = "goal",
-                        content = "Voyage à Tokyo prévu en octobre · budget vol direct inférieur à 850 €.",
+                        content = L10n.tr(
+                            "Voyage à Tokyo prévu en octobre · budget vol direct inférieur à 850 €.",
+                            "Tokyo trip planned for October · direct flight budget under €850."
+                        ),
                         source = "agent",
                         pinned = false,
                         confidence = 0.94,
@@ -4771,8 +5332,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         id = 105L,
                         category = "sentinel",
                         toolName = "gmail_send",
-                        title = "Session Sentinel autorisée · Gmail",
-                        detail = "Autorisation temporaire de 30 min accordée pour la tâche emails.",
+                        title = L10n.tr("Session Sentinel autorisée · Gmail", "Sentinel session approved · Gmail"),
+                        detail = L10n.tr(
+                            "Autorisation temporaire de 30 min accordée pour la tâche emails.",
+                            "Temporary 30-min permission granted for email tasks."
+                        ),
                         status = "approved",
                         createdAt = now - 360_000L,
                         threadId = "main",
@@ -4783,8 +5347,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         id = 104L,
                         category = "browser",
                         toolName = "browser_navigate",
-                        title = "Comparaison vols ANA / Air France",
-                        detail = "Extraction de 6 vols directs Paris → Tokyo en octobre.",
+                        title = L10n.tr("Comparaison vols ANA / Air France", "ANA / Air France flight comparison"),
+                        detail = L10n.tr(
+                            "Extraction de 6 vols directs Paris → Tokyo en octobre.",
+                            "Checked 6 direct Paris → Tokyo flights for October."
+                        ),
                         status = "ok",
                         createdAt = now - 1_800_000L,
                         threadId = "demo_goal_japan",
@@ -4795,8 +5362,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         id = 103L,
                         category = "memory",
                         toolName = "memory_save",
-                        title = "Souvenir enregistré · Objectif Japon",
-                        detail = "Budget vol direct Paris → Tokyo inférieur à 850 €.",
+                        title = L10n.tr("Souvenir enregistré · Objectif Japon", "Memory saved · Japan Goal"),
+                        detail = L10n.tr(
+                            "Budget vol direct Paris → Tokyo inférieur à 850 €.",
+                            "Direct Paris → Tokyo flight budget under €850."
+                        ),
                         status = "ok",
                         createdAt = now - 3_600_000L,
                         threadId = "demo_goal_japan",
@@ -4807,8 +5377,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         id = 102L,
                         category = "routine",
                         toolName = "routine_run",
-                        title = "Routine · Brief matinal",
-                        detail = "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                        title = L10n.tr("Routine · Brief matinal", "Routine · Morning Brief"),
+                        detail = L10n.tr(
+                            "3 emails prioritaires et 2 rendez-vous synthétisés.",
+                            "Summarized 3 priority emails and 2 meetings."
+                        ),
                         status = "ok",
                         createdAt = now - 7_200_000L,
                         threadId = "main",
@@ -4819,7 +5392,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         id = 101L,
                         category = "connector",
                         toolName = "web_fetch",
-                        title = "Lecture web",
+                        title = L10n.tr("Lecture web", "Web reader"),
                         detail = "https://ruzu.me",
                         status = "ok",
                         createdAt = now - 14_400_000L,
@@ -4859,7 +5432,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             name = "memory_search",
                             status = "running",
                             startedAt = step1Start,
-                            summary = "Recherche dans ta mémoire souveraine…"
+                            summary = L10n.tr("Recherche dans ta mémoire privée…", "Searching your private memory…")
                         )
                     )
                 )
@@ -4875,14 +5448,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                             startedAt = step1Start,
                             finishedAt = step1Start + 420L,
                             durationMs = 420L,
-                            summary = "Mémoire souveraine consultée (2 faits pertinents)"
+                            summary = L10n.tr(
+                                "Mémoire privée consultée (2 faits pertinents)",
+                                "Checked your private memory (2 relevant facts)"
+                            )
                         ),
                         ToolEventRecord(
                             id = "demo_step_2",
                             name = "web_fetch",
                             status = "running",
                             startedAt = step1Start + 420L,
-                            summary = "Préparation de la réponse…"
+                            summary = L10n.tr("Préparation de la réponse…", "Preparing reply…")
                         )
                     )
                 )
@@ -4893,32 +5469,47 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 val approval = VaultApprovalRequest(
                     id = "demo-sentinel-${System.currentTimeMillis()}",
                     domain = "sentinel",
-                    reason = "Ruzu souhaite envoyer cet email via Gmail :",
+                    reason = L10n.tr(
+                        "Ruzu souhaite envoyer cet email via Gmail :",
+                        "Ruzu wants to send this email via Gmail:"
+                    ),
                     kind = "choice",
-                    title = "Validation · Envoi d'email",
+                    title = L10n.tr("Validation · Envoi d'email", "Approval · Send email"),
                     allowCancel = true,
                     previewFields = listOf(
-                        VaultPreviewField("À", "alex@exemple.fr"),
-                        VaultPreviewField("Objet", "Point projet de demain"),
-                        VaultPreviewField("Aperçu", "Bonjour Alex, je te confirme notre appel demain à 10h. À très vite !")
+                        VaultPreviewField(
+                            L10n.tr("À", "To"),
+                            L10n.tr("alex@exemple.fr", "alex@example.com")
+                        ),
+                        VaultPreviewField(
+                            L10n.tr("Objet", "Subject"),
+                            L10n.tr("Point projet de demain", "Tomorrow's project sync")
+                        ),
+                        VaultPreviewField(
+                            L10n.tr("Aperçu", "Preview"),
+                            L10n.tr(
+                                "Bonjour Alex, je te confirme notre appel demain à 10h. À très vite !",
+                                "Hi Alex, confirming our call tomorrow at 10 AM. Talk soon!"
+                            )
+                        )
                     ),
                     choices = listOf(
                         VaultChoiceOption(
                             id = "approve",
-                            label = "Envoyer l'email",
-                            description = "Envoi immédiat via API Gmail",
+                            label = L10n.tr("Envoyer l'email", "Send email"),
+                            description = L10n.tr("Envoi immédiat via Gmail", "Send immediately via Gmail"),
                             secondary = false
                         ),
                         VaultChoiceOption(
                             id = "approve_session",
-                            label = "Autoriser pour cette tâche (30 min)",
-                            description = "Ne plus redemander pendant 30 min",
+                            label = L10n.tr("Autoriser pour cette tâche (30 min)", "Allow for this task (30 min)"),
+                            description = L10n.tr("Ne plus redemander pendant 30 min", "Don't ask again for 30 min"),
                             secondary = false
                         ),
                         VaultChoiceOption(
                             id = "draft",
-                            label = "Enregistrer en brouillon",
-                            description = "Aucun envoi — tu pourras relire avant",
+                            label = L10n.tr("Enregistrer en brouillon", "Save as draft"),
+                            description = L10n.tr("Aucun envoi — tu pourras relire avant", "Not sent — review it first"),
                             secondary = false
                         )
                     ),
@@ -4937,28 +5528,34 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 val approval = VaultApprovalRequest(
                     id = "demo-choice-${System.currentTimeMillis()}",
                     domain = "elevenlabs.io",
-                    reason = "Choisis ta méthode de connexion préférée :",
+                    reason = L10n.tr("Choisis ta méthode de connexion préférée :", "Choose how you'd like to sign in:"),
                     kind = "choice",
-                    title = "Connexion à ElevenLabs",
-                    secondaryLabel = "Autres moyens de se connecter",
+                    title = L10n.tr("Connexion à ElevenLabs", "Sign in to ElevenLabs"),
+                    secondaryLabel = L10n.tr("Autres moyens de se connecter", "Other ways to sign in"),
                     allowCancel = true,
                     choices = listOf(
                         VaultChoiceOption(
                             id = "gpm",
-                            label = "Continuer avec Google Password Manager",
-                            description = "Remplissage automatique sécurisé",
+                            label = L10n.tr(
+                                "Continuer avec Google Password Manager",
+                                "Continue with Google Password Manager"
+                            ),
+                            description = L10n.tr("Remplissage automatique sécurisé", "Secure automatic fill"),
                             secondary = false
                         ),
                         VaultChoiceOption(
                             id = "google_sso",
-                            label = "Se connecter avec Google (Google Sign-In)",
-                            description = "Compte Google connecté",
+                            label = L10n.tr(
+                                "Se connecter avec Google (Google Sign-In)",
+                                "Sign in with Google"
+                            ),
+                            description = L10n.tr("Compte Google connecté", "Connected Google account"),
                             secondary = true
                         ),
                         VaultChoiceOption(
                             id = "manual",
-                            label = "Saisir mes identifiants",
-                            description = "Depuis ton téléphone",
+                            label = L10n.tr("Saisir mes identifiants", "Enter my credentials"),
+                            description = L10n.tr("Depuis ton téléphone", "From your phone"),
                             secondary = true
                         )
                     ),
@@ -4970,7 +5567,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         streamingTools = emptyList(),
                         activeVaultApproval = approval,
                         approvalStep = "choice",
-                        approvalPromptHint = "Choisis ta méthode de connexion :"
+                        approvalPromptHint = L10n.tr("Choisis ta méthode de connexion :", "Choose how to sign in:")
                     )
                 }
             } else {
@@ -4979,21 +5576,27 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     id = replyTs,
                     threadId = activeTid,
                     role = "assistant",
-                    text = "Reçu en mode démo ! Sur ta propre VM **Ruzu**, je pilote ton navigateur en autonomie et j'exécute tes tâches en arrière-plan.\n\nAppuie sur **Connecter ma VM →** en haut pour scanner le QR code de ton serveur.",
+                    text = L10n.tr(
+                        "Reçu en mode démo ! Sur ton serveur privé **Ruzu**, je pilote ton navigateur en autonomie et j'exécute tes tâches en arrière-plan.\n\nAppuie sur **Connecter mon serveur →** en haut pour scanner le QR code de ton serveur.",
+                        "Got it in demo mode! On your private **Ruzu** server, I can browse autonomously and run tasks for you in the background.\n\nTap **Connect my server →** at the top to scan your server's QR code."
+                    ),
                     toolEvents = listOf(
                         ToolEventRecord(
                             id = "demo_step_1",
                             name = "memory_search",
                             status = "done",
                             durationMs = 420L,
-                            summary = "Mémoire souveraine consultée (2 faits pertinents)"
+                            summary = L10n.tr(
+                                "Mémoire privée consultée (2 faits pertinents)",
+                                "Checked your private memory (2 relevant facts)"
+                            )
                         ),
                         ToolEventRecord(
                             id = "demo_step_2",
                             name = "web_fetch",
                             status = "done",
                             durationMs = 450L,
-                            summary = "Synthèse préparée"
+                            summary = L10n.tr("Synthèse préparée", "Summary ready")
                         )
                     ),
                     createdAt = replyTs
@@ -5033,14 +5636,24 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildDemoArtifactContent(artifact: ArtifactRecord): String {
-        return when (artifact.filename) {
-            "comparatif-vols.csv" -> """
+        return if (artifact.id == "demo_art_2" || artifact.filename.endsWith(".csv", ignoreCase = true)) {
+            L10n.tr(
+                """
                 Compagnie,Vol,Depart,Arrivee,Prix_EUR,Escale
                 ANA,NH216,2026-10-12 20:00,2026-10-13 15:25,812,Direct
                 Air France,AF274,2026-10-12 21:55,2026-10-13 17:30,849,Direct
                 JAL,JL046,2026-10-13 19:15,2026-10-14 14:40,865,Direct
-            """.trimIndent()
-            else -> """
+                """.trimIndent(),
+                """
+                Airline,Flight,Departure,Arrival,Price_EUR,Stops
+                ANA,NH216,2026-10-12 20:00,2026-10-13 15:25,812,Direct
+                Air France,AF274,2026-10-12 21:55,2026-10-13 17:30,849,Direct
+                JAL,JL046,2026-10-13 19:15,2026-10-14 14:40,865,Direct
+                """.trimIndent()
+            )
+        } else {
+            L10n.tr(
+                """
                 # ${artifact.title.ifBlank { artifact.filename }}
 
                 Document généré par Ruzu (mode démo hors ligne).
@@ -5048,14 +5661,26 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 - 3 emails prioritaires identifiés aujourd'hui
                 - 1 action recommandée : confirmer le rendez-vous projet avec Alex
                 - Aucun email envoyé sans validation Sentinel
-            """.trimIndent()
+                """.trimIndent(),
+                """
+                # ${artifact.title.ifBlank { artifact.filename }}
+
+                Document generated by Ruzu (offline demo mode).
+
+                - 3 priority emails identified today
+                - 1 suggested action: confirm tomorrow's project sync with Alex
+                - No email sent without Sentinel approval
+                """.trimIndent()
+            )
         }
     }
 
     fun testConnection(serverUrl: String, authToken: String) {
         val trimmed = serverUrl.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(settingsTestStatus = "URL de ta VM requise.") }
+            _uiState.update {
+                it.copy(settingsTestStatus = L10n.tr("Adresse du serveur requise.", "Server URL is required."))
+            }
             return
         }
         val probeApi = HubApiClient().apply {
@@ -5064,21 +5689,28 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 authToken = authToken.trim()
             )
         }
-        _uiState.update { it.copy(settingsTestStatus = "Test en cours…") }
+        _uiState.update { it.copy(settingsTestStatus = L10n.tr("Test en cours…", "Testing connection…")) }
         viewModelScope.launch {
             runCatching {
                 val health = probeApi.getHealth()
                 probeApi.getMessages()
                 health
             }.onSuccess { h ->
-                val acp = if (h.acpReady) "ACP prêt" else "ACP en démarrage"
-                val browser = if (h.browserReady) "Chrome prêt" else "Chrome hors ligne"
+                val aiReady = if (h.acpReady) L10n.tr("IA prête", "AI ready") else L10n.tr("IA en démarrage", "AI starting")
+                val browser = if (h.browserReady) L10n.tr("Navigateur prêt", "Browser ready") else L10n.tr("Navigateur hors ligne", "Browser offline")
                 _uiState.update {
-                    it.copy(settingsTestStatus = "Connexion réussie · $acp · $browser")
+                    it.copy(
+                        settingsTestStatus = L10n.tr(
+                            "Connexion réussie · $aiReady · $browser",
+                            "Connected · $aiReady · $browser"
+                        )
+                    )
                 }
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(settingsTestStatus = "Échec : ${err.message}")
+                    it.copy(
+                        settingsTestStatus = L10n.tr("Échec : ${err.message}", "Failed: ${err.message}")
+                    )
                 }
             }
         }
@@ -5202,7 +5834,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             val msg = ChatMessage(
                 id = now,
                 role = "routine",
-                text = "**${routine.name}** (démo) : exécution simulée terminée avec succès."
+                text = L10n.tr(
+                    "**${routine.name}** (démo) : exécution simulée terminée avec succès.",
+                    "**${routine.name}** (demo): simulated run completed successfully."
+                )
             )
             _uiState.update { state ->
                 state.copy(
@@ -5300,7 +5935,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(routines = state.routines.map { if (it.id == id) updated else it })
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message ?: "Mise à jour impossible.") }
+                _uiState.update {
+                    it.copy(errorMessage = err.message ?: L10n.tr("Mise à jour impossible.", "Unable to update."))
+                }
             }
         }
     }
@@ -5322,7 +5959,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
             val snoozed = RoutineRecord(
                 id = "demo_snooze_$now",
-                name = "${base.name} (reporté)",
+                name = L10n.tr("${base.name} (reporté)", "${base.name} (snoozed)"),
                 cron = "",
                 prompt = base.prompt,
                 enabled = true,
@@ -5336,9 +5973,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     routines = listOf(snoozed) + state.routines,
                     errorMessage = if (untilTomorrowMorning) {
-                        "Reporté à demain 9h00 (démo)."
+                        L10n.tr("Reporté à demain 9h00 (démo).", "Snoozed until tomorrow 9:00 AM (demo).")
                     } else {
-                        "Reporté de ${minutes ?: 15} min (démo)."
+                        L10n.tr(
+                            "Reporté de ${minutes ?: 15} min (démo).",
+                            "Snoozed for ${minutes ?: 15} min (demo)."
+                        )
                     }
                 )
             }
@@ -5361,7 +6001,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(routines = nextList)
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message ?: "Report impossible.") }
+                _uiState.update {
+                    it.copy(errorMessage = err.message ?: L10n.tr("Report impossible.", "Unable to snooze."))
+                }
             }
         }
     }
@@ -5425,7 +6067,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         endMinute = endMinute.coerceIn(0, 59),
                         allowSentinelUrgent = allowSentinelUrgent
                     ),
-                    quietHoursStatusMessage = "Heures calmes enregistrées (mode démo)."
+                    quietHoursStatusMessage = L10n.tr(
+                        "Heures calmes enregistrées (mode démo).",
+                        "Quiet hours saved (demo mode)."
+                    )
                 )
             }
             return
@@ -5448,14 +6093,21 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         quietHours = saved,
                         isSavingQuietHours = false,
-                        quietHoursStatusMessage = "Heures calmes enregistrées sur ta VM."
+                        quietHoursStatusMessage = L10n.tr(
+                            "Heures calmes enregistrées sur ton serveur privé.",
+                            "Quiet hours saved on your private server."
+                        )
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isSavingQuietHours = false,
-                        quietHoursStatusMessage = err.message ?: "Impossible d'enregistrer les heures calmes."
+                        quietHoursStatusMessage = err.message
+                            ?: L10n.tr(
+                                "Impossible d'enregistrer les heures calmes.",
+                                "Unable to save quiet hours."
+                            )
                     )
                 }
             }

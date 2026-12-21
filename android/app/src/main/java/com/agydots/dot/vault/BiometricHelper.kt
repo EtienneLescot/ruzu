@@ -4,6 +4,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.agydots.dot.ui.L10n
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -21,7 +22,12 @@ object BiometricHelper {
         val canAuth = manager.canAuthenticate(ALLOWED_AUTHENTICATORS)
         if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
             return Result.failure(
-                IllegalStateException("Verrouillage biométrique ou PIN requis sur l'appareil pour déverrouiller le coffre.")
+                IllegalStateException(
+                    L10n.tr(
+                        "Verrouillage biométrique ou PIN requis sur l'appareil pour déverrouiller le coffre.",
+                        "Biometric or PIN screen lock is required on this device to unlock the vault."
+                    )
+                )
             )
         }
 

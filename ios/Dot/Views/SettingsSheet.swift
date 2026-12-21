@@ -13,50 +13,50 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Version") {
+                Section(tr("Version", "Version")) {
                     let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
                     let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "13"
                     HStack {
-                        Text("Application Ruzu")
+                        Text(tr("Application Ruzu", "Ruzu App"))
                         Spacer()
                         Text("v\(shortVer) (\(buildVer))")
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                Section("Authentification & Coffre-fort") {
+                Section(tr("Comptes & Coffre", "Accounts & Vault")) {
                     Button {
                         dismiss()
                         viewModel.isExtensionsOpen = true
                     } label: {
-                        Label("Comptes, Connecteurs & Coffre", systemImage: "lock.shield")
+                        Label(tr("Comptes, Connecteurs & Coffre", "Accounts, Connectors & Vault"), systemImage: "lock.shield")
                     }
                 }
 
-                Section("Contrôle & Transparence") {
+                Section(tr("Contrôle & Transparence", "Control & Transparency")) {
                     Button {
                         dismiss()
                         viewModel.memoryActivityInitialTab = 0
                         viewModel.isMemoryActivityOpen = true
                     } label: {
-                        Label("Mémoire, Activité & Fichiers", systemImage: "brain.head.profile")
+                        Label(tr("Mémoire, Activité & Fichiers", "Memory, Activity & Files"), systemImage: "brain.head.profile")
                     }
                     Button {
                         dismiss()
                         viewModel.isRoutinesOpen = true
                     } label: {
-                        Label("Veilles & Routines", systemImage: "clock")
+                        Label(tr("Veilles & Routines", "Watchers & Routines"), systemImage: "clock")
                     }
                     Button {
                         dismiss()
                         viewModel.isLiveBrowserOpen = true
                     } label: {
-                        Label("Navigateur en direct (VM)", systemImage: "globe")
+                        Label(tr("Navigateur en direct", "Live Browser"), systemImage: "globe")
                     }
                 }
 
                 // MARK: - Native Permissions & Universal Links Card
-                Section("Autorisations & Liens natifs") {
+                Section(tr("Autorisations & Liens natifs", "Permissions & Native Links")) {
                     Button {
                         showPermissionsSheet = true
                     } label: {
@@ -65,10 +65,10 @@ struct SettingsSheet: View {
                                 .font(.title3)
                                 .foregroundStyle(RuzuTheme.jade)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Autorisations & Liens natifs")
+                                Text(tr("Autorisations & Liens natifs", "Permissions & Native Links"))
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(RuzuTheme.textHi)
-                                Text("Notifications, micro, caméra, Face ID & Universal Links ruzu.me")
+                                Text(tr("Notifications, micro, caméra, Face ID & liens directs ruzu.me", "Notifications, mic, camera, Face ID & ruzu.me links"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -89,20 +89,20 @@ struct SettingsSheet: View {
                     .buttonStyle(.plain)
                 }
 
-                Section("Appairage rapide") {
+                Section(tr("Appairage rapide", "Quick Pairing")) {
                     Button {
                         viewModel.isQrScannerOpen = true
                     } label: {
-                        Label("Scanner un QR code d'appairage", systemImage: "qrcode.viewfinder")
+                        Label(tr("Scanner un QR code d'appairage", "Scan a pairing QR code"), systemImage: "qrcode.viewfinder")
                             .fontWeight(.semibold)
                     }
                     .tint(RuzuTheme.jade)
                 }
 
-                // MARK: - Multi-ACP Engine Selector, Installer & API Keys
+                // MARK: - Multi-AI Engine Selector, Installer & API Keys
                 Section {
                     if viewModel.engines.isEmpty {
-                        Text("Chargement des moteurs disponibles sur ta VM…")
+                        Text(tr("Chargement des IA disponibles sur ton serveur privé…", "Loading available AIs on your private server…"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -114,8 +114,8 @@ struct SettingsSheet: View {
                             HStack(spacing: 8) {
                                 ProgressView()
                                 Text(viewModel.installingEngineId != nil
-                                    ? "Installation du moteur ACP sur ta VM…"
-                                    : "Mise à jour du moteur ACP sur ta VM…")
+                                    ? tr("Installation de l'IA sur ton serveur privé…", "Installing AI on your private server…")
+                                    : tr("Mise à jour de l'IA sur ton serveur privé…", "Updating AI on your private server…"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -123,34 +123,37 @@ struct SettingsSheet: View {
                     }
                 } header: {
                     HStack {
-                        Text("Moteur d'agent (ACP)")
+                        Text(tr("Ton IA", "Your AI"))
                         if viewModel.focusEnginesInSettings {
                             Spacer()
-                            Text("Sélection")
+                            Text(tr("Sélection", "Selected"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.jade)
                         }
                     }
                 } footer: {
-                    Text("Installe et bascule entre AGY, Claude Code, Codex ou OpenCode en 1 tap. Les clés API sont chiffrées en AES-256-GCM sur ta VM et jamais exposées en clair.")
+                    Text(tr(
+                        "L'IA de ton choix (Gemini, Claude, ChatGPT…), installée et basculable en 1 tap. Tes clés API restent chiffrées sur ton serveur privé et ne sont jamais exposées en clair.",
+                        "Your AI of choice (Gemini, Claude, ChatGPT…), ready to install and switch in 1 tap. Your API keys stay encrypted on your private server and are never exposed in plaintext."
+                    ))
                 }
 
-                Section("Ta VM Ruzu") {
-                    TextField("URL HTTPS (sslip.io, Tailscale ou domaine)", text: $serverUrl)
+                Section(tr("Ton serveur privé", "Your private server")) {
+                    TextField(tr("URL HTTPS (sslip.io, Tailscale ou domaine)", "HTTPS URL (sslip.io, Tailscale or domain)"), text: $serverUrl)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    SecureField("Jeton d'accès (optionnel sur Tailscale)", text: $authToken)
+                    SecureField(tr("Jeton d'accès (optionnel sur Tailscale)", "Access token (optional on Tailscale)"), text: $authToken)
                 }
 
                 if let health = viewModel.health, let push = health.push {
-                    Section("État de la VM") {
-                        LabeledContent("Assistant Ruzu", value: health.acpReady ? "Prêt" : "Démarrage")
-                        LabeledContent("Navigateur", value: health.browserReady ? "Prêt" : "Hors ligne")
-                        LabeledContent("APNs iOS", value: push.apnsConfigured || push.relayConfigured == true ? "Configuré" : "Local")
-                        LabeledContent("FCM Android", value: push.fcmConfigured || push.relayConfigured == true ? "Configuré" : "Local")
+                    Section(tr("État du serveur privé", "Private server status")) {
+                        LabeledContent(tr("Gardien IA Ruzu", "Ruzu AI Keeper"), value: health.acpReady ? tr("Prêt", "Ready") : tr("Démarrage", "Starting"))
+                        LabeledContent(tr("Navigateur", "Browser"), value: health.browserReady ? tr("Prêt", "Ready") : tr("Hors ligne", "Offline"))
+                        LabeledContent("APNs iOS", value: push.apnsConfigured || push.relayConfigured == true ? tr("Configuré", "Configured") : tr("Local", "Local"))
+                        LabeledContent("FCM Android", value: push.fcmConfigured || push.relayConfigured == true ? tr("Configuré", "Configured") : tr("Local", "Local"))
                         if push.webPushConfigured == true {
-                            LabeledContent("Web Push (VAPID)", value: "Actif")
+                            LabeledContent("Web Push", value: tr("Actif", "Active"))
                         }
                     }
                 }
@@ -162,7 +165,12 @@ struct SettingsSheet: View {
                             .foregroundStyle(
                                 status.hasPrefix("Connexion réussie") ||
                                     status.hasPrefix("Moteur") ||
-                                    status.hasPrefix("Clé API")
+                                    status.hasPrefix("IA ") ||
+                                    status.hasPrefix("Clé API") ||
+                                    status.hasPrefix("Connected") ||
+                                    status.hasPrefix("AI ") ||
+                                    status.hasPrefix("Active AI") ||
+                                    status.hasPrefix("API key")
                                     ? RuzuTheme.jade
                                     : .secondary
                             )
@@ -170,32 +178,32 @@ struct SettingsSheet: View {
                 }
 
                 Section {
-                    Button("Tester la connexion") {
+                    Button(tr("Tester la connexion", "Test connection")) {
                         Task { await viewModel.testConnection(serverUrl: serverUrl, authToken: authToken) }
                     }
-                    Button("Enregistrer") {
+                    Button(tr("Enregistrer", "Save")) {
                         viewModel.saveSettings(serverUrl: serverUrl, authToken: authToken)
                     }
                     .fontWeight(.semibold)
                 }
 
                 Section {
-                    Button("Synchronisation Chrome (avancé)") {
+                    Button(tr("Synchronisation Chrome (avancé)", "Chrome sync (advanced)")) {
                         dismiss()
                         Task { await viewModel.openGoogleSignInInLiveBrowser() }
                     }
-                    Button("Changer de VM (écran d'accueil)") {
+                    Button(tr("Changer de serveur (écran d'accueil)", "Switch server (welcome screen)")) {
                         dismiss()
                         viewModel.exitToOnboarding()
                     }
-                    Button("Nouveau fil (effacer l'historique)", role: .destructive) {
+                    Button(tr("Nouveau fil (effacer l'historique)", "New thread (clear history)"), role: .destructive) {
                         Task { await viewModel.resetThread() }
                     }
                 } footer: {
                     Text("Ruzu iOS v1.7.0 (13)")
                 }
             }
-            .navigationTitle("Réglages Ruzu")
+            .navigationTitle(tr("Réglages Ruzu", "Ruzu Settings"))
             .onAppear {
                 serverUrl = viewModel.config.serverUrl
                 authToken = viewModel.config.authToken
@@ -214,7 +222,7 @@ struct SettingsSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
         }
@@ -249,7 +257,7 @@ struct SettingsSheet: View {
                     }
                     Spacer()
                     if isActive {
-                        Label("Actif", systemImage: "checkmark.circle.fill")
+                        Label(tr("Actif", "Active"), systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -259,7 +267,7 @@ struct SettingsSheet: View {
                     } else if isInstalling {
                         HStack(spacing: 4) {
                             ProgressView().controlSize(.mini)
-                            Text("Installation")
+                            Text(tr("Installation", "Installing"))
                                 .font(.caption2.weight(.semibold))
                         }
                         .padding(.horizontal, 8)
@@ -268,7 +276,7 @@ struct SettingsSheet: View {
                         .foregroundStyle(RuzuTheme.amber)
                         .clipShape(Capsule())
                     } else if engine.installed {
-                        Text("Installé")
+                        Text(tr("Installé", "Installed"))
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -276,7 +284,7 @@ struct SettingsSheet: View {
                             .foregroundStyle(RuzuTheme.textHi)
                             .clipShape(Capsule())
                     } else {
-                        Text("Non installé")
+                        Text(tr("Non installé", "Not installed"))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -293,7 +301,7 @@ struct SettingsSheet: View {
                         if isInstalling {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("Installer", systemImage: "arrow.down.circle.fill")
+                            Label(tr("Installer", "Install"), systemImage: "arrow.down.circle.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.onInk)
                         }
@@ -311,8 +319,8 @@ struct SettingsSheet: View {
                     } label: {
                         Label(
                             engine.hasCredentials
-                                ? "Clé API · \(engine.credentialHint ?? "OK")"
-                                : "Clé API",
+                                ? tr("Clé API · \(engine.credentialHint ?? "OK")", "API Key · \(engine.credentialHint ?? "OK")")
+                                : tr("Clé API", "API Key"),
                             systemImage: engine.hasCredentials ? "key.fill" : "key"
                         )
                         .font(.caption.weight(.semibold))
@@ -331,11 +339,11 @@ struct SettingsSheet: View {
                     set: { apiKeyDraftByEngine[engine.id] = $0 }
                 )
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Variable d'environnement : \(envKey)")
+                    Text(tr("Variable d'environnement : \(envKey)", "Environment variable: \(envKey)"))
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(RuzuTheme.textMuted)
 
-                    SecureField("Colle ta clé \(envKey)", text: draftBinding)
+                    SecureField(tr("Colle ta clé \(envKey)", "Paste your \(envKey) key"), text: draftBinding)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(10)
@@ -353,7 +361,7 @@ struct SettingsSheet: View {
                                 }
                             }
                         } label: {
-                            Text("Enregistrer la clé")
+                            Text(tr("Enregistrer la clé", "Save key"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.onInk)
                         }
@@ -365,7 +373,7 @@ struct SettingsSheet: View {
                         )
 
                         if engine.hasCredentials {
-                            Button("Supprimer", role: .destructive) {
+                            Button(tr("Supprimer", "Delete"), role: .destructive) {
                                 Task {
                                     await viewModel.deleteEngineCredentials(id: engine.id)
                                     expandedCredentialEngineId = nil

@@ -12,7 +12,7 @@ struct ThreadsSheet: View {
 
     private var displayedThreads: [ThreadRecord] {
         let base = viewModel.threads.isEmpty
-            ? [ThreadRecord(id: "main", title: "Fil principal", kind: "chat", status: "active", pinned: true)]
+            ? [ThreadRecord(id: "main", title: tr("Fil principal", "Main thread"), kind: "chat", status: "active", pinned: true)]
             : viewModel.threads
         return base.sorted { a, b in
             if a.id == "main" { return true }
@@ -25,11 +25,11 @@ struct ThreadsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Recherche dans tous les fils") {
+                Section(tr("Recherche dans tous les fils", "Search across all threads")) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
-                        TextField("Rechercher un message, un vol, une facture…", text: $searchQuery)
+                        TextField(tr("Rechercher un message, un vol, une facture…", "Search a message, flight, invoice…"), text: $searchQuery)
                             .autocorrectionDisabled()
                             .submitLabel(.search)
                             .onSubmit {
@@ -56,12 +56,12 @@ struct ThreadsSheet: View {
                             HStack(spacing: 8) {
                                 ProgressView()
                                     .controlSize(.small)
-                                Text("Recherche épisodique en cours…")
+                                Text(tr("Recherche en cours…", "Searching…"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         } else if viewModel.crossThreadSearchResults.isEmpty {
-                            Text("Aucun message trouvé pour « \(searchQuery) ».")
+                            Text(tr("Aucun message trouvé pour « \(searchQuery) ».", "No messages found for \"\(searchQuery)\"."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
@@ -81,7 +81,7 @@ struct ThreadsSheet: View {
                                             Text("·")
                                                 .font(.caption2)
                                                 .foregroundStyle(.tertiary)
-                                            Text(hit.role == "user" ? "Toi" : "Ruzu")
+                                            Text(hit.role == "user" ? tr("Toi", "You") : "Ruzu")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                             Spacer()
@@ -107,7 +107,7 @@ struct ThreadsSheet: View {
                     }
                 }
 
-                Section("Fils & Objectifs") {
+                Section(tr("Fils & Objectifs", "Threads & Goals")) {
                     ForEach(displayedThreads) { thread in
                         let isActive = thread.id == viewModel.activeThreadId
                         Button {
@@ -131,7 +131,7 @@ struct ThreadsSheet: View {
                                             .lineLimit(1)
 
                                         if thread.kind == "goal" {
-                                            Text("Objectif")
+                                            Text(tr("Objectif", "Goal"))
                                                 .font(.caption2.weight(.semibold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
@@ -165,7 +165,10 @@ struct ThreadsSheet: View {
                                     }
 
                                     HStack(spacing: 8) {
-                                        Text("\(thread.messageCount) message\(thread.messageCount > 1 ? "s" : "")")
+                                        Text(tr(
+                                            "\(thread.messageCount) message\(thread.messageCount > 1 ? "s" : "")",
+                                            "\(thread.messageCount) message\(thread.messageCount == 1 ? "" : "s")"
+                                        ))
                                             .font(.caption2)
                                             .foregroundStyle(.tertiary)
                                         if thread.updatedAt > 0 {
@@ -187,7 +190,10 @@ struct ThreadsSheet: View {
                                 Button {
                                     Task { await viewModel.togglePinThread(id: thread.id) }
                                 } label: {
-                                    Label(thread.pinned ? "Désépingler" : "Épingler", systemImage: thread.pinned ? "pin.slash" : "pin")
+                                    Label(
+                                        thread.pinned ? tr("Désépingler", "Unpin") : tr("Épingler", "Pin"),
+                                        systemImage: thread.pinned ? "pin.slash" : "pin"
+                                    )
                                 }
                                 .tint(RuzuTheme.jade)
                             }
@@ -196,27 +202,32 @@ struct ThreadsSheet: View {
                             Button(role: .destructive) {
                                 Task { await viewModel.deleteThread(id: thread.id) }
                             } label: {
-                                Label(thread.id == "main" ? "Vider" : "Supprimer", systemImage: "trash")
+                                Label(
+                                    thread.id == "main" ? tr("Vider", "Clear") : tr("Supprimer", "Delete"),
+                                    systemImage: "trash"
+                                )
                             }
                         }
                     }
                 }
 
                 Section {
-                    Picker("Type", selection: $newKind) {
-                        Text("Discussion").tag("chat")
-                        Text("Objectif autonome").tag("goal")
+                    Picker(tr("Type", "Type"), selection: $newKind) {
+                        Text(tr("Discussion", "Chat")).tag("chat")
+                        Text(tr("Objectif autonome", "Autonomous goal")).tag("goal")
                     }
                     .pickerStyle(.segmented)
 
                     TextField(
-                        newKind == "goal" ? "Titre de l'objectif (ex: Voyage Japon)" : "Titre du fil (ex: Factures Q4)",
+                        newKind == "goal"
+                            ? tr("Titre de l'objectif (ex: Voyage Japon)", "Goal title (e.g. Japan trip)")
+                            : tr("Titre du fil (ex: Factures Q4)", "Thread title (e.g. Q4 Invoices)"),
                         text: $newTitle
                     )
 
                     if newKind == "goal" {
                         TextField(
-                            "Contexte ou résultat attendu (optionnel)",
+                            tr("Contexte ou résultat attendu (optionnel)", "Context or desired outcome (optional)"),
                             text: $newGoalSummary,
                             axis: .vertical
                         )
@@ -239,7 +250,7 @@ struct ThreadsSheet: View {
                         }
                     } label: {
                         Label(
-                            newKind == "goal" ? "Créer l'objectif" : "Créer le fil",
+                            newKind == "goal" ? tr("Créer l'objectif", "Create goal") : tr("Créer le fil", "Create thread"),
                             systemImage: newKind == "goal" ? "target" : "plus.bubble.fill"
                         )
                         .fontWeight(.semibold)
@@ -250,19 +261,22 @@ struct ThreadsSheet: View {
                     .foregroundStyle(RuzuTheme.onInk)
                     .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } header: {
-                    Text("Nouveau fil ou objectif")
+                    Text(tr("Nouveau fil ou objectif", "New thread or goal"))
                 } footer: {
-                    Text("Chaque fil dispose de sa propre session sur ta VM tout en partageant ta mémoire, tes connecteurs et Sentinel.")
+                    Text(tr(
+                        "Chaque fil dispose de sa propre session sur ton serveur privé tout en partageant ta mémoire, tes connecteurs et Sentinel.",
+                        "Each thread has its own session on your private server while sharing your memory, connectors, and Sentinel."
+                    ))
                 }
             }
-            .navigationTitle("Fils & Objectifs")
+            .navigationTitle(tr("Fils & Objectifs", "Threads & Goals"))
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 await viewModel.refreshThreads()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
             .onDisappear {

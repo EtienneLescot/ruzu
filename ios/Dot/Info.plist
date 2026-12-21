@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>fr</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>Ruzu</string>
 	<key>CFBundleExecutable</key>
@@ -56,16 +56,16 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Ruzu utilise la caméra pour scanner le QR code d'appairage de ta VM personnelle.</string>
+	<string>Ruzu uses the camera to scan your private server's pairing QR code.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Ruzu utilise le microphone pour dicter tes messages en français.</string>
+	<string>Ruzu uses the microphone to dictate your messages.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Ruzu transcrit ta voix localement pour écrire tes requêtes.</string>
+	<string>Ruzu transcribes your voice locally to write your requests.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Ruzu te permet d'envoyer des images dans la conversation.</string>
+	<string>Ruzu lets you send images in the conversation.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Ruzu se connecte à ta VM personnelle sur ton réseau privé ou Tailscale.</string>
+	<string>Ruzu connects to your private server on your local network or Tailscale.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Ruzu utilise Face ID pour autoriser les connexions chiffrées de tes coffres.</string>
+	<string>Ruzu uses Face ID to authorize encrypted vault logins and sensitive actions.</string>
 </dict>
 </plist>

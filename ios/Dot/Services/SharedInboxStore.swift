@@ -35,8 +35,10 @@ public struct SharedInboxItem: Codable, Equatable, Identifiable, Sendable {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         if !cleanFiles.isEmpty {
-            let label = cleanFiles.count == 1 ? "Pièce jointe partagée" : "Pièces jointes partagées"
-            parts.append("\(label) : \(cleanFiles.joined(separator: ", "))")
+            let label = cleanFiles.count == 1
+                ? tr("Pièce jointe partagée", "Shared attachment")
+                : tr("Pièces jointes partagées", "Shared attachments")
+            parts.append(L10n.isFr ? "\(label) : \(cleanFiles.joined(separator: ", "))" : "\(label): \(cleanFiles.joined(separator: ", "))")
         }
         return parts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -49,17 +51,19 @@ public struct RuzuWidgetSnapshot: Codable, Equatable, Sendable {
     public let activeSentinelCount: Int
     public let updatedAt: Int64
 
-    public static let placeholder = RuzuWidgetSnapshot(
-        activeWatchersCount: 2,
-        lastSummary: "Veilles actives · tout est calme",
-        connected: true,
-        activeSentinelCount: 0,
-        updatedAt: 0
-    )
+    public static var placeholder: RuzuWidgetSnapshot {
+        RuzuWidgetSnapshot(
+            activeWatchersCount: 2,
+            lastSummary: tr("Veilles actives · tout est calme", "Watchers active · all quiet"),
+            connected: true,
+            activeSentinelCount: 0,
+            updatedAt: 0
+        )
+    }
 
     public init(
         activeWatchersCount: Int = 0,
-        lastSummary: String = "Ruzu est prêt",
+        lastSummary: String = tr("Ruzu est prêt", "Ruzu is ready"),
         connected: Bool = false,
         activeSentinelCount: Int = 0,
         updatedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
@@ -82,7 +86,7 @@ public struct RuzuWidgetSnapshot: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.activeWatchersCount = try c.decodeIfPresent(Int.self, forKey: .activeWatchersCount) ?? 0
-        self.lastSummary = try c.decodeIfPresent(String.self, forKey: .lastSummary) ?? "Ruzu est prêt"
+        self.lastSummary = try c.decodeIfPresent(String.self, forKey: .lastSummary) ?? tr("Ruzu est prêt", "Ruzu is ready")
         self.connected = try c.decodeIfPresent(Bool.self, forKey: .connected) ?? false
         self.activeSentinelCount = try c.decodeIfPresent(Int.self, forKey: .activeSentinelCount) ?? 0
         self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0

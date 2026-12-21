@@ -1,5 +1,6 @@
 package com.agydots.dot.data
 
+import com.agydots.dot.ui.L10n
 import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.GpmExtensionConfig
@@ -768,7 +769,7 @@ fun parseWsEvent(raw: String): WsEvent {
         }
         "chat:error" -> WsEvent.ChatError(
             runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            error = obj["error"]?.jsonPrimitive?.contentOrNull ?: "Erreur inconnue",
+            error = obj["error"]?.jsonPrimitive?.contentOrNull ?: L10n.tr("Erreur inconnue", "Unknown error"),
             threadId = threadIdField ?: "main"
         )
         "routine:done" -> WsEvent.RoutineDone(

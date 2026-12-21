@@ -56,7 +56,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.CrossThreadSearchHit
 import com.agydots.dot.data.ThreadRecord
+import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
@@ -103,12 +106,13 @@ fun ThreadsSheet(
         }
     }
 
-    val effectiveThreads = remember(threads) {
+    val uiLocale = currentUiLocale()
+    val effectiveThreads = remember(threads, uiLocale) {
         if (threads.isEmpty()) {
             listOf(
                 ThreadRecord(
                     id = "main",
-                    title = "Fil principal",
+                    title = L10n.tr("Fil principal", "Main thread", uiLocale),
                     kind = "chat",
                     pinned = true
                 )
@@ -146,7 +150,7 @@ fun ThreadsSheet(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Fils & Objectifs",
+                    tr("Fils & Objectifs", "Threads & Goals"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi,
@@ -168,7 +172,10 @@ fun ThreadsSheet(
             }
 
             Text(
-                "Sépare tes discussions et crée des objectifs autonomes que Ruzu suit en parallèle sur ta VM.",
+                tr(
+                    "Sépare tes discussions et crée des objectifs autonomes que Ruzu suit en parallèle sur ton serveur privé.",
+                    "Organize your conversations and create autonomous goals Ruzu tracks in parallel on your private server."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = DotTextMuted
             )
@@ -178,7 +185,7 @@ fun ThreadsSheet(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 singleLine = true,
-                placeholder = { Text("Rechercher dans tous les fils…", color = DotTextMuted) },
+                placeholder = { Text(tr("Rechercher dans tous les fils…", "Search across all threads…"), color = DotTextMuted) },
                 leadingIcon = {
                     Icon(
                         Icons.Rounded.Search,
@@ -200,7 +207,7 @@ fun ThreadsSheet(
                         ) {
                             Icon(
                                 Icons.Rounded.Close,
-                                contentDescription = "Effacer",
+                                contentDescription = tr("Effacer", "Clear"),
                                 tint = DotTextMuted,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -223,9 +230,12 @@ fun ThreadsSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (searchResults.isEmpty() && !isSearching) {
-                            "Aucun message trouvé pour « ${searchQuery.trim()} »"
+                            tr(
+                                "Aucun message trouvé pour « ${searchQuery.trim()} »",
+                                "No messages found for \"${searchQuery.trim()}\""
+                            )
                         } else {
-                            "Résultats (${searchResults.size})"
+                            tr("Résultats (${searchResults.size})", "Results (${searchResults.size})")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -266,7 +276,7 @@ fun ThreadsSheet(
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
                                         Text(
-                                            text = if (hit.role == "user") "Toi" else "Ruzu",
+                                            text = if (hit.role == "user") tr("Toi", "You") else "Ruzu",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = DotEmerald,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -338,7 +348,7 @@ fun ThreadsSheet(
                                                 shape = RoundedCornerShape(999.dp)
                                             ) {
                                                 Text(
-                                                    "Objectif",
+                                                    tr("Objectif", "Goal"),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = DotAmber,
@@ -352,7 +362,7 @@ fun ThreadsSheet(
                                                 shape = RoundedCornerShape(999.dp)
                                             ) {
                                                 Text(
-                                                    "Actif",
+                                                    tr("Actif", "Active"),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = DotEmerald,
@@ -362,9 +372,9 @@ fun ThreadsSheet(
                                         }
                                     }
                                     val countLabel = when (thread.messageCount) {
-                                        0 -> "Aucun message"
-                                        1 -> "1 message"
-                                        else -> "${thread.messageCount} messages"
+                                        0 -> tr("Aucun message", "No messages")
+                                        1 -> tr("1 message", "1 message")
+                                        else -> tr("${thread.messageCount} messages", "${thread.messageCount} messages")
                                     }
                                     Text(
                                         text = countLabel,
@@ -386,7 +396,7 @@ fun ThreadsSheet(
                                     ) {
                                         Icon(
                                             if (isRenaming) Icons.Rounded.Close else Icons.Rounded.Edit,
-                                            contentDescription = "Renommer",
+                                            contentDescription = tr("Renommer", "Rename"),
                                             tint = DotTextMuted,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -400,7 +410,7 @@ fun ThreadsSheet(
                                     ) {
                                         Icon(
                                             Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Supprimer",
+                                            contentDescription = tr("Supprimer", "Delete"),
                                             tint = DotError,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -418,7 +428,7 @@ fun ThreadsSheet(
                                         value = renameDraft,
                                         onValueChange = { renameDraft = it },
                                         singleLine = true,
-                                        placeholder = { Text("Nouveau titre", color = DotTextMuted) },
+                                        placeholder = { Text(tr("Nouveau titre", "New title"), color = DotTextMuted) },
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = DotEmerald,
                                             unfocusedBorderColor = RuzuLineStrong,
@@ -439,7 +449,7 @@ fun ThreadsSheet(
                                     ) {
                                         Icon(
                                             Icons.Rounded.Check,
-                                            contentDescription = "Valider",
+                                            contentDescription = tr("Valider", "Save"),
                                             tint = DotEmerald
                                         )
                                     }
@@ -482,7 +492,11 @@ fun ThreadsSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (showCreateForm) "Masquer le formulaire" else "Nouvelle discussion ou objectif",
+                    if (showCreateForm) {
+                        tr("Masquer le formulaire", "Hide form")
+                    } else {
+                        tr("Nouvelle discussion ou objectif", "New thread or goal")
+                    },
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -503,7 +517,7 @@ fun ThreadsSheet(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             ThreadKindPill(
-                                label = "Discussion",
+                                label = tr("Discussion", "Chat"),
                                 selected = newKind == "chat",
                                 accent = DotEmerald,
                                 tint = RuzuPositiveTint,
@@ -511,7 +525,7 @@ fun ThreadsSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             ThreadKindPill(
-                                label = "Objectif autonome",
+                                label = tr("Objectif autonome", "Autonomous goal"),
                                 selected = newKind == "goal",
                                 accent = DotAmber,
                                 tint = RuzuAccentSoft,
@@ -525,8 +539,11 @@ fun ThreadsSheet(
                             onValueChange = { newTitle = it },
                             label = {
                                 Text(
-                                    if (newKind == "goal") "Nom de l'objectif (ex: Voyage Japon)"
-                                    else "Titre de la discussion"
+                                    if (newKind == "goal") {
+                                        tr("Nom de l'objectif (ex: Voyage Japon)", "Goal name (e.g. Japan trip)")
+                                    } else {
+                                        tr("Titre de la discussion", "Thread title")
+                                    }
                                 )
                             },
                             singleLine = true,
@@ -543,10 +560,13 @@ fun ThreadsSheet(
                             OutlinedTextField(
                                 value = newGoalSummary,
                                 onValueChange = { newGoalSummary = it },
-                                label = { Text("Brief de l'objectif (optionnel)") },
+                                label = { Text(tr("Brief de l'objectif (optionnel)", "Goal brief (optional)")) },
                                 placeholder = {
                                     Text(
-                                        "Ex: Surveiller les vols Paris-Tokyo sous 850€ et comparer les hôtels.",
+                                        tr(
+                                            "Ex: Surveiller les vols Paris-Tokyo sous 850€ et comparer les hôtels.",
+                                            "e.g. Watch direct Paris–Tokyo flights under €850 and compare hotels."
+                                        ),
                                         color = DotTextMuted
                                     )
                                 },
@@ -587,7 +607,7 @@ fun ThreadsSheet(
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (newKind == "goal") "Créer l'objectif" else "Créer la discussion",
+                                if (newKind == "goal") tr("Créer l'objectif", "Create goal") else tr("Créer la discussion", "Create thread"),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }

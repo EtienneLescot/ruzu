@@ -1,0 +1,6 @@
+"NSCameraUsageDescription" = "Ruzu utilise la caméra pour scanner le QR code d'appairage de ton serveur privé.";
+"NSMicrophoneUsageDescription" = "Ruzu utilise le microphone pour dicter tes messages.";
+"NSSpeechRecognitionUsageDescription" = "Ruzu transcrit ta voix localement pour écrire tes requêtes.";
+"NSPhotoLibraryUsageDescription" = "Ruzu te permet d'envoyer des images dans la conversation.";
+"NSLocalNetworkUsageDescription" = "Ruzu se connecte à ton serveur privé sur ton réseau local ou Tailscale.";
+"NSFaceIDUsageDescription" = "Ruzu utilise Face ID pour autoriser tes connexions chiffrées et actions sensibles.";

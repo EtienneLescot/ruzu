@@ -26,12 +26,12 @@ struct ThreadView: View {
                         viewModel.exitToOnboarding()
                     } label: {
                         HStack {
-                            Text("Mode démo · Essaie « Connecte-moi à ElevenLabs »")
+                            Text(tr("Mode démo · Essaie « Connecte-moi à ElevenLabs »", "Demo mode · Try \"Connect me to ElevenLabs\""))
                                 .font(.caption2)
                                 .foregroundStyle(RuzuTheme.textHi)
                                 .lineLimit(1)
                             Spacer()
-                            Text("Connecter ma VM →")
+                            Text(tr("Connecter mon serveur →", "Connect my server →"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.jade)
                         }
@@ -69,7 +69,7 @@ struct ThreadView: View {
                                         if viewModel.isLoadingOlderMessages {
                                             ProgressView()
                                                 .controlSize(.small)
-                                            Text("Chargement des messages précédents…")
+                                            Text(tr("Chargement des messages précédents…", "Loading older messages…"))
                                                 .font(.caption2)
                                                 .foregroundStyle(RuzuTheme.textMuted)
                                         } else {
@@ -83,7 +83,7 @@ struct ThreadView: View {
                                         Task { await viewModel.loadOlderMessages() }
                                     }
                                 } else if viewModel.messages.count >= 15 {
-                                    Text("Début de la conversation")
+                                    Text(tr("Début de la conversation", "Beginning of conversation"))
                                         .font(.caption2)
                                         .foregroundStyle(RuzuTheme.textMuted)
                                         .padding(.vertical, 6)
@@ -215,25 +215,28 @@ struct ThreadView: View {
             .sheet(isPresented: $viewModel.isPermissionsOpen) {
                 PermissionsSheet(viewModel: viewModel)
             }
-            .alert("Activer les notifications Ruzu ?", isPresented: $viewModel.showNotificationRationale) {
-                Button("Activer les notifications") {
+            .alert(tr("Activer les notifications Ruzu ?", "Enable Ruzu notifications?"), isPresented: $viewModel.showNotificationRationale) {
+                Button(tr("Activer les notifications", "Enable notifications")) {
                     Task { await viewModel.acceptNotificationRationale() }
                 }
-                Button("Plus tard", role: .cancel) {
+                Button(tr("Plus tard", "Later"), role: .cancel) {
                     viewModel.dismissNotificationRationale()
                 }
             } message: {
-                Text("Reçois en temps réel les validations Sentinel (2FA, envoi d'emails), tes alertes de veille proactive et les demandes de prise de main du navigateur.")
+                Text(tr(
+                    "Reçois en temps réel les validations Sentinel (2FA, envoi d'emails), tes alertes de veille proactive et les demandes de prise de main du navigateur.",
+                    "Receive real-time Sentinel approvals (2FA, sending emails), proactive watcher alerts, and browser handoff requests."
+                ))
             }
-            .alert("Accès vocal requis", isPresented: $showVoicePermissionAlert) {
-                Button("Ouvrir les réglages iOS") {
+            .alert(tr("Accès vocal requis", "Voice access required"), isPresented: $showVoicePermissionAlert) {
+                Button(tr("Ouvrir les réglages iOS", "Open iOS Settings")) {
                     viewModel.permissions.openSystemSettings()
                 }
-                Button("Annuler", role: .cancel) {}
+                Button(tr("Annuler", "Cancel"), role: .cancel) {}
             } message: {
                 Text(voicePermissionMessage)
             }
-            .alert("Information", isPresented: Binding(
+            .alert(tr("Information", "Notice"), isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
                 set: { if !$0 { viewModel.errorMessage = nil } }
             )) {
@@ -261,8 +264,11 @@ struct ThreadView: View {
             .onChange(of: speech.errorMessage) { _, err in
                 guard let err, !err.isEmpty else { return }
                 let lower = err.lowercased()
-                if lower.contains("refusée") || lower.contains("autorisation") {
-                    voicePermissionMessage = "\(err) Tu peux la réactiver dans les réglages iOS."
+                if lower.contains("refusée") || lower.contains("autorisation") || lower.contains("denied") || lower.contains("permission") {
+                    voicePermissionMessage = tr(
+                        "\(err) Tu peux la réactiver dans les réglages iOS.",
+                        "\(err) You can re-enable it in iOS Settings."
+                    )
                     showVoicePermissionAlert = true
                 } else {
                     viewModel.errorMessage = err
@@ -296,14 +302,14 @@ struct ThreadView: View {
     }
 
     private var statusSubtitle: String {
-        if viewModel.config.isDemoMode { return "Démo interactive" }
+        if viewModel.config.isDemoMode { return tr("Démo interactive", "Interactive demo") }
         switch viewModel.wsState {
         case .connecting:
-            return "Connexion…"
+            return tr("Connexion…", "Connecting…")
         case .disconnected:
-            return "Hors ligne"
+            return tr("Hors ligne", "Offline")
         case .connected:
-            return (viewModel.health?.acpReady == true) ? "En ligne" : "Initialisation…"
+            return (viewModel.health?.acpReady == true) ? tr("En ligne", "Online") : tr("Initialisation…", "Starting up…")
         }
     }
 
@@ -311,18 +317,21 @@ struct ThreadView: View {
         VStack(spacing: 16) {
             Spacer()
             RuzuOrb(size: 64, thinking: false, showSealBackground: false)
-            Text("Ruzu est prêt")
+            Text(tr("Ruzu est prêt", "Ruzu is ready"))
                 .font(.headline)
                 .foregroundStyle(RuzuTheme.textHi)
-            Text("Connecte tes services, automatise tes tâches et garde toujours le contrôle.")
+            Text(tr(
+                "Ton gardien IA dans ta maison numérique privée. Connecte tes services, automatise tes tâches et garde toujours le contrôle.",
+                "Your AI Keeper in your private digital home. Connect your services, automate your tasks, and always stay in control."
+            ))
                 .font(.caption)
                 .foregroundStyle(RuzuTheme.textMuted)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
             VStack(spacing: 8) {
-                starterButton("Connecte-moi à ElevenLabs")
-                starterButton("Résume les actualités tech du jour")
+                starterButton(tr("Connecte-moi à ElevenLabs", "Connect me to ElevenLabs"))
+                starterButton(tr("Résume les actualités tech du jour", "Summarize today's tech news"))
             }
             .padding(.horizontal, 20)
             Spacer()
@@ -381,7 +390,7 @@ struct ThreadView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 if msg.role == "routine" {
-                    Label("Routine automatique", systemImage: "clock.fill")
+                    Label(tr("Routine automatique", "Automated routine"), systemImage: "clock.fill")
                         .font(.caption.bold())
                         .foregroundStyle(RuzuTheme.jade)
                 } else {
@@ -401,7 +410,7 @@ struct ThreadView: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isThisSpeaking ? "Arrêter la lecture vocale" : "Écouter cette réponse")
+                .accessibilityLabel(isThisSpeaking ? tr("Arrêter la lecture vocale", "Stop reading aloud") : tr("Écouter cette réponse", "Listen to this reply"))
             }
 
             if !msg.toolEvents.isEmpty {
@@ -447,8 +456,8 @@ struct ThreadView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(
                         msg.browserUrl == "live"
-                            ? (msg.takeoverRequested ? "Action requise sur la page" : "Navigateur ouvert par Ruzu")
-                            : (msg.browserUrl ?? (msg.takeoverRequested ? "Action requise" : "Navigateur en direct")),
+                            ? (msg.takeoverRequested ? tr("Action requise sur la page", "Action needed on page") : tr("Navigateur ouvert par Ruzu", "Browser opened by Ruzu"))
+                            : (msg.browserUrl ?? (msg.takeoverRequested ? tr("Action requise", "Action needed") : tr("Navigateur en direct", "Live browser"))),
                         systemImage: "globe"
                     )
                     .font(.caption)
@@ -459,7 +468,7 @@ struct ThreadView: View {
                         viewModel.isLiveBrowserOpen = true
                     } label: {
                         Label(
-                            msg.takeoverRequested ? "Prendre la main" : "Ouvrir le navigateur",
+                            msg.takeoverRequested ? tr("Prendre la main", "Take control") : tr("Ouvrir le navigateur", "Open browser"),
                             systemImage: msg.takeoverRequested ? "hand.tap.fill" : "safari"
                         )
                             .font(.subheadline.weight(.semibold))
@@ -509,16 +518,19 @@ struct ThreadView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.accent)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("Sentinel actif · \(session.displayName)")
+                                Text(tr("Sentinel actif · \(session.displayName)", "Sentinel active · \(session.displayName)"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(RuzuTheme.textHi)
                                     .lineLimit(1)
-                                Text("Autorisation temporaire · \(Self.formatCountdown(remaining)) restantes")
+                                Text(tr(
+                                    "Autorisation temporaire · \(Self.formatCountdown(remaining)) restantes",
+                                    "Temporary approval · \(Self.formatCountdown(remaining)) left"
+                                ))
                                     .font(.caption2)
                                     .foregroundStyle(RuzuTheme.textMuted)
                             }
                             Spacer()
-                            Button("Révoquer") {
+                            Button(tr("Révoquer", "Revoke")) {
                                 Task { await viewModel.revokeSentinelSession(connectorId: session.connectorId) }
                             }
                             .font(.caption2.weight(.semibold))
@@ -556,7 +568,10 @@ struct ThreadView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("\(viewModel.streamingTools.count) étape\(viewModel.streamingTools.count > 1 ? "s" : "")")
+                            Text(tr(
+                                "\(viewModel.streamingTools.count) étape\(viewModel.streamingTools.count > 1 ? "s" : "")",
+                                "\(viewModel.streamingTools.count) step\(viewModel.streamingTools.count == 1 ? "" : "s")"
+                            ))
                                 .font(.caption2.weight(.medium))
                             Image(systemName: isTimelineExpanded ? "chevron.up" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
@@ -625,11 +640,13 @@ struct ThreadView: View {
                     Image(systemName: viewModel.isLiveBrowserPreviewRedacted ? "lock.shield.fill" : "globe")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(viewModel.isLiveBrowserPreviewRedacted ? RuzuTheme.accent : RuzuTheme.jade)
-                    Text(viewModel.isLiveBrowserPreviewRedacted ? "Aperçu protégé (Zero-Exposure)" : "Navigateur en direct")
+                    Text(viewModel.isLiveBrowserPreviewRedacted
+                        ? tr("Aperçu protégé (Confidentialité)", "Protected preview (Privacy mode)")
+                        : tr("Navigateur en direct", "Live browser"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(RuzuTheme.textHi)
                     Spacer()
-                    Text("Ouvrir →")
+                    Text(tr("Ouvrir →", "Open →"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(RuzuTheme.jade)
                 }
@@ -638,7 +655,10 @@ struct ThreadView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "eye.slash.fill")
                             .foregroundStyle(RuzuTheme.accent)
-                        Text("Capture masquée automatiquement pendant une validation coffre / mot de passe.")
+                        Text(tr(
+                            "Capture masquée automatiquement pendant une validation coffre / mot de passe.",
+                            "Preview automatically hidden during a vault or password approval."
+                        ))
                             .font(.caption2)
                             .foregroundStyle(RuzuTheme.textMuted)
                             .multilineTextAlignment(.leading)
@@ -659,7 +679,7 @@ struct ThreadView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("Capture de la page active en cours…")
+                        Text(tr("Capture de la page active en cours…", "Capturing active page…"))
                             .font(.caption2)
                             .foregroundStyle(RuzuTheme.textMuted)
                     }
@@ -699,7 +719,7 @@ struct ThreadView: View {
     }
 
     private var liveStatusLabel: String {
-        guard let tool = viewModel.streamingTools.last else { return "Ruzu réfléchit…" }
+        guard let tool = viewModel.streamingTools.last else { return tr("Ruzu réfléchit…", "Ruzu is thinking…") }
         if let summary = tool.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
             return summary
         }
@@ -711,18 +731,18 @@ struct ThreadView: View {
             return summary
         }
         let n = tool.name.lowercased()
-        if n.contains("web_fetch") { return "Lecture de la page web" }
-        if n.contains("gmail_send") || n.contains("email_send") { return "Préparation de l'envoi d'email" }
-        if n.contains("gmail_") || n.contains("email_") { return "Consultation de tes emails" }
-        if n.contains("gcal_") { return "Consultation de ton agenda" }
-        if n.contains("gdrive_") || n.contains("gdocs_") || n.contains("gsheets_") { return "Accès à Google Drive" }
-        if n.contains("memory_") || n.contains("profile_") { return "Mise à jour de ta mémoire" }
-        if n.contains("history_search") { return "Recherche dans tes fils passés" }
-        if n.contains("routine_") || n.contains("watcher_") || n.contains("reminder_") { return "Planification de veille" }
-        if n.contains("artifact_") { return "Préparation du fichier" }
-        if n.hasPrefix("mcp_") { return "Appel d'un serveur MCP" }
-        if n.contains("browser") || n.contains("playwright") || n.contains("navigate") { return "Navigation sur le web" }
-        return "Action en cours"
+        if n.contains("web_fetch") { return tr("Lecture de la page web", "Reading web page") }
+        if n.contains("gmail_send") || n.contains("email_send") { return tr("Préparation de l'envoi d'email", "Preparing email") }
+        if n.contains("gmail_") || n.contains("email_") { return tr("Consultation de tes emails", "Checking your emails") }
+        if n.contains("gcal_") { return tr("Consultation de ton agenda", "Checking your calendar") }
+        if n.contains("gdrive_") || n.contains("gdocs_") || n.contains("gsheets_") { return tr("Accès à Google Drive", "Accessing Google Drive") }
+        if n.contains("memory_") || n.contains("profile_") { return tr("Mise à jour de ta mémoire", "Updating your memory") }
+        if n.contains("history_search") { return tr("Recherche dans tes fils passés", "Searching past threads") }
+        if n.contains("routine_") || n.contains("watcher_") || n.contains("reminder_") { return tr("Planification de veille", "Scheduling watcher") }
+        if n.contains("artifact_") { return tr("Préparation du fichier", "Preparing file") }
+        if n.hasPrefix("mcp_") { return tr("Appel d'un service connecté", "Calling connected service") }
+        if n.contains("browser") || n.contains("playwright") || n.contains("navigate") { return tr("Navigation sur le web", "Browsing the web") }
+        return tr("Action en cours", "Running action")
     }
 
     static func formatDuration(_ ms: Int64) -> String {
@@ -747,12 +767,14 @@ struct ThreadView: View {
     static func formatDayLabel(_ tsMs: Int64) -> String {
         let date = Date(timeIntervalSince1970: Double(tsMs) / 1000.0)
         let cal = Calendar.current
-        if cal.isDateInToday(date) { return "Aujourd'hui" }
-        if cal.isDateInYesterday(date) { return "Hier" }
+        if cal.isDateInToday(date) { return tr("Aujourd'hui", "Today") }
+        if cal.isDateInYesterday(date) { return tr("Hier", "Yesterday") }
         let df = DateFormatter()
-        df.locale = Locale(identifier: "fr_FR")
+        df.locale = Locale(identifier: L10n.isFr ? "fr_FR" : "en_US")
         let sameYear = cal.component(.year, from: date) == cal.component(.year, from: Date())
-        df.dateFormat = sameYear ? "d MMM" : "d MMM yyyy"
+        df.dateFormat = sameYear
+            ? (L10n.isFr ? "d MMM" : "MMM d")
+            : (L10n.isFr ? "d MMM yyyy" : "MMM d, yyyy")
         return df.string(from: date)
     }
 
@@ -767,19 +789,21 @@ struct ThreadView: View {
                     Image(systemName: speaker.isSpeaking ? "speaker.wave.3.fill" : "waveform")
                         .font(.caption)
                         .foregroundStyle(RuzuTheme.jade)
-                    Text(speaker.isSpeaking ? "Lecture vocale en cours (fr-FR)…" : "Mode Voix actif · lecture auto des réponses")
+                    Text(speaker.isSpeaking
+                        ? tr("Lecture vocale en cours…", "Speaking…")
+                        : tr("Mode Voix actif · lecture auto des réponses", "Voice Mode active · auto-reading replies"))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(RuzuTheme.textHi)
                         .lineLimit(1)
                     Spacer()
                     if speaker.isSpeaking {
-                        Button("Stop") {
+                        Button(tr("Stop", "Stop")) {
                             speaker.stop()
                         }
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(RuzuTheme.accent)
                     } else {
-                        Button("Désactiver") {
+                        Button(tr("Désactiver", "Turn off")) {
                             viewModel.voiceAutoReadEnabled = false
                             speaker.stop()
                         }
@@ -856,11 +880,11 @@ struct ThreadView: View {
                 }
                 .accessibilityLabel(
                     viewModel.voiceAutoReadEnabled
-                        ? "Désactiver la lecture vocale automatique"
-                        : "Activer la lecture vocale automatique"
+                        ? tr("Désactiver la lecture vocale automatique", "Disable automatic voice playback")
+                        : tr("Activer la lecture vocale automatique", "Enable automatic voice playback")
                 )
 
-                TextField("Écrire à Ruzu…", text: $draft, axis: .vertical)
+                TextField(tr("Écrire à Ruzu…", "Message Ruzu…"), text: $draft, axis: .vertical)
                     .lineLimit(1 ... 5)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
@@ -930,13 +954,19 @@ struct ThreadView: View {
             return
         }
         if AVAudioApplication.shared.recordPermission == .denied {
-            voicePermissionMessage = "L'accès au microphone a été refusé. Active-le dans les réglages iOS pour dicter tes messages."
+            voicePermissionMessage = tr(
+                "L'accès au microphone a été refusé. Active-le dans les réglages iOS pour dicter tes messages.",
+                "Microphone access was denied. Enable it in iOS Settings to dictate your messages."
+            )
             showVoicePermissionAlert = true
             return
         }
         let speechStatus = SFSpeechRecognizer.authorizationStatus()
         if speechStatus == .denied || speechStatus == .restricted {
-            voicePermissionMessage = "La reconnaissance vocale est désactivée pour Ruzu. Active-la dans les réglages iOS pour dicter tes messages."
+            voicePermissionMessage = tr(
+                "La reconnaissance vocale est désactivée pour Ruzu. Active-la dans les réglages iOS pour dicter tes messages.",
+                "Speech recognition is disabled for Ruzu. Enable it in iOS Settings to dictate your messages."
+            )
             showVoicePermissionAlert = true
             return
         }
@@ -971,7 +1001,10 @@ private struct CompletedToolTimelineView: View {
                     Image(systemName: "list.bullet.rectangle.portrait")
                         .font(.caption2)
                         .foregroundStyle(RuzuTheme.jade)
-                    Text("\(tools.count) étape\(tools.count > 1 ? "s" : "") exécutée\(tools.count > 1 ? "s" : "")")
+                    Text(tr(
+                        "\(tools.count) étape\(tools.count > 1 ? "s" : "") exécutée\(tools.count > 1 ? "s" : "")",
+                        "\(tools.count) step\(tools.count == 1 ? "" : "s") completed"
+                    ))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(RuzuTheme.textMuted)
                     Spacer()

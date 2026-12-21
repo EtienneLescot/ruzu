@@ -72,7 +72,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.ExternalChannelView
 import com.agydots.dot.data.HubApiClient
+import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotPrimary
@@ -95,14 +98,63 @@ import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.RemoteMcpConfigRequest
 import com.agydots.dot.vault.RemoteMcpPreset
 
-private val FALLBACK_REMOTE_MCP_PRESETS = listOf(
-    RemoteMcpPreset("notion", "Notion", "Pages et bases Notion", "https://mcp.notion.com/mcp", "OAuth 1-clic ou Token Notion", supportsOAuth = true),
-    RemoteMcpPreset("linear", "Linear", "Tickets et feuilles de route", "https://mcp.linear.app/mcp", "OAuth 1-clic ou clé API Linear", supportsOAuth = true),
-    RemoteMcpPreset("figma", "Figma", "Maquettes et design systems", "https://mcp.figma.com/mcp", "OAuth 1-clic Figma", supportsOAuth = true),
-    RemoteMcpPreset("github", "GitHub", "Issues, PR et dépôts", "https://api.githubcopilot.com/mcp/", "OAuth GitHub ou Token", supportsOAuth = true),
-    RemoteMcpPreset("slack", "Slack", "Canaux et messages d'équipe", "https://mcp.slack.com/mcp", "OAuth 1-clic ou Token Slack", supportsOAuth = true),
-    RemoteMcpPreset("zapier", "Zapier", "Automatisations tierces", "https://mcp.zapier.com/api/mcp/mcp", "Clé MCP Zapier", supportsOAuth = false),
-    RemoteMcpPreset("custom", "Personnalisé", "Tout serveur MCP HTTPS", "", "OAuth 2.1 ou Bearer", supportsOAuth = true)
+private fun fallbackRemoteMcpPresets(locale: java.util.Locale): List<RemoteMcpPreset> = listOf(
+    RemoteMcpPreset(
+        "notion",
+        "Notion",
+        L10n.tr("Pages et bases Notion", "Notion pages and databases", locale),
+        "https://mcp.notion.com/mcp",
+        L10n.tr("OAuth 1-clic ou jeton Notion", "1-tap OAuth or Notion token", locale),
+        supportsOAuth = true
+    ),
+    RemoteMcpPreset(
+        "linear",
+        "Linear",
+        L10n.tr("Tickets et feuilles de route", "Issues and roadmaps", locale),
+        "https://mcp.linear.app/mcp",
+        L10n.tr("OAuth 1-clic ou clé API Linear", "1-tap OAuth or Linear API key", locale),
+        supportsOAuth = true
+    ),
+    RemoteMcpPreset(
+        "figma",
+        "Figma",
+        L10n.tr("Maquettes et design systems", "Designs and design systems", locale),
+        "https://mcp.figma.com/mcp",
+        L10n.tr("OAuth 1-clic Figma", "1-tap Figma OAuth", locale),
+        supportsOAuth = true
+    ),
+    RemoteMcpPreset(
+        "github",
+        "GitHub",
+        L10n.tr("Issues, PR et dépôts", "Issues, PRs, and repositories", locale),
+        "https://api.githubcopilot.com/mcp/",
+        L10n.tr("OAuth GitHub ou jeton", "GitHub OAuth or token", locale),
+        supportsOAuth = true
+    ),
+    RemoteMcpPreset(
+        "slack",
+        "Slack",
+        L10n.tr("Canaux et messages d'équipe", "Team channels and messages", locale),
+        "https://mcp.slack.com/mcp",
+        L10n.tr("OAuth 1-clic ou jeton Slack", "1-tap OAuth or Slack token", locale),
+        supportsOAuth = true
+    ),
+    RemoteMcpPreset(
+        "zapier",
+        "Zapier",
+        L10n.tr("Automatisations tierces", "Third-party automations", locale),
+        "https://mcp.zapier.com/api/mcp/mcp",
+        L10n.tr("Clé MCP Zapier", "Zapier MCP key", locale),
+        supportsOAuth = false
+    ),
+    RemoteMcpPreset(
+        "custom",
+        L10n.tr("Personnalisé", "Custom", locale),
+        L10n.tr("Tout serveur d'outils HTTPS", "Any HTTPS tool server", locale),
+        "",
+        L10n.tr("OAuth 2.1 ou jeton Bearer", "OAuth 2.1 or Bearer token", locale),
+        supportsOAuth = true
+    )
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -142,10 +194,15 @@ fun ExtensionsSheet(
 ) {
     val gpmFullyActive = gpmConfig.enabled && gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled
     val googleSignedInOnly = gpmConfig.googleConnected && !gpmFullyActive
-    val vmCallbackHint = remember(serverUrl) {
+    val uiLocale = currentUiLocale()
+    val vmCallbackHint = remember(serverUrl, uiLocale) {
         val clean = serverUrl.trim()
         if (clean.isEmpty()) {
-            "https://<ta-vm>/api/connectors/google/callback"
+            L10n.tr(
+                "https://<ton-serveur>/api/connectors/google/callback",
+                "https://<your-server>/api/connectors/google/callback",
+                uiLocale
+            )
         } else {
             "${HubApiClient.normalizeBaseUrl(clean)}/api/connectors/google/callback"
         }
@@ -178,7 +235,7 @@ fun ExtensionsSheet(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Connecteurs & Coffres",
+                    tr("Comptes & Coffre", "Accounts & Vault"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -257,10 +314,15 @@ fun ConnectorsAndVaultContent(
 ) {
     val gpmFullyActive = gpmConfig.enabled && gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled
     val googleSignedInOnly = gpmConfig.googleConnected && !gpmFullyActive
-    val vmCallbackHint = remember(serverUrl) {
+    val uiLocale = currentUiLocale()
+    val vmCallbackHint = remember(serverUrl, uiLocale) {
         val clean = serverUrl.trim()
         if (clean.isEmpty()) {
-            "https://<ta-vm>/api/connectors/google/callback"
+            L10n.tr(
+                "https://<ton-serveur>/api/connectors/google/callback",
+                "https://<your-server>/api/connectors/google/callback",
+                uiLocale
+            )
         } else {
             "${HubApiClient.normalizeBaseUrl(clean)}/api/connectors/google/callback"
         }
@@ -293,8 +355,8 @@ fun ConnectorsAndVaultContent(
             val remoteMcpConnectors = remember(connectors) {
                 connectors.filter { it.kind == "remote_mcp" }
             }
-            val effectiveMcpPresets = remember(remoteMcpPresets) {
-                remoteMcpPresets.ifEmpty { FALLBACK_REMOTE_MCP_PRESETS }
+            val effectiveMcpPresets = remember(remoteMcpPresets, uiLocale) {
+                remoteMcpPresets.ifEmpty { fallbackRemoteMcpPresets(uiLocale) }
             }
 
             // ---- Omnichannel External Channels (Telegram, Webhook / WhatsApp) ----
@@ -314,13 +376,16 @@ fun ConnectorsAndVaultContent(
             // ---- Native Agent-Agnostic API Connectors ----
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "Connecteurs natifs (API)",
+                    tr("Services connectés", "Connected services"),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = DotTextMuted
                 )
                 Text(
-                    "Partagés avec tous les agents ACP · jetons chiffrés sur ta VM.",
+                    tr(
+                        "Partagés avec ton IA · accès chiffrés sur ton serveur privé.",
+                        "Shared with your AI · tokens encrypted on your private server."
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = DotTextMuted
                 )
@@ -328,7 +393,7 @@ fun ConnectorsAndVaultContent(
 
             if (nativeConnectors.isEmpty()) {
                 Text(
-                    "Chargement des connecteurs de ta VM…",
+                    tr("Chargement des services de ton serveur…", "Loading services from your server…"),
                     style = MaterialTheme.typography.bodySmall,
                     color = DotTextMuted
                 )
@@ -391,7 +456,7 @@ fun ConnectorsAndVaultContent(
             HorizontalDivider(color = DotBorder)
 
             Text(
-                "Gestionnaires de mots de passe",
+                tr("Gestionnaires de mots de passe", "Password managers"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = DotTextMuted
@@ -432,14 +497,24 @@ fun ConnectorsAndVaultContent(
                                 fontWeight = FontWeight.SemiBold,
                                 color = DotText
                             )
+                            val googleAccountFallback = tr("Compte Google", "Google account")
                             val subtitle = when {
-                                gpmFullyActive -> "Actif · ${gpmConfig.accountHint ?: "Compte Google"}"
-                                googleSignedInOnly && gpmConfig.passwordsSyncEnabled ->
-                                    "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · en pause"
-                                googleSignedInOnly ->
-                                    "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · synchro à activer"
-                                else ->
-                                    "Non activé · connexion Google + autorisation requise"
+                                gpmFullyActive -> tr(
+                                    "Actif · ${gpmConfig.accountHint ?: googleAccountFallback}",
+                                    "Active · ${gpmConfig.accountHint ?: googleAccountFallback}"
+                                )
+                                googleSignedInOnly && gpmConfig.passwordsSyncEnabled -> tr(
+                                    "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · en pause",
+                                    "Google account connected (${gpmConfig.accountHint ?: ""}) · paused"
+                                )
+                                googleSignedInOnly -> tr(
+                                    "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · synchro à activer",
+                                    "Google account connected (${gpmConfig.accountHint ?: ""}) · enable sync"
+                                )
+                                else -> tr(
+                                    "Non activé · connexion Google + autorisation requise",
+                                    "Not enabled · Google sign-in & approval required"
+                                )
                             }
                             Text(
                                 subtitle,
@@ -463,9 +538,15 @@ fun ConnectorsAndVaultContent(
                     if (!gpmFullyActive && !(gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled)) {
                         Text(
                             if (googleSignedInOnly) {
-                                "Ton compte Google est déjà connecté. Appuie ci-dessous pour activer la synchronisation et autoriser Ruzu."
+                                tr(
+                                    "Ton compte Google est déjà connecté. Appuie ci-dessous pour activer la synchronisation et autoriser Ruzu.",
+                                    "Your Google account is already signed in. Tap below to turn on sync and authorize Ruzu."
+                                )
                             } else {
-                                "Permet à Ruzu de remplir tes mots de passe automatiquement, sans jamais les voir."
+                                tr(
+                                    "Permet à Ruzu de remplir tes mots de passe automatiquement, sans jamais les voir.",
+                                    "Lets Ruzu autofill your passwords securely, without ever seeing them."
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted
@@ -490,7 +571,7 @@ fun ConnectorsAndVaultContent(
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(
-                                "Activer Google Password Manager",
+                                tr("Activer Google Password Manager", "Enable Google Password Manager"),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -501,7 +582,7 @@ fun ConnectorsAndVaultContent(
             HorizontalDivider(color = DotBorder)
 
             Text(
-                "Sites connectés (Navigateur)",
+                tr("Sites connectés (Navigateur)", "Connected sites (Browser)"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = DotTextMuted
@@ -509,7 +590,10 @@ fun ConnectorsAndVaultContent(
 
             if (connectedSites.isEmpty()) {
                 Text(
-                    "Aucun site connecté pour le moment. Demande simplement à Ruzu de se connecter dans le fil.",
+                    tr(
+                        "Aucun site connecté pour le moment. Demande simplement à Ruzu de se connecter dans le fil.",
+                        "No connected sites yet. Just ask Ruzu in chat to sign in to a website."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = DotTextMuted
                 )
@@ -546,7 +630,7 @@ fun ConnectorsAndVaultContent(
                                 IconButton(onClick = { onDisconnectSite(site.domain) }) {
                                     Icon(
                                         Icons.Rounded.Close,
-                                        contentDescription = "Déconnecter",
+                                        contentDescription = tr("Déconnecter", "Disconnect"),
                                         tint = DotTextMuted,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -603,12 +687,16 @@ private fun GoogleWorkspaceConnectorCard(
                         fontWeight = FontWeight.SemiBold,
                         color = DotText
                     )
-                    val modeTag = if (connector.authMode == "byo") "Client ID souverain" else "Relais auth.ruzu.me"
+                    val modeTag = if (connector.authMode == "byo") {
+                        tr("Client ID personnel", "Personal Client ID")
+                    } else {
+                        tr("Relais auth.ruzu.me", "auth.ruzu.me relay")
+                    }
                     Text(
                         if (connector.connected) {
-                            "${connector.accountLabel ?: "Connecté"} · $modeTag"
+                            "${connector.accountLabel ?: tr("Connecté", "Connected")} · $modeTag"
                         } else {
-                            "Gmail, Agenda, Drive, Docs & Sheets"
+                            tr("Gmail, Agenda, Drive, Docs & Sheets", "Gmail, Calendar, Drive, Docs & Sheets")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (connector.connected) DotEmerald else DotTextMuted,
@@ -637,7 +725,7 @@ private fun GoogleWorkspaceConnectorCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     TextButton(onClick = onDisconnect, enabled = !isBusy) {
-                        Text("Déconnecter", color = RuzuAccent, style = MaterialTheme.typography.labelMedium)
+                        Text(tr("Déconnecter", "Disconnect"), color = RuzuAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             } else {
@@ -660,7 +748,7 @@ private fun GoogleWorkspaceConnectorCard(
                         )
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Connecter Google Workspace", fontWeight = FontWeight.SemiBold)
+                    Text(tr("Connecter Google Workspace", "Connect Google Workspace"), fontWeight = FontWeight.SemiBold)
                 }
 
                 TextButton(
@@ -668,7 +756,7 @@ private fun GoogleWorkspaceConnectorCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        "Utiliser mon propre Client ID Google (souverain)",
+                        tr("Utiliser mon propre Client ID Google (avancé)", "Use my own Google Client ID (advanced)"),
                         style = MaterialTheme.typography.labelMedium,
                         color = DotTextMuted
                     )
@@ -684,7 +772,10 @@ private fun GoogleWorkspaceConnectorCard(
                 if (showByoFields) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "URI de redirection à ajouter dans Google Cloud Console :",
+                            tr(
+                                "URI de redirection à ajouter dans Google Cloud Console :",
+                                "Redirect URI to add in Google Cloud Console:"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted
                         )
@@ -705,7 +796,7 @@ private fun GoogleWorkspaceConnectorCard(
                         OutlinedTextField(
                             value = byoClientId,
                             onValueChange = { byoClientId = it },
-                            label = { Text("Client ID Google") },
+                            label = { Text(tr("Client ID Google", "Google Client ID")) },
                             placeholder = { Text("123456-xxx.apps.googleusercontent.com") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -713,7 +804,7 @@ private fun GoogleWorkspaceConnectorCard(
                         OutlinedTextField(
                             value = byoClientSecret,
                             onValueChange = { byoClientSecret = it },
-                            label = { Text("Client Secret (optionnel)") },
+                            label = { Text(tr("Client Secret (optionnel)", "Client Secret (optional)")) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth()
@@ -728,7 +819,7 @@ private fun GoogleWorkspaceConnectorCard(
                             border = BorderStroke(1.dp, DotBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Connecter avec mon Client ID", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Connecter avec mon Client ID", "Connect with my Client ID"), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -798,9 +889,12 @@ private fun EmailImapConnectorCard(
                     )
                     Text(
                         if (connector.connected) {
-                            connector.accountLabel ?: "Boîte connectée"
+                            connector.accountLabel ?: tr("Boîte connectée", "Mailbox connected")
                         } else {
-                            "Gmail, iCloud, Outlook, OVH, Fastmail · zéro limite OAuth"
+                            tr(
+                                "Gmail, iCloud, Outlook, OVH, Fastmail · accès direct IMAP/SMTP",
+                                "Gmail, iCloud, Outlook, OVH, Fastmail · direct IMAP/SMTP access"
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (connector.connected) DotEmerald else DotTextMuted,
@@ -827,7 +921,7 @@ private fun EmailImapConnectorCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     TextButton(onClick = onDisconnect, enabled = !isBusy) {
-                        Text("Déconnecter", color = RuzuAccent, style = MaterialTheme.typography.labelMedium)
+                        Text(tr("Déconnecter", "Disconnect"), color = RuzuAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             } else {
@@ -842,7 +936,11 @@ private fun EmailImapConnectorCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        if (showForm) "Masquer la configuration" else "Connecter une boîte email",
+                        if (showForm) {
+                            tr("Masquer la configuration", "Hide setup")
+                        } else {
+                            tr("Connecter une boîte email", "Connect an email inbox")
+                        },
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -880,7 +978,7 @@ private fun EmailImapConnectorCard(
                                 modifier = Modifier.clickable { selectedPresetId = "custom" }
                             ) {
                                 Text(
-                                    "Autre",
+                                    tr("Autre", "Other"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (customActive) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (customActive) DotEmerald else DotTextMuted,
@@ -891,7 +989,10 @@ private fun EmailImapConnectorCard(
 
                         if (selectedPresetId == "gmail" || selectedPresetId == "icloud") {
                             Text(
-                                "Utilise un mot de passe d'application dédié (chiffré en AES-256-GCM sur ta VM uniquement).",
+                                tr(
+                                    "Utilise un mot de passe d'application dédié (chiffré sur ton serveur privé uniquement).",
+                                    "Use a dedicated app password (encrypted on your private server only)."
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotTextMuted
                             )
@@ -900,7 +1001,7 @@ private fun EmailImapConnectorCard(
                         OutlinedTextField(
                             value = email,
                             onValueChange = { email = it },
-                            label = { Text("Adresse email") },
+                            label = { Text(tr("Adresse email", "Email address")) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             modifier = Modifier.fillMaxWidth()
@@ -908,7 +1009,7 @@ private fun EmailImapConnectorCard(
                         OutlinedTextField(
                             value = password,
                             onValueChange = { password = it },
-                            label = { Text("Mot de passe / App password") },
+                            label = { Text(tr("Mot de passe / App password", "Password / App password")) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -920,14 +1021,14 @@ private fun EmailImapConnectorCard(
                                 OutlinedTextField(
                                     value = customImapHost,
                                     onValueChange = { customImapHost = it },
-                                    label = { Text("Serveur IMAP") },
+                                    label = { Text(tr("Serveur IMAP", "IMAP server")) },
                                     singleLine = true,
                                     modifier = Modifier.weight(2f)
                                 )
                                 OutlinedTextField(
                                     value = customImapPort,
                                     onValueChange = { customImapPort = it.filter(Char::isDigit).take(5) },
-                                    label = { Text("Port") },
+                                    label = { Text(tr("Port", "Port")) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier.weight(1f)
@@ -937,14 +1038,14 @@ private fun EmailImapConnectorCard(
                                 OutlinedTextField(
                                     value = customSmtpHost,
                                     onValueChange = { customSmtpHost = it },
-                                    label = { Text("Serveur SMTP") },
+                                    label = { Text(tr("Serveur SMTP", "SMTP server")) },
                                     singleLine = true,
                                     modifier = Modifier.weight(2f)
                                 )
                                 OutlinedTextField(
                                     value = customSmtpPort,
                                     onValueChange = { customSmtpPort = it.filter(Char::isDigit).take(5) },
-                                    label = { Text("Port") },
+                                    label = { Text(tr("Port", "Port")) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier.weight(1f)
@@ -988,7 +1089,7 @@ private fun EmailImapConnectorCard(
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
-                            Text("Vérifier & Connecter", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Vérifier & Connecter", "Verify & Connect"), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1110,13 +1211,16 @@ private fun RemoteMcpSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "Serveurs MCP distants (Notion, GitHub, Linear…)",
+                tr("Apps connectées (Notion, GitHub, Linear…)", "Connected apps (Notion, GitHub, Linear…)"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = DotTextMuted
             )
             Text(
-                "Outils distants HTTPS chiffrés sur ta VM et protégés par Sentinel.",
+                tr(
+                    "Connecte tes outils en 1 clic ou par clé API, chiffrés sur ton serveur privé et protégés par Sentinel.",
+                    "Connect your tools in 1 tap or via API key, encrypted on your private server and protected by Sentinel."
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = DotTextMuted
             )
@@ -1169,7 +1273,7 @@ private fun RemoteMcpSection(
                                             shape = RoundedCornerShape(999.dp)
                                         ) {
                                             Text(
-                                                "$toolCount outils",
+                                                tr("$toolCount outils", "$toolCount tools"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Medium,
                                                 color = DotEmerald,
@@ -1178,7 +1282,7 @@ private fun RemoteMcpSection(
                                         }
                                     }
                                     Text(
-                                        connector.remoteUrl ?: connector.accountLabel ?: "Serveur MCP HTTPS",
+                                        connector.remoteUrl ?: connector.accountLabel ?: tr("Serveur HTTPS", "HTTPS server"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = DotTextMuted,
                                         maxLines = 1,
@@ -1216,7 +1320,7 @@ private fun RemoteMcpSection(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        "Actualiser outils",
+                                        tr("Actualiser outils", "Refresh tools"),
                                         color = DotEmerald,
                                         style = MaterialTheme.typography.labelMedium
                                     )
@@ -1226,7 +1330,7 @@ private fun RemoteMcpSection(
                                     enabled = !isBusy
                                 ) {
                                     Text(
-                                        "Déconnecter",
+                                        tr("Déconnecter", "Disconnect"),
                                         color = RuzuAccent,
                                         style = MaterialTheme.typography.labelMedium
                                     )
@@ -1255,7 +1359,7 @@ private fun RemoteMcpSection(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (showAddForm) "Masquer le formulaire MCP" else "Connecter un serveur MCP",
+                if (showAddForm) tr("Masquer le formulaire", "Hide form") else tr("Connecter une app", "Connect an app"),
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -1311,7 +1415,7 @@ private fun RemoteMcpSection(
                     OutlinedTextField(
                         value = serverName,
                         onValueChange = { serverName = it },
-                        label = { Text("Nom du serveur (ex: Notion)") },
+                        label = { Text(tr("Nom du service (ex: Notion)", "App name (e.g. Notion)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1319,7 +1423,7 @@ private fun RemoteMcpSection(
                     OutlinedTextField(
                         value = serverUrl,
                         onValueChange = { serverUrl = it },
-                        label = { Text("URL HTTPS du serveur MCP") },
+                        label = { Text(tr("URL HTTPS du serveur (MCP)", "Server HTTPS URL (MCP)")) },
                         placeholder = { Text("https://mcp.notion.com/mcp", color = DotTextMuted) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -1332,7 +1436,7 @@ private fun RemoteMcpSection(
                         label = {
                             Text(
                                 selectedPreset?.authHint?.takeIf { it.isNotBlank() }
-                                    ?: "Jeton Bearer (optionnel)"
+                                    ?: tr("Jeton Bearer (optionnel)", "Bearer token (optional)")
                             )
                         },
                         singleLine = true,
@@ -1371,7 +1475,7 @@ private fun RemoteMcpSection(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Connexion OAuth 2.1 (1-clic)", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Connexion OAuth (1-clic)", "1-tap OAuth sign-in"), fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -1407,7 +1511,11 @@ private fun RemoteMcpSection(
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(
-                            if (authToken.isNotBlank()) "Connecter avec ce jeton API" else "Connecter en mode direct / clé API",
+                            if (authToken.isNotBlank()) {
+                                tr("Connecter avec ce jeton API", "Connect with this API token")
+                            } else {
+                                tr("Connecter en mode direct / clé API", "Connect directly / with API key")
+                            },
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -1427,13 +1535,16 @@ private fun AcpGatewayBridgeSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                "Passerelle ACP & Plugins moteurs",
+                tr("Partage d'outils entre tes IA", "Shared tools across your AIs"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = DotTextMuted
             )
             Text(
-                "Partage tes connecteurs entre AGY, Claude, Codex et OpenCode · Routage Multi-ACP actif.",
+                tr(
+                    "Partage tes connecteurs entre Gemini, Claude, ChatGPT et OpenCode.",
+                    "Share your connectors across Gemini, Claude, ChatGPT, and OpenCode."
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = DotTextMuted
             )
@@ -1451,7 +1562,7 @@ private fun AcpGatewayBridgeSection(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Connecteurs locaux partagés sur tous les agents",
+                        tr("Connecteurs locaux partagés avec toutes tes IA", "Local connectors shared across all your AIs"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = DotEmerald
@@ -1463,10 +1574,10 @@ private fun AcpGatewayBridgeSection(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(b.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = DotText)
-                                Text("Source : ${b.sourceEngine}", style = MaterialTheme.typography.labelSmall, color = DotTextMuted)
+                                Text(tr("Source : ${b.sourceEngine}", "Source: ${b.sourceEngine}"), style = MaterialTheme.typography.labelSmall, color = DotTextMuted)
                             }
                             TextButton(onClick = { onRemoveBridgedStdio(b.id) }, enabled = !isBusy) {
-                                Text("Retirer", color = RuzuAccent, style = MaterialTheme.typography.labelSmall)
+                                Text(tr("Retirer", "Remove"), color = RuzuAccent, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -1501,7 +1612,11 @@ private fun AcpGatewayBridgeSection(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                if (eng.active) "Actif" else if (eng.installed) "Prêt (Multi-ACP)" else "Config détectée",
+                                when {
+                                    eng.active -> tr("Actif", "Active")
+                                    eng.installed -> tr("Prêt", "Ready")
+                                    else -> tr("Config détectée", "Config detected")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (eng.active) DotEmerald else DotTextMuted,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1510,14 +1625,20 @@ private fun AcpGatewayBridgeSection(
                     }
                     if (eng.plugins.isEmpty() && eng.mcpServers.isEmpty()) {
                         Text(
-                            "Aucun plugin natif installé · demande directement dans le chat pour en installer.",
+                            tr(
+                                "Aucun plugin installé · demande directement dans le chat pour en installer.",
+                                "No plugins installed · ask directly in chat to install one."
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = DotTextMuted
                         )
                     } else {
                         if (eng.plugins.isNotEmpty()) {
                             Text(
-                                "Plugins : ${eng.plugins.joinToString(", ") { it.name }}",
+                                tr(
+                                    "Plugins : ${eng.plugins.joinToString(", ") { it.name }}",
+                                    "Plugins: ${eng.plugins.joinToString(", ") { it.name }}"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotText
                             )
@@ -1544,7 +1665,7 @@ private fun AcpGatewayBridgeSection(
                                 }
                                 if (mcp.alreadyShared) {
                                     Text(
-                                        "Partagé ✓",
+                                        tr("Partagé ✓", "Shared ✓"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DotEmerald,
                                         fontWeight = FontWeight.SemiBold
@@ -1554,7 +1675,7 @@ private fun AcpGatewayBridgeSection(
                                         onClick = { onBridgeEngineMcp(eng.engineId, mcp.name) },
                                         enabled = !isBusy
                                     ) {
-                                        Text("Partager", color = DotEmerald, style = MaterialTheme.typography.labelSmall)
+                                        Text(tr("Partager", "Share"), color = DotEmerald, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -1572,13 +1693,13 @@ private fun AutonomySelectorRow(
     onSelect: (String) -> Unit
 ) {
     val modes = listOf(
-        "readonly" to "Lecture seule",
-        "ask_before_write" to "Valider envoi",
-        "autonomous" to "Autonome"
+        "readonly" to tr("Lecture seule", "Read-only"),
+        "ask_before_write" to tr("Valider envoi", "Ask first"),
+        "autonomous" to tr("Autonome", "Autonomous")
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            "Niveau d'autonomie Sentinel",
+            tr("Niveau d'autonomie Sentinel", "Sentinel autonomy level"),
             style = MaterialTheme.typography.labelSmall,
             color = DotTextMuted
         )
@@ -1631,7 +1752,8 @@ private fun ExternalChannelsSection(
     var telegramSentinel by rememberSaveable { mutableStateOf(true) }
 
     var showWebhookForm by rememberSaveable { mutableStateOf(false) }
-    var webhookName by rememberSaveable { mutableStateOf("Pont WhatsApp") }
+    val defaultWebhookName = tr("Pont WhatsApp", "WhatsApp Bridge")
+    var webhookName by rememberSaveable { mutableStateOf(defaultWebhookName) }
     var webhookUrl by rememberSaveable { mutableStateOf("") }
     var webhookSecret by remember { mutableStateOf("") }
     var webhookWatchers by rememberSaveable { mutableStateOf(true) }
@@ -1644,13 +1766,16 @@ private fun ExternalChannelsSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "Canaux externes (Telegram, Webhook / WhatsApp)",
+                tr("Messageries externes (Telegram, WhatsApp…)", "External messaging (Telegram, WhatsApp…)"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = RuzuTextHi
             )
             Text(
-                "Pilote Ruzu depuis Telegram ou un pont WhatsApp / Webhook · appairage Zero-Trust et signatures HMAC.",
+                tr(
+                    "Pilote Ruzu depuis Telegram ou un pont WhatsApp / Webhook avec code privé.",
+                    "Control Ruzu from Telegram or a WhatsApp / Webhook bridge with private pairing."
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = DotTextMuted
             )
@@ -1669,7 +1794,7 @@ private fun ExternalChannelsSection(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "Secret HMAC-SHA256 généré (à conserver)",
+                            tr("Secret HMAC-SHA256 généré (à conserver)", "Generated HMAC-SHA256 secret (save this)"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = DotEmerald
@@ -1691,13 +1816,13 @@ private fun ExternalChannelsSection(
                     ) {
                         Icon(
                             Icons.Rounded.ContentCopy,
-                            contentDescription = "Copier le secret",
+                            contentDescription = tr("Copier le secret", "Copy secret"),
                             tint = DotEmerald,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            if (copiedTag == "secret") "Copié ✓" else "Copier",
+                            if (copiedTag == "secret") tr("Copié ✓", "Copied ✓") else tr("Copier", "Copy"),
                             color = DotEmerald,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -1760,7 +1885,7 @@ private fun ExternalChannelsSection(
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    if (hasTelegram) "Changer Telegram" else "Bot Telegram",
+                    if (hasTelegram) tr("Changer Telegram", "Change Telegram") else tr("Bot Telegram", "Telegram Bot"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1807,20 +1932,23 @@ private fun ExternalChannelsSection(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        "Connecter un bot Telegram (@BotFather)",
+                        tr("Connecter un bot Telegram (@BotFather)", "Connect a Telegram bot (@BotFather)"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi
                     )
                     Text(
-                        "Fonctionne en long-polling sortant (derrière NAT/pare-feu). Un code Zero-Trust RUZU-XXXXXX protège l'accès.",
+                        tr(
+                            "Fonctionne en connexion sortante (même derrière un pare-feu). Un code privé RUZU-XXXXXX protège l'accès.",
+                            "Works via outbound polling (even behind a firewall). A private RUZU-XXXXXX code protects access."
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = DotTextMuted
                     )
                     OutlinedTextField(
                         value = telegramToken,
                         onValueChange = { telegramToken = it },
-                        label = { Text("Jeton Bot Telegram (@BotFather)") },
+                        label = { Text(tr("Jeton Bot Telegram (@BotFather)", "Telegram Bot token (@BotFather)")) },
                         placeholder = { Text("123456789:AAH…", color = DotTextMuted) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
@@ -1829,7 +1957,7 @@ private fun ExternalChannelsSection(
                     OutlinedTextField(
                         value = telegramName,
                         onValueChange = { telegramName = it },
-                        label = { Text("Nom affiché (optionnel)") },
+                        label = { Text(tr("Nom affiché (optionnel)", "Display name (optional)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1869,7 +1997,7 @@ private fun ExternalChannelsSection(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text("Connecter Telegram", fontWeight = FontWeight.SemiBold)
+                        Text(tr("Connecter Telegram", "Connect Telegram"), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1887,29 +2015,32 @@ private fun ExternalChannelsSection(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        "Ajouter un pont Webhook / WhatsApp",
+                        tr("Ajouter un pont Webhook / WhatsApp", "Add a Webhook / WhatsApp bridge"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi
                     )
                     Text(
-                        "URL HTTPS publique signée avec HMAC-SHA256 (X-Ruzu-Signature) et protection anti-SSRF.",
+                        tr(
+                            "URL HTTPS publique signée avec HMAC-SHA256 (X-Ruzu-Signature).",
+                            "Public HTTPS URL signed with HMAC-SHA256 (X-Ruzu-Signature)."
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = DotTextMuted
                     )
                     OutlinedTextField(
                         value = webhookName,
                         onValueChange = { webhookName = it },
-                        label = { Text("Nom du canal") },
-                        placeholder = { Text("Pont WhatsApp", color = DotTextMuted) },
+                        label = { Text(tr("Nom du canal", "Channel name")) },
+                        placeholder = { Text(tr("Pont WhatsApp", "WhatsApp Bridge"), color = DotTextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = webhookUrl,
                         onValueChange = { webhookUrl = it },
-                        label = { Text("URL HTTPS sortante") },
-                        placeholder = { Text("https://hooks.exemple.fr/ruzu", color = DotTextMuted) },
+                        label = { Text(tr("URL HTTPS sortante", "Outbound HTTPS URL")) },
+                        placeholder = { Text(tr("https://hooks.exemple.fr/ruzu", "https://hooks.example.com/ruzu"), color = DotTextMuted) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth()
@@ -1917,7 +2048,7 @@ private fun ExternalChannelsSection(
                     OutlinedTextField(
                         value = webhookSecret,
                         onValueChange = { webhookSecret = it },
-                        label = { Text("Secret HMAC (optionnel · auto-généré sinon)") },
+                        label = { Text(tr("Secret HMAC (optionnel · auto-généré sinon)", "HMAC secret (optional · auto-generated)")) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
@@ -1963,7 +2094,7 @@ private fun ExternalChannelsSection(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text("Ajouter le pont Webhook", fontWeight = FontWeight.SemiBold)
+                        Text(tr("Ajouter le pont Webhook", "Add Webhook bridge"), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -2025,10 +2156,10 @@ private fun TelegramChannelCard(
                                 } else {
                                     channel.ownerLabel?.let { " ($it)" }.orEmpty()
                                 }
-                                "Propriétaire vérifié$countSuffix"
+                                tr("Propriétaire vérifié$countSuffix", "Verified owner$countSuffix")
                             }
-                            botHandle != null -> "$botHandle · en attente de /pair"
-                            else -> "En attente d'appairage Zero-Trust"
+                            botHandle != null -> tr("$botHandle · en attente de /pair", "$botHandle · awaiting /pair")
+                            else -> tr("En attente d'appairage", "Awaiting pairing")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (channel.isOwnerPaired) DotEmerald else DotAmber,
@@ -2057,7 +2188,7 @@ private fun TelegramChannelCard(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "Code d'appairage Zero-Trust (10 min)",
+                                tr("Code d'appairage privé (10 min)", "Private pairing code (10 min)"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotTextMuted
                             )
@@ -2072,13 +2203,13 @@ private fun TelegramChannelCard(
                         TextButton(onClick = { onCopyCode(pairingCode) }) {
                             Icon(
                                 Icons.Rounded.ContentCopy,
-                                contentDescription = "Copier le code",
+                                contentDescription = tr("Copier le code", "Copy code"),
                                 tint = DotEmerald,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                if (copied) "Copié ✓" else "Copier",
+                                if (copied) tr("Copié ✓", "Copied ✓") else tr("Copier", "Copy"),
                                 color = DotEmerald,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold
@@ -2090,7 +2221,7 @@ private fun TelegramChannelCard(
 
             if (!channel.lastError.isNullOrBlank()) {
                 Text(
-                    text = "Dernière erreur : ${channel.lastError}",
+                    text = tr("Dernière erreur : ${channel.lastError}", "Last error: ${channel.lastError}"),
                     style = MaterialTheme.typography.labelSmall,
                     color = RuzuAccent,
                     maxLines = 2,
@@ -2122,7 +2253,7 @@ private fun TelegramChannelCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        "Nouveau code",
+                        tr("Nouveau code", "New code"),
                         color = DotEmerald,
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -2132,7 +2263,7 @@ private fun TelegramChannelCard(
                     enabled = !isBusy
                 ) {
                     Text(
-                        "Déconnecter",
+                        tr("Déconnecter", "Disconnect"),
                         color = RuzuAccent,
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -2203,7 +2334,7 @@ private fun WebhookChannelCard(
                         }
                     }
                     Text(
-                        text = channel.webhookUrl ?: channel.inboundPath ?: "Webhook bidirectionnel",
+                        text = channel.webhookUrl ?: channel.inboundPath ?: tr("Webhook bidirectionnel", "Two-way Webhook"),
                         style = MaterialTheme.typography.bodySmall,
                         color = DotTextMuted,
                         maxLines = 1,
@@ -2233,7 +2364,7 @@ private fun WebhookChannelCard(
                     enabled = !isBusy
                 ) {
                     Text(
-                        "Déconnecter",
+                        tr("Déconnecter", "Disconnect"),
                         color = RuzuAccent,
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -2263,7 +2394,7 @@ private fun ChannelForwardTogglesRow(
                 .clickable { onToggleWatchers(!forwardWatchers) }
         ) {
             Text(
-                text = if (forwardWatchers) "✓ Veille relayée" else "Veille désactivée",
+                text = if (forwardWatchers) tr("✓ Veille relayée", "✓ Watchers forwarded") else tr("Veille désactivée", "Watchers off"),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (forwardWatchers) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (forwardWatchers) DotEmerald else DotTextMuted,
@@ -2281,7 +2412,7 @@ private fun ChannelForwardTogglesRow(
                 .clickable { onToggleSentinel(!forwardSentinel) }
         ) {
             Text(
-                text = if (forwardSentinel) "✓ Sentinel relayé" else "Sentinel local",
+                text = if (forwardSentinel) tr("✓ Sentinel relayé", "✓ Sentinel forwarded") else tr("Sentinel local", "Sentinel in app"),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (forwardSentinel) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (forwardSentinel) DotAmber else DotTextMuted,

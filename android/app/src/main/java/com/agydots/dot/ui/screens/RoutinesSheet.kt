@@ -76,7 +76,10 @@ import com.agydots.dot.data.QuietHoursConfig
 import com.agydots.dot.data.RoutinePreset
 import com.agydots.dot.data.RoutineRecord
 import com.agydots.dot.data.RoutineRunsResponse
+import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
@@ -97,80 +100,115 @@ import java.util.Locale
 
 private data class SchedulePreset(val label: String, val cron: String)
 
-private val SCHEDULE_PRESETS = listOf(
-    SchedulePreset("Toutes les 15 min", "*/15 * * * *"),
-    SchedulePreset("Toutes les 4h", "0 */4 * * *"),
-    SchedulePreset("Tous les matins 8h", "0 8 * * *"),
-    SchedulePreset("Jours ouvrés 8h30", "30 8 * * 1-5"),
-    SchedulePreset("Chaque soir 19h", "0 19 * * *"),
-    SchedulePreset("Lundi 9h", "0 9 * * 1")
+private fun schedulePresets(locale: Locale = Locale.getDefault()): List<SchedulePreset> = listOf(
+    SchedulePreset(L10n.tr("Toutes les 15 min", "Every 15 min", locale), "*/15 * * * *"),
+    SchedulePreset(L10n.tr("Toutes les 4h", "Every 4h", locale), "0 */4 * * *"),
+    SchedulePreset(L10n.tr("Tous les matins 8h", "Every morning 8 AM", locale), "0 8 * * *"),
+    SchedulePreset(L10n.tr("Jours ouvrés 8h30", "Weekdays 8:30 AM", locale), "30 8 * * 1-5"),
+    SchedulePreset(L10n.tr("Chaque soir 19h", "Every evening 7 PM", locale), "0 19 * * *"),
+    SchedulePreset(L10n.tr("Lundi 9h", "Mondays 9 AM", locale), "0 9 * * 1")
 )
 
-private val FALLBACK_ROUTINE_PRESETS = listOf(
+private fun fallbackRoutinePresets(locale: Locale = Locale.getDefault()): List<RoutinePreset> = listOf(
     RoutinePreset(
         id = "proactive_inbox",
-        name = "Veille Emails importants",
-        description = "Vérifie tes emails non lus toutes les 15 min et alerte uniquement si urgent.",
+        name = L10n.tr("Veille Emails importants", "Important Emails Watcher", locale),
+        description = L10n.tr(
+            "Vérifie tes emails non lus toutes les 15 min et alerte uniquement si urgent.",
+            "Checks unread emails every 15 min and alerts you only when urgent.",
+            locale
+        ),
         kind = "watcher",
         cron = "*/15 * * * *",
         notifyOnlyIfRelevant = true,
-        prompt = "Vérifie mes emails non lus récents. Alerte-moi uniquement s'il y a un email urgent ou actionnable avec un résumé court, sinon réponds [NOTHING_NEW].",
+        prompt = L10n.tr(
+            "Vérifie mes emails non lus récents. Alerte-moi uniquement s'il y a un email urgent ou actionnable avec un résumé court, sinon réponds [NOTHING_NEW].",
+            "Check my recent unread emails. Alert me only if there is an urgent or actionable email with a short summary, otherwise reply [NOTHING_NEW].",
+            locale
+        ),
         icon = "mail"
     ),
     RoutinePreset(
         id = "calendar_heads_up",
-        name = "Rappel Agenda imminent",
-        description = "Te prévient avant chaque rendez-vous imminent avec un bref mémo de préparation.",
+        name = L10n.tr("Rappel Agenda imminent", "Upcoming Calendar Heads-Up", locale),
+        description = L10n.tr(
+            "Te prévient avant chaque rendez-vous imminent avec un bref mémo de préparation.",
+            "Notifies you before upcoming meetings with a quick prep brief.",
+            locale
+        ),
         kind = "watcher",
         cron = "*/15 * * * *",
         notifyOnlyIfRelevant = true,
-        prompt = "Vérifie mes rendez-vous dans les 60 prochaines minutes. Si un événement approche et n'a pas encore été signalé, prépare un court brief. Sinon réponds [NOTHING_NEW].",
+        prompt = L10n.tr(
+            "Vérifie mes rendez-vous dans les 60 prochaines minutes. Si un événement approche et n'a pas encore été signalé, prépare un court brief. Sinon réponds [NOTHING_NEW].",
+            "Check my calendar events in the next 60 minutes. If one is coming up and hasn't been flagged yet, prepare a short brief. Otherwise reply [NOTHING_NEW].",
+            locale
+        ),
         icon = "event"
     ),
     RoutinePreset(
         id = "morning_brief",
-        name = "Brief matinal",
-        description = "Chaque matin ouvré à 8h : emails prioritaires, agenda et rappels clés.",
+        name = L10n.tr("Brief matinal", "Morning Brief", locale),
+        description = L10n.tr(
+            "Chaque matin ouvré à 8h : emails prioritaires, agenda et rappels clés.",
+            "Every weekday at 8 AM: priority emails, calendar, and key reminders.",
+            locale
+        ),
         kind = "recurring",
         cron = "0 8 * * 1-5",
         notifyOnlyIfRelevant = false,
-        prompt = "Prépare mon brief matinal : emails importants, rendez-vous du jour et priorités.",
+        prompt = L10n.tr(
+            "Prépare mon brief matinal : emails importants, rendez-vous du jour et priorités.",
+            "Prepare my morning brief: important emails, today's meetings, and priorities.",
+            locale
+        ),
         icon = "wb_sunny"
     ),
     RoutinePreset(
         id = "web_watcher",
-        name = "Veille page web / prix",
-        description = "Surveille un tarif ou une page toutes les 4h et n'alerte qu'en cas de changement.",
+        name = L10n.tr("Veille page web / prix", "Web / Price Watcher", locale),
+        description = L10n.tr(
+            "Surveille un tarif ou une page toutes les 4h et n'alerte qu'en cas de changement.",
+            "Watches a price or page every 4h and alerts you only when it changes.",
+            locale
+        ),
         kind = "watcher",
         cron = "0 */4 * * *",
         notifyOnlyIfRelevant = true,
-        prompt = "Vérifie la page suivie et compare avec l'état précédent. Alerte-moi uniquement si le prix ou le contenu a changé, sinon réponds [NOTHING_NEW].",
+        prompt = L10n.tr(
+            "Vérifie la page suivie et compare avec l'état précédent. Alerte-moi uniquement si le prix ou le contenu a changé, sinon réponds [NOTHING_NEW].",
+            "Check the tracked page and compare with the previous state. Alert me only if the price or content changed, otherwise reply [NOTHING_NEW].",
+            locale
+        ),
         icon = "travel_explore"
     )
 )
 
-fun describeCronHuman(cron: String): String {
+fun describeCronHuman(cron: String, locale: Locale = Locale.getDefault()): String {
     val clean = cron.trim()
-    SCHEDULE_PRESETS.firstOrNull { it.cron == clean }?.let { return it.label }
+    schedulePresets(locale).firstOrNull { it.cron == clean }?.let { return it.label }
     return when (clean) {
-        "0 8 * * 1-5" -> "Jours ouvrés à 8h00"
-        "0 9 * * *" -> "Tous les jours à 9h00"
-        "0 * * * *" -> "Toutes les heures"
-        "*/30 * * * *" -> "Toutes les 30 min"
-        "0 */6 * * *" -> "Toutes les 6h"
-        "" -> "Planification personnalisée"
-        else -> "Planification · $clean"
+        "0 8 * * 1-5" -> L10n.tr("Jours ouvrés à 8h00", "Weekdays at 8:00 AM", locale)
+        "0 9 * * *" -> L10n.tr("Tous les jours à 9h00", "Daily at 9:00 AM", locale)
+        "0 * * * *" -> L10n.tr("Toutes les heures", "Every hour", locale)
+        "*/30 * * * *" -> L10n.tr("Toutes les 30 min", "Every 30 min", locale)
+        "0 */6 * * *" -> L10n.tr("Toutes les 6h", "Every 6h", locale)
+        "" -> L10n.tr("Planification personnalisée", "Custom schedule", locale)
+        else -> L10n.tr("Planification · $clean", "Schedule · $clean", locale)
     }
 }
 
-private fun formatRunAtHuman(runAt: Long?): String {
-    if (runAt == null || runAt <= 0L) return "Rappel programmé"
-    val fmt = SimpleDateFormat("dd MMM · HH:mm", Locale.FRENCH)
-    return "Prévu le ${fmt.format(Date(runAt))}"
+private fun formatRunAtHuman(runAt: Long?, locale: Locale = Locale.getDefault()): String {
+    if (runAt == null || runAt <= 0L) return L10n.tr("Rappel programmé", "Scheduled reminder", locale)
+    val pattern = if (L10n.isFr(locale)) "dd MMM · HH:mm" else "MMM d · HH:mm"
+    val fmt = SimpleDateFormat(pattern, L10n.localeFor(locale))
+    return L10n.tr("Prévu le ${fmt.format(Date(runAt))}", "Scheduled for ${fmt.format(Date(runAt))}", locale)
 }
 
-private fun formatHourMinute(hour: Int, minute: Int): String =
-    String.format(Locale.FRANCE, "%02dh%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+private fun formatHourMinute(hour: Int, minute: Int, locale: Locale = Locale.getDefault()): String {
+    val pattern = if (L10n.isFr(locale)) "%02dh%02d" else "%02d:%02d"
+    return String.format(L10n.numberLocale(locale), pattern, hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+}
 
 private fun computeQuickReminderEpoch(option: String): Long {
     val now = Calendar.getInstance()
@@ -255,6 +293,8 @@ fun RoutinesSheet(
     onDelete: (id: String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uiLocale = currentUiLocale()
+    val currentSchedulePresets = remember(uiLocale) { schedulePresets(uiLocale) }
     var showCreateForm by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf("recurring") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -269,8 +309,8 @@ fun RoutinesSheet(
     var editNotifyOnly by remember { mutableStateOf(false) }
     var expandedHistoryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val effectivePresets = remember(presets) {
-        presets.ifEmpty { FALLBACK_ROUTINE_PRESETS }
+    val effectivePresets = remember(presets, uiLocale) {
+        presets.ifEmpty { fallbackRoutinePresets(uiLocale) }
     }
     val activeNames = remember(routines) {
         routines.filter { it.enabled }.map { it.name.trim().lowercase() }.toSet()
@@ -304,7 +344,7 @@ fun RoutinesSheet(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Veille & Routines",
+                    tr("Veille & Routines", "Watchers & Routines"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi
@@ -312,7 +352,10 @@ fun RoutinesSheet(
             }
 
             Text(
-                "Demande directement dans le chat pour créer ou ajuster une automatisation. Cet écran te permet de voir, mettre en pause ou couper ce qui tourne en fond.",
+                tr(
+                    "Demande directement dans le chat pour créer ou ajuster une automatisation. Cet écran te permet de voir, mettre en pause ou couper ce qui tourne en fond.",
+                    "Ask directly in chat to create or adjust an automation. Use this screen to review, pause, or turn off background tasks."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = DotTextMuted
             )
@@ -328,13 +371,16 @@ fun RoutinesSheet(
             // ---- Proactive Watchers (1-tap templates) ----
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    "Veille proactive (1 tap)",
+                    tr("Veille proactive (1 tap)", "Proactive Watchers (1 tap)"),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi
                 )
                 Text(
-                    "Ruzu surveille en silence sur ta VM et ne te notifie que s'il y a du nouveau important.",
+                    tr(
+                        "Ruzu surveille en silence sur ton serveur privé et ne te notifie que s'il y a du nouveau important.",
+                        "Ruzu watches quietly on your private server and notifies you only when something important happens."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = DotTextMuted
                 )
@@ -385,8 +431,8 @@ fun RoutinesSheet(
                                     )
                                     Text(
                                         text = buildString {
-                                            append(describeCronHuman(preset.cron))
-                                            if (preset.notifyOnlyIfRelevant) append(" · Silencieuse")
+                                            append(describeCronHuman(preset.cron, uiLocale))
+                                            if (preset.notifyOnlyIfRelevant) append(tr(" · Silencieuse", " · Silent"))
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DotEmerald
@@ -411,7 +457,7 @@ fun RoutinesSheet(
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
-                                                "Actif",
+                                                tr("Actif", "Active"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = DotEmerald
@@ -431,7 +477,7 @@ fun RoutinesSheet(
                                         )
                                     ) {
                                         Text(
-                                            "Activer",
+                                            tr("Activer", "Enable"),
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -447,7 +493,7 @@ fun RoutinesSheet(
                 HorizontalDivider(color = DotBorder)
 
                 Text(
-                    "Actives (${routines.size})",
+                    tr("Actives (${routines.size})", "Active (${routines.size})"),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = DotTextMuted
@@ -456,15 +502,15 @@ fun RoutinesSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     routines.forEach { item ->
                         val (badgeText, badgeBg, badgeFg) = when {
-                            item.kind == "once" -> Triple("Rappel ponctuel", RuzuAccentSoft, DotAmber)
+                            item.kind == "once" -> Triple(tr("Rappel ponctuel", "One-time reminder"), RuzuAccentSoft, DotAmber)
                             item.kind == "watcher" || item.notifyOnlyIfRelevant ->
-                                Triple("Veille silencieuse", RuzuPositiveTint, DotEmerald)
-                            else -> Triple("Récurrent", DotSurface, DotTextMuted)
+                                Triple(tr("Veille silencieuse", "Silent watcher"), RuzuPositiveTint, DotEmerald)
+                            else -> Triple(tr("Récurrent", "Recurring"), DotSurface, DotTextMuted)
                         }
                         val scheduleText = if (item.kind == "once") {
-                            formatRunAtHuman(item.runAt)
+                            formatRunAtHuman(item.runAt, uiLocale)
                         } else {
-                            describeCronHuman(item.cron)
+                            describeCronHuman(item.cron, uiLocale)
                         }
                         val isEditing = editingRoutineId == item.id
                         val isHistoryOpen = item.id in expandedHistoryIds
@@ -548,7 +594,7 @@ fun RoutinesSheet(
                                     OutlinedTextField(
                                         value = editName,
                                         onValueChange = { editName = it },
-                                        label = { Text("Nom") },
+                                        label = { Text(tr("Nom", "Name")) },
                                         singleLine = true,
                                         colors = fieldColors,
                                         modifier = Modifier.fillMaxWidth()
@@ -566,7 +612,7 @@ fun RoutinesSheet(
                                                 selectedContainerColor = RuzuPositiveTint,
                                                 selectedLabelColor = DotEmerald
                                             )
-                                            SCHEDULE_PRESETS.forEach { sp ->
+                                            currentSchedulePresets.forEach { sp ->
                                                 FilterChip(
                                                     selected = editCron == sp.cron,
                                                     onClick = { editCron = sp.cron },
@@ -579,7 +625,7 @@ fun RoutinesSheet(
                                     OutlinedTextField(
                                         value = editPrompt,
                                         onValueChange = { editPrompt = it },
-                                        label = { Text("Instruction") },
+                                        label = { Text(tr("Instruction", "Instruction")) },
                                         minLines = 2,
                                         colors = fieldColors,
                                         modifier = Modifier.fillMaxWidth()
@@ -590,7 +636,7 @@ fun RoutinesSheet(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            "Notifier uniquement si important",
+                                            tr("Notifier uniquement si important", "Notify only when important"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = DotText
                                         )
@@ -613,7 +659,7 @@ fun RoutinesSheet(
                                             border = BorderStroke(1.dp, DotBorder),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text("Annuler")
+                                            Text(tr("Annuler", "Cancel"))
                                         }
                                         Button(
                                             onClick = {
@@ -633,7 +679,7 @@ fun RoutinesSheet(
                                             ),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text("Enregistrer", fontWeight = FontWeight.SemiBold)
+                                            Text(tr("Enregistrer", "Save"), fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 } else {
@@ -643,7 +689,7 @@ fun RoutinesSheet(
                                         color = DotTextMuted
                                     )
 
-                                    // Compact toolbar: Run, Edit, Snooze (+15 min / +1 h / Demain 9h), Delete
+                                    // Compact toolbar: Run, Edit, Snooze (+15 min / +1 h / Tomorrow 9 AM), Delete
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -655,7 +701,7 @@ fun RoutinesSheet(
                                         ) {
                                             Icon(
                                                 Icons.Rounded.PlayArrow,
-                                                contentDescription = "Lancer maintenant",
+                                                contentDescription = tr("Lancer maintenant", "Run now"),
                                                 tint = DotEmerald,
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -672,7 +718,7 @@ fun RoutinesSheet(
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Edit,
-                                                contentDescription = "Modifier",
+                                                contentDescription = tr("Modifier", "Edit"),
                                                 tint = DotTextMuted,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -699,7 +745,7 @@ fun RoutinesSheet(
                                                 onClick = { onSnoozeRoutine(item.id, 60, false) }
                                             )
                                             SnoozeMiniChip(
-                                                label = "Demain 9h",
+                                                label = tr("Demain 9h", "Tomorrow 9 AM"),
                                                 onClick = { onSnoozeRoutine(item.id, null, true) }
                                             )
                                         }
@@ -709,14 +755,14 @@ fun RoutinesSheet(
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Delete,
-                                                contentDescription = "Supprimer",
+                                                contentDescription = tr("Supprimer", "Delete"),
                                                 tint = DotError,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
 
-                                    // Expandable Historique des vérifications
+                                    // Expandable check history
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -740,8 +786,11 @@ fun RoutinesSheet(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         val statsSummary = runsData?.stats?.let { st ->
-                                            "${st.total} vérif. · ${st.silent} silencieuses · ${st.alerts} alertes"
-                                        } ?: "Historique des vérifications"
+                                            tr(
+                                                "${st.total} vérif. · ${st.silent} silencieuses · ${st.alerts} alertes",
+                                                "${st.total} checks · ${st.silent} silent · ${st.alerts} alerts"
+                                            )
+                                        } ?: tr("Historique des vérifications", "Check history")
                                         Text(
                                             text = statsSummary,
                                             style = MaterialTheme.typography.labelSmall,
@@ -780,14 +829,14 @@ fun RoutinesSheet(
                                                             color = DotEmerald
                                                         )
                                                         Text(
-                                                            "Chargement de l'historique…",
+                                                            tr("Chargement de l'historique…", "Loading history…"),
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = DotTextMuted
                                                         )
                                                     }
                                                 } else if (runsData == null || runsData.runs.isEmpty()) {
                                                     Text(
-                                                        "Aucune vérification enregistrée pour l'instant.",
+                                                        tr("Aucune vérification enregistrée pour l'instant.", "No checks recorded yet."),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = DotTextMuted
                                                     )
@@ -799,9 +848,9 @@ fun RoutinesSheet(
                                                             else -> DotEmerald
                                                         }
                                                         val runBadge = when {
-                                                            run.status.equals("error", ignoreCase = true) -> "Erreur"
-                                                            run.suppressed || run.status.equals("silent", ignoreCase = true) -> "Silencieuse"
-                                                            else -> "Alerte"
+                                                            run.status.equals("error", ignoreCase = true) -> tr("Erreur", "Error")
+                                                            run.suppressed || run.status.equals("silent", ignoreCase = true) -> tr("Silencieuse", "Silent")
+                                                            else -> tr("Alerte", "Alert")
                                                         }
                                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                             Row(
@@ -824,8 +873,9 @@ fun RoutinesSheet(
                                                                 }
                                                                 Spacer(Modifier.weight(1f))
                                                                 if (run.createdAt > 0L) {
+                                                                    val histPattern = if (L10n.isFr(uiLocale)) "dd MMM HH:mm" else "MMM d HH:mm"
                                                                     Text(
-                                                                        text = SimpleDateFormat("dd MMM HH:mm", Locale.FRENCH)
+                                                                        text = SimpleDateFormat(histPattern, L10n.localeFor(uiLocale))
                                                                             .format(Date(run.createdAt)),
                                                                         style = MaterialTheme.typography.labelSmall,
                                                                         color = DotTextMuted.copy(alpha = 0.78f)
@@ -867,7 +917,11 @@ fun RoutinesSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (showCreateForm) "Masquer le formulaire" else "Créer une routine ou un rappel",
+                    if (showCreateForm) {
+                        tr("Masquer le formulaire", "Hide form")
+                    } else {
+                        tr("Créer une routine ou un rappel", "Create a routine or reminder")
+                    },
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -884,7 +938,7 @@ fun RoutinesSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            "Type d'automatisation",
+                            tr("Type d'automatisation", "Automation type"),
                             style = MaterialTheme.typography.labelMedium,
                             color = DotTextMuted
                         )
@@ -893,7 +947,7 @@ fun RoutinesSheet(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             RoutineModePill(
-                                label = "Récurrent",
+                                label = tr("Récurrent", "Recurring"),
                                 selected = kind == "recurring",
                                 accent = DotEmerald,
                                 tint = RuzuPositiveTint,
@@ -904,7 +958,7 @@ fun RoutinesSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             RoutineModePill(
-                                label = "Veille",
+                                label = tr("Veille", "Watcher"),
                                 selected = kind == "watcher",
                                 accent = DotEmerald,
                                 tint = RuzuPositiveTint,
@@ -915,7 +969,7 @@ fun RoutinesSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             RoutineModePill(
-                                label = "Rappel",
+                                label = tr("Rappel", "Reminder"),
                                 selected = kind == "once",
                                 accent = DotAmber,
                                 tint = RuzuAccentSoft,
@@ -926,7 +980,10 @@ fun RoutinesSheet(
 
                         if (kind == "watcher") {
                             Text(
-                                "Veille silencieuse : Ruzu vérifie en arrière-plan et ne te dérange que s'il y a quelque chose d'important.",
+                                tr(
+                                    "Veille silencieuse : Ruzu vérifie en arrière-plan et ne te dérange que s'il y a quelque chose d'important.",
+                                    "Silent watcher: Ruzu checks in the background and only notifies you when something important comes up."
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotEmerald
                             )
@@ -938,9 +995,9 @@ fun RoutinesSheet(
                             label = {
                                 Text(
                                     when (kind) {
-                                        "once" -> "Nom du rappel (ex: Appeler le notaire)"
-                                        "watcher" -> "Nom de la veille (ex: Prix billet Tokyo)"
-                                        else -> "Nom (ex: Brief matinal)"
+                                        "once" -> tr("Nom du rappel (ex: Appeler le notaire)", "Reminder name (e.g. Call the lawyer)")
+                                        "watcher" -> tr("Nom de la veille (ex: Prix billet Tokyo)", "Watcher name (e.g. Tokyo flight price)")
+                                        else -> tr("Nom (ex: Brief matinal)", "Name (e.g. Morning brief)")
                                     }
                                 )
                             },
@@ -950,7 +1007,7 @@ fun RoutinesSheet(
 
                         if (kind == "once") {
                             Text(
-                                "Déclenchement",
+                                tr("Déclenchement", "Trigger"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = DotTextMuted
                             )
@@ -967,9 +1024,9 @@ fun RoutinesSheet(
                                     selectedLabelColor = DotAmber
                                 )
                                 listOf(
-                                    "in_1h" to "Dans 1h",
-                                    "tonight_19h" to "Ce soir 19h",
-                                    "tomorrow_9h" to "Demain 9h"
+                                    "in_1h" to tr("Dans 1h", "In 1h"),
+                                    "tonight_19h" to tr("Ce soir 19h", "Tonight 7 PM"),
+                                    "tomorrow_9h" to tr("Demain 9h", "Tomorrow 9 AM")
                                 ).forEach { (id, label) ->
                                     FilterChip(
                                         selected = quickDelayId == id,
@@ -987,13 +1044,13 @@ fun RoutinesSheet(
                                 }
                             }
                             Text(
-                                text = formatRunAtHuman(computedRunAt),
+                                text = formatRunAtHuman(computedRunAt, uiLocale),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotAmber
                             )
                         } else {
                             Text(
-                                "Fréquence",
+                                tr("Fréquence", "Schedule"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = DotTextMuted
                             )
@@ -1010,7 +1067,7 @@ fun RoutinesSheet(
                                     selectedContainerColor = RuzuPositiveTint,
                                     selectedLabelColor = DotEmerald
                                 )
-                                SCHEDULE_PRESETS.forEach { preset ->
+                                currentSchedulePresets.forEach { preset ->
                                     FilterChip(
                                         selected = cron == preset.cron,
                                         onClick = {
@@ -1026,7 +1083,7 @@ fun RoutinesSheet(
                         OutlinedTextField(
                             value = prompt,
                             onValueChange = { prompt = it },
-                            label = { Text("Instruction envoyée à Ruzu") },
+                            label = { Text(tr("Instruction envoyée à Ruzu", "Instruction sent to Ruzu")) },
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1064,9 +1121,9 @@ fun RoutinesSheet(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 when (kind) {
-                                    "once" -> "Programmer le rappel"
-                                    "watcher" -> "Activer la veille silencieuse"
-                                    else -> "Enregistrer la routine"
+                                    "once" -> tr("Programmer le rappel", "Schedule reminder")
+                                    "watcher" -> tr("Activer la veille silencieuse", "Enable silent watcher")
+                                    else -> tr("Enregistrer la routine", "Save routine")
                                 },
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1094,6 +1151,7 @@ private fun QuietHoursDigestCard(
         allowSentinelUrgent: Boolean
     ) -> Unit
 ) {
+    val uiLocale = currentUiLocale()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var enabled by remember(config) { mutableStateOf(config.enabled) }
     var startHour by remember(config) { mutableIntStateOf(config.startHour) }
@@ -1102,7 +1160,7 @@ private fun QuietHoursDigestCard(
     var endMinute by remember(config) { mutableIntStateOf(config.endMinute) }
     var allowSentinelUrgent by remember(config) { mutableStateOf(config.allowSentinelUrgent) }
 
-    val windowLabel = "${formatHourMinute(startHour, startMinute)} – ${formatHourMinute(endHour, endMinute)}"
+    val windowLabel = "${formatHourMinute(startHour, startMinute, uiLocale)} – ${formatHourMinute(endHour, endMinute, uiLocale)}"
 
     Surface(
         color = DotSurfaceVariant,
@@ -1135,7 +1193,7 @@ private fun QuietHoursDigestCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Heures calmes & Digest matinal",
+                            text = tr("Heures calmes & Digest matinal", "Quiet Hours & Morning Digest"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi,
@@ -1149,7 +1207,7 @@ private fun QuietHoursDigestCard(
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
-                                    text = "${config.digestPendingCount} en attente",
+                                    text = tr("${config.digestPendingCount} en attente", "${config.digestPendingCount} pending"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = DotAmber,
@@ -1159,14 +1217,18 @@ private fun QuietHoursDigestCard(
                         }
                     }
                     Text(
-                        text = if (enabled) "Actives · $windowLabel" else "Désactivées · alertes 24h/24",
+                        text = if (enabled) {
+                            tr("Actives · $windowLabel", "Active · $windowLabel")
+                        } else {
+                            tr("Désactivées · alertes 24h/24", "Off · alerts 24/7")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (enabled) DotEmerald else DotTextMuted
                     )
                 }
                 Icon(
                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Réduire" else "Configurer",
+                    contentDescription = if (expanded) tr("Réduire", "Collapse") else tr("Configurer", "Configure"),
                     tint = DotTextMuted,
                     modifier = Modifier.size(20.dp)
                 )
@@ -1181,12 +1243,15 @@ private fun QuietHoursDigestCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Activer les heures calmes",
+                                tr("Activer les heures calmes", "Enable quiet hours"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = RuzuTextHi
                             )
                             Text(
-                                "Les veilles nocturnes sont regroupées dans un seul digest le matin.",
+                                tr(
+                                    "Les veilles nocturnes sont regroupées dans un seul digest le matin.",
+                                    "Overnight alerts are bundled into a single morning digest."
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotTextMuted
                             )
@@ -1214,9 +1279,9 @@ private fun QuietHoursDigestCard(
                             selectedLabelColor = DotEmerald
                         )
                         listOf(
-                            Triple("22h – 7h", 22 to 0, 7 to 0),
-                            Triple("22h30 – 7h30", 22 to 30, 7 to 30),
-                            Triple("23h – 8h", 23 to 0, 8 to 0)
+                            Triple(tr("22h – 7h", "22:00 – 07:00"), 22 to 0, 7 to 0),
+                            Triple(tr("22h30 – 7h30", "22:30 – 07:30"), 22 to 30, 7 to 30),
+                            Triple(tr("23h – 8h", "23:00 – 08:00"), 23 to 0, 8 to 0)
                         ).forEach { (label, s, e) ->
                             FilterChip(
                                 selected = startHour == s.first && startMinute == s.second &&
@@ -1238,8 +1303,8 @@ private fun QuietHoursDigestCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         HourStepperBox(
-                            title = "Début",
-                            value = formatHourMinute(startHour, startMinute),
+                            title = tr("Début", "Start"),
+                            value = formatHourMinute(startHour, startMinute, uiLocale),
                             onDecrement = {
                                 val total = (startHour * 60 + startMinute - 30 + 1440) % 1440
                                 startHour = total / 60
@@ -1253,8 +1318,8 @@ private fun QuietHoursDigestCard(
                             modifier = Modifier.weight(1f)
                         )
                         HourStepperBox(
-                            title = "Fin (Digest)",
-                            value = formatHourMinute(endHour, endMinute),
+                            title = tr("Fin (Digest)", "End (Digest)"),
+                            value = formatHourMinute(endHour, endMinute, uiLocale),
                             onDecrement = {
                                 val total = (endHour * 60 + endMinute - 30 + 1440) % 1440
                                 endHour = total / 60
@@ -1276,12 +1341,15 @@ private fun QuietHoursDigestCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Laisser passer Sentinel urgent",
+                                tr("Laisser passer Sentinel urgent", "Allow urgent Sentinel alerts"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = RuzuTextHi
                             )
                             Text(
-                                "Validations 2FA et sécurité immédiates même la nuit.",
+                                tr(
+                                    "Validations 2FA et sécurité immédiates même la nuit.",
+                                    "Immediate 2FA and security approvals even overnight."
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotTextMuted
                             )
@@ -1322,11 +1390,11 @@ private fun QuietHoursDigestCard(
                                 color = RuzuOnInk
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Enregistrement…", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Enregistrement…", "Saving…"), fontWeight = FontWeight.SemiBold)
                         } else {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Enregistrer les heures calmes", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Enregistrer les heures calmes", "Save quiet hours"), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

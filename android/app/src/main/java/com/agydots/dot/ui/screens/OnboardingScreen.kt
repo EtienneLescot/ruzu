@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agydots.dot.BuildConfig
 import com.agydots.dot.ui.components.RuzuOrb
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.RuzuBg
 import com.agydots.dot.ui.theme.RuzuCard
 import com.agydots.dot.ui.theme.RuzuCeladon
@@ -107,7 +108,7 @@ fun OnboardingScreen(
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "Connecte ton Ruzu",
+                    text = tr("Connecte ton Ruzu", "Connect your Ruzu"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi,
@@ -115,7 +116,10 @@ fun OnboardingScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Ton assistant privé sur ta propre VM.\nScanne le QR code affiché à la fin de ton setup.",
+                    text = tr(
+                        "Ton gardien IA · Ta maison numérique privée.\nScanne le QR code affiché sur ton serveur privé.",
+                        "Your AI Keeper · Your private digital home.\nScan the QR code shown on your private server."
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = RuzuTextMuted,
                     textAlign = TextAlign.Center
@@ -130,10 +134,12 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (!statusMessage.isNullOrBlank()) {
-                    val isErr = statusMessage.startsWith("Échec") ||
-                        statusMessage.startsWith("Code") ||
-                        statusMessage.startsWith("URL") ||
-                        statusMessage.startsWith("QR")
+                    val isProgress = statusMessage.startsWith("Couplage") ||
+                        statusMessage.startsWith("Vérification") ||
+                        statusMessage.startsWith("Pairing") ||
+                        statusMessage.startsWith("Securely pairing") ||
+                        statusMessage.startsWith("Checking")
+                    val isErr = !isProgress
                     Surface(
                         color = RuzuCard,
                         shape = RoundedCornerShape(14.dp),
@@ -161,7 +167,7 @@ fun OnboardingScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "URL de ta VM ou lien ruzu://pair",
+                                text = tr("Adresse du serveur ou lien ruzu://pair", "Server URL or ruzu://pair link"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = RuzuTextHi,
                                 fontWeight = FontWeight.Medium
@@ -186,7 +192,12 @@ fun OnboardingScreen(
                                 OutlinedTextField(
                                     value = tokenInput,
                                     onValueChange = { tokenInput = it },
-                                    placeholder = { Text("Jeton d'accès (optionnel sur Tailscale)", color = RuzuTextMuted) },
+                                    placeholder = {
+                                        Text(
+                                            tr("Jeton d'accès (optionnel sur Tailscale)", "Access token (optional on Tailscale)"),
+                                            color = RuzuTextMuted
+                                        )
+                                    },
                                     singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(),
                                     shape = RoundedCornerShape(14.dp),
@@ -223,7 +234,7 @@ fun OnboardingScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 }
-                                Text("Connecter ma VM", fontWeight = FontWeight.SemiBold)
+                                Text(tr("Connecter mon serveur", "Connect my server"), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -256,7 +267,11 @@ fun OnboardingScreen(
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = if (isPairing && !showManualForm) "Couplage en cours…" else "Scanner le QR code",
+                        text = if (isPairing && !showManualForm) {
+                            tr("Couplage en cours…", "Pairing…")
+                        } else {
+                            tr("Scanner le QR code", "Scan QR code")
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -272,7 +287,11 @@ fun OnboardingScreen(
                         .height(50.dp)
                 ) {
                     Text(
-                        text = if (showManualForm) "Masquer la saisie manuelle" else "Entrer l'URL de ma VM",
+                        text = if (showManualForm) {
+                            tr("Masquer la saisie manuelle", "Hide manual setup")
+                        } else {
+                            tr("Entrer l'adresse du serveur", "Enter server URL")
+                        },
                         color = RuzuText,
                         fontWeight = FontWeight.Medium
                     )
@@ -283,7 +302,7 @@ fun OnboardingScreen(
                     enabled = !isPairing
                 ) {
                     Text(
-                        text = "Essayer la démo",
+                        text = tr("Essayer la démo", "Try the demo"),
                         color = RuzuTextMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -298,7 +317,7 @@ fun OnboardingScreen(
                     enabled = !isPairing
                 ) {
                     Text(
-                        text = "Pas encore de VM ? Guide setup sur ruzu.me →",
+                        text = tr("Pas encore de serveur privé ? Guide sur ruzu.me →", "No private server yet? Setup guide on ruzu.me →"),
                         color = RuzuTextMuted.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.labelSmall
                     )

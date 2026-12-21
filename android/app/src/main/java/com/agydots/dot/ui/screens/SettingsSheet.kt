@@ -66,7 +66,10 @@ import com.agydots.dot.data.AcpEngineInfo
 import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubConfig
 import com.agydots.dot.permissions.PermissionsSnapshot
+import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
@@ -81,14 +84,20 @@ import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
 
-private val FALLBACK_ENGINES = listOf(
-    AcpEngineInfo("agy", "AGY (Antigravity)", "agy", installed = true, description = "Moteur par défaut"),
+private fun fallbackEngines(locale: java.util.Locale): List<AcpEngineInfo> = listOf(
+    AcpEngineInfo(
+        "agy",
+        "AGY (Antigravity)",
+        "agy",
+        installed = true,
+        description = L10n.tr("IA par défaut · navigation et tâches autonomes", "Default AI · browsing and autonomous tasks", locale)
+    ),
     AcpEngineInfo(
         id = "claude",
         name = "Claude Code",
         command = "claude",
         installed = false,
-        description = "Agent Anthropic ACP",
+        description = L10n.tr("Claude (Anthropic) · analyse approfondie et code", "Claude (Anthropic) · deep analysis and coding", locale),
         installable = true,
         packageName = "@zed-industries/claude-code-acp",
         envKeyName = "ANTHROPIC_API_KEY"
@@ -98,7 +107,7 @@ private val FALLBACK_ENGINES = listOf(
         name = "Codex CLI",
         command = "codex",
         installed = false,
-        description = "Agent OpenAI ACP",
+        description = L10n.tr("ChatGPT / Codex (OpenAI) · automatisation et scripts", "ChatGPT / Codex (OpenAI) · automation and scripts", locale),
         installable = true,
         packageName = "@zed-industries/codex-acp",
         envKeyName = "OPENAI_API_KEY"
@@ -108,7 +117,7 @@ private val FALLBACK_ENGINES = listOf(
         name = "OpenCode",
         command = "opencode",
         installed = false,
-        description = "Agent open-source ACP",
+        description = L10n.tr("IA open-source multi-modèles", "Open-source multi-model AI", locale),
         installable = true,
         packageName = "opencode-ai",
         envKeyName = "OPENROUTER_API_KEY"
@@ -153,10 +162,11 @@ fun SettingsSheet(
     authAndVaultContent: (@Composable () -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uiLocale = currentUiLocale()
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab.coerceIn(0, 1)) }
     var serverUrl by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var authToken by remember(config.authToken) { mutableStateOf(config.authToken) }
-    val effectiveEngines = remember(engines) { engines.ifEmpty { FALLBACK_ENGINES } }
+    val effectiveEngines = remember(engines, uiLocale) { engines.ifEmpty { fallbackEngines(uiLocale) } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -179,7 +189,7 @@ fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "Paramètres",
+                    tr("Paramètres", "Settings"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi,
@@ -190,7 +200,8 @@ fun SettingsSheet(
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, DotBorder)
                 ) {
-                    val serverSuffix = health?.serverVersion?.takeIf { it.isNotBlank() }?.let { " · VM $it" }.orEmpty()
+                    val serverLabel = tr("Serveur", "Server")
+                    val serverSuffix = health?.serverVersion?.takeIf { it.isNotBlank() }?.let { " · $serverLabel $it" }.orEmpty()
                     Text(
                         text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$serverSuffix",
                         style = MaterialTheme.typography.labelSmall,
@@ -201,15 +212,19 @@ fun SettingsSheet(
                 }
             }
 
-            // ---- Clean 2-Tab Selector: Général | Comptes & Coffre ----
+            // ---- Clean 2-Tab Selector: Général/General | Comptes & Coffre/Accounts & Vault ----
             if (authAndVaultContent != null) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val tabs = listOf(
-                        0 to "Général",
-                        1 to if (activeConnectorsCount > 0) "Comptes & Coffre ($activeConnectorsCount)" else "Comptes & Coffre"
+                        0 to tr("Général", "General"),
+                        1 to if (activeConnectorsCount > 0) {
+                            tr("Comptes & Coffre ($activeConnectorsCount)", "Accounts & Vault ($activeConnectorsCount)")
+                        } else {
+                            tr("Comptes & Coffre", "Accounts & Vault")
+                        }
                     )
                     tabs.forEach { (idx, label) ->
                         val active = selectedTab == idx
@@ -253,7 +268,7 @@ fun SettingsSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Apparence",
+                        tr("Apparence", "Appearance"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi
@@ -263,9 +278,9 @@ fun SettingsSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val options = listOf(
-                            Triple(HubConfig.THEME_MODE_SYSTEM, "Auto (OS)", Icons.Rounded.SettingsBrightness),
-                            Triple(HubConfig.THEME_MODE_LIGHT, "Clair", Icons.Rounded.LightMode),
-                            Triple(HubConfig.THEME_MODE_DARK, "Sombre", Icons.Rounded.DarkMode)
+                            Triple(HubConfig.THEME_MODE_SYSTEM, tr("Auto (OS)", "Auto (OS)"), Icons.Rounded.SettingsBrightness),
+                            Triple(HubConfig.THEME_MODE_LIGHT, tr("Clair", "Light"), Icons.Rounded.LightMode),
+                            Triple(HubConfig.THEME_MODE_DARK, tr("Sombre", "Dark"), Icons.Rounded.DarkMode)
                         )
                         options.forEach { (mode, label, icon) ->
                             val selected = config.themeMode == mode
@@ -336,13 +351,16 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            "Autorisations & Liens natifs",
+                            tr("Autorisations & Liens natifs", "Permissions & Native Links"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi
                         )
                         Text(
-                            "Notifications E2EE, micro, biométrie, ruzu.me & test push",
+                            tr(
+                                "Notifications chiffrées, micro, biométrie, ruzu.me & test",
+                                "Encrypted alerts, mic, biometrics, ruzu.me & test"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted,
                             maxLines = 1,
@@ -355,7 +373,7 @@ fun SettingsSheet(
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
-                            "$activePerms/$totalPerms actives",
+                            tr("$activePerms/$totalPerms actives", "$activePerms/$totalPerms active"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = if (allPermsActive) DotEmerald else DotAmber,
@@ -399,13 +417,16 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            "Veilles & Routines",
+                            tr("Veilles & Routines", "Watchers & Routines"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi
                         )
                         Text(
-                            "Crée-les par chat · contrôle, pause ou supprime ici",
+                            tr(
+                                "Crée-les par chat · contrôle, pause ou supprime ici",
+                                "Create them in chat · manage, pause, or delete here"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted,
                             maxLines = 1,
@@ -419,7 +440,10 @@ fun SettingsSheet(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                "$activeRoutinesCount active${if (activeRoutinesCount > 1) "s" else ""}",
+                                tr(
+                                    "$activeRoutinesCount active${if (activeRoutinesCount > 1) "s" else ""}",
+                                    "$activeRoutinesCount active"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = DotEmerald,
@@ -464,13 +488,16 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            "Mémoire, Activité & Fichiers",
+                            tr("Mémoire, Activité & Fichiers", "Memory, Activity & Files"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi
                         )
                         Text(
-                            "Géré par chat · consulter, effacer ou exporter ici",
+                            tr(
+                                "Géré par chat · consulter, effacer ou exporter ici",
+                                "Managed via chat · view, delete, or export here"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted,
                             maxLines = 1,
@@ -529,13 +556,16 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            "Navigateur en direct (VM)",
+                            tr("Navigateur en direct", "Live Browser"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi
                         )
                         Text(
-                            "Aussi accessible directement dans le fil quand Ruzu navigue",
+                            tr(
+                                "Aussi accessible directement dans le fil quand Ruzu navigue",
+                                "Also available directly in the thread when Ruzu browses"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted,
                             maxLines = 1,
@@ -578,13 +608,16 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            "Signaler une friction (Dogfooding)",
+                            tr("Signaler une friction", "Report feedback"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RuzuTextHi
                         )
                         Text(
-                            "Enregistre une note sur ta VM pour les prochaines itérations",
+                            tr(
+                                "Enregistre une note privée sur ton serveur pour les prochaines versions",
+                                "Save a private note on your server for upcoming improvements"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = DotTextMuted,
                             maxLines = 1,
@@ -602,7 +635,7 @@ fun SettingsSheet(
 
             HorizontalDivider(color = DotBorder)
 
-            // ---- Multi-ACP Agent Engine Selector + Installer & API Keys ----
+            // ---- AI Engine Selector + Installer & API Keys ----
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -613,7 +646,7 @@ fun SettingsSheet(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Moteur d'agent (ACP)",
+                        tr("Ton IA", "Your AI"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi,
@@ -628,7 +661,10 @@ fun SettingsSheet(
                     }
                 }
                 Text(
-                    "Installe et configure Claude Code, Codex ou OpenCode sur ta VM. Clés API chiffrées en AES-256-GCM.",
+                    tr(
+                        "L'IA de ton choix (Gemini, Claude, ChatGPT…) sur ton serveur privé. Clés API chiffrées localement.",
+                        "Your AI of choice (Gemini, Claude, ChatGPT…) on your private server. API keys are encrypted locally."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = DotTextMuted
                 )
@@ -662,7 +698,7 @@ fun SettingsSheet(
             HorizontalDivider(color = DotBorder)
 
             Text(
-                "Connexion à ta VM Ruzu",
+                tr("Connexion à ton serveur privé", "Private server connection"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = DotTextMuted
@@ -678,13 +714,13 @@ fun SettingsSheet(
             ) {
                 Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Scanner un QR code d'appairage", fontWeight = FontWeight.SemiBold)
+                Text(tr("Scanner un QR code d'appairage", "Scan pairing QR code"), fontWeight = FontWeight.SemiBold)
             }
 
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
-                label = { Text("URL HTTPS de ta VM") },
+                label = { Text(tr("URL du serveur (HTTPS)", "Server URL (HTTPS)")) },
                 placeholder = { Text("https://203-0-113-42.sslip.io", color = DotTextMuted) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -693,7 +729,7 @@ fun SettingsSheet(
             OutlinedTextField(
                 value = authToken,
                 onValueChange = { authToken = it },
-                label = { Text("Jeton d'accès (optionnel sur Tailscale)") },
+                label = { Text(tr("Jeton d'accès (optionnel sur Tailscale)", "Access token (optional on Tailscale)")) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
@@ -720,9 +756,18 @@ fun SettingsSheet(
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = when {
-                                health.push.relayConfigured -> "Push temps réel E2EE actif (relais push.ruzu.me)"
-                                pushActive -> "Notifications push temps réel actives"
-                                else -> "Notifications push : actives dès que l'app est ouverte"
+                                health.push.relayConfigured -> tr(
+                                    "Notifications temps réel chiffrées actives (push.ruzu.me)",
+                                    "Encrypted real-time notifications active (push.ruzu.me)"
+                                )
+                                pushActive -> tr(
+                                    "Notifications push temps réel actives",
+                                    "Real-time push notifications active"
+                                )
+                                else -> tr(
+                                    "Notifications actives dès que l'app est ouverte",
+                                    "Notifications active while the app is open"
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (pushActive) DotEmerald else DotTextMuted
@@ -732,7 +777,8 @@ fun SettingsSheet(
             }
 
             if (!testStatus.isNullOrBlank()) {
-                val color = if (testStatus.startsWith("Connexion réussie")) DotEmerald else DotTextMuted
+                val isSuccess = testStatus.startsWith("Connexion réussie") || testStatus.startsWith("Connected")
+                val color = if (isSuccess) DotEmerald else DotTextMuted
                 Text(testStatus, style = MaterialTheme.typography.bodySmall, color = color)
             }
 
@@ -747,7 +793,7 @@ fun SettingsSheet(
                     border = BorderStroke(1.dp, DotBorder),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Tester")
+                    Text(tr("Tester", "Test"))
                 }
                 Button(
                     onClick = { onSave(serverUrl, authToken) },
@@ -760,7 +806,7 @@ fun SettingsSheet(
                     ),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Enregistrer", fontWeight = FontWeight.SemiBold)
+                    Text(tr("Enregistrer", "Save"), fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -770,7 +816,7 @@ fun SettingsSheet(
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Synchronisation Chrome (avancé)")
+                Text(tr("Synchronisation Chrome (avancé)", "Chrome Sync (advanced)"))
             }
 
             OutlinedButton(
@@ -779,7 +825,7 @@ fun SettingsSheet(
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Changer de VM (écran d'accueil)")
+                Text(tr("Changer de serveur (écran d'accueil)", "Switch server (welcome screen)"))
             }
 
             OutlinedButton(
@@ -788,7 +834,7 @@ fun SettingsSheet(
                 border = BorderStroke(1.dp, DotError.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Effacer l'historique du fil actif")
+                Text(tr("Effacer l'historique du fil actif", "Clear active thread history"))
             }
 
             Spacer(Modifier.height(16.dp))
@@ -861,7 +907,7 @@ private fun EngineOptionCard(
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
-                                    text = engine.credentialHint?.let { "Clé · $it" } ?: "Clé API ✓",
+                                    text = engine.credentialHint?.let { tr("Clé · $it", "Key · $it") } ?: tr("Clé API ✓", "API Key ✓"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
                                     color = DotEmerald,
@@ -900,7 +946,7 @@ private fun EngineOptionCard(
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    "Actif",
+                                    tr("Actif", "Active"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = DotEmerald
@@ -924,7 +970,7 @@ private fun EngineOptionCard(
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    "Installation…",
+                                    tr("Installation…", "Installing…"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = DotAmber
@@ -939,7 +985,7 @@ private fun EngineOptionCard(
                             border = BorderStroke(1.dp, DotBorder)
                         ) {
                             Text(
-                                if (engine.installed) "Installé" else "Par défaut",
+                                if (engine.installed) tr("Installé", "Installed") else tr("Par défaut", "Default"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
                                 color = RuzuTextHi,
@@ -953,7 +999,7 @@ private fun EngineOptionCard(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                "Non installé",
+                                tr("Non installé", "Not installed"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotTextMuted,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -990,7 +1036,7 @@ private fun EngineOptionCard(
                                     color = DotTextMuted
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Installation…", style = MaterialTheme.typography.labelMedium)
+                                Text(tr("Installation…", "Installing…"), style = MaterialTheme.typography.labelMedium)
                             } else {
                                 Icon(
                                     Icons.Rounded.Download,
@@ -998,7 +1044,7 @@ private fun EngineOptionCard(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(5.dp))
-                                Text("Installer", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                                Text(tr("Installer", "Install"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -1023,7 +1069,7 @@ private fun EngineOptionCard(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                if (engine.hasCredentials) "Clé API · Modifier" else "Clé API",
+                                if (engine.hasCredentials) tr("Clé API · Modifier", "API Key · Edit") else tr("Clé API", "API Key"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1040,8 +1086,13 @@ private fun EngineOptionCard(
                     OutlinedTextField(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
-                        label = { Text(engine.envKeyName ?: "Clé API") },
-                        placeholder = { Text("Colle ta clé API (chiffrée sur ta VM)", color = DotTextMuted) },
+                        label = { Text(engine.envKeyName ?: tr("Clé API", "API Key")) },
+                        placeholder = {
+                            Text(
+                                tr("Colle ta clé API (chiffrée sur ton serveur)", "Paste your API key (encrypted on your server)"),
+                                color = DotTextMuted
+                            )
+                        },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
@@ -1069,7 +1120,7 @@ private fun EngineOptionCard(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Enregistrer la clé", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                            Text(tr("Enregistrer la clé", "Save key"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
                         }
                         if (engine.hasCredentials) {
                             TextButton(
@@ -1081,12 +1132,12 @@ private fun EngineOptionCard(
                             ) {
                                 Icon(
                                     Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Supprimer la clé",
+                                    contentDescription = tr("Supprimer la clé", "Delete key"),
                                     tint = DotError,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Purger", color = DotError, style = MaterialTheme.typography.labelMedium)
+                                Text(tr("Supprimer", "Remove"), color = DotError, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }

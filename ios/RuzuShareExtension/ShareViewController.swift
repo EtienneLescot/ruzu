@@ -41,7 +41,7 @@ final class ShareViewController: UIViewController {
         activityIndicator.startAnimating()
         activityIndicator.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.text = "Envoi vers Ruzu…"
+        statusLabel.text = tr("Envoi vers Ruzu…", "Sending to Ruzu…")
         statusLabel.font = .preferredFont(forTextStyle: .subheadline)
         statusLabel.textColor = UIColor(red: 0.961, green: 0.949, blue: 0.914, alpha: 1.0)
         statusLabel.textAlignment = .center
@@ -116,7 +116,7 @@ final class ShareViewController: UIViewController {
 
         if !inboxItem.composedPrompt.isEmpty {
             SharedInboxStore.shared.enqueueInboxItem(inboxItem)
-            statusLabel.text = "Transmis à Ruzu"
+            statusLabel.text = tr("Transmis à Ruzu", "Sent to Ruzu")
             if let shareUrl = URL(string: "ruzu://share") {
                 extensionContext?.open(shareUrl) { [weak self] _ in
                     Task { @MainActor [weak self] in
@@ -139,14 +139,14 @@ final class ShareViewController: UIViewController {
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let suggested = provider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return .filename((suggested?.isEmpty == false) ? suggested! : "image-partagee.jpg")
+            return .filename((suggested?.isEmpty == false) ? suggested! : tr("image-partagee.jpg", "shared-image.jpg"))
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             return await loadItemValue(from: provider, typeIdentifier: UTType.fileURL.identifier)
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.data.identifier) {
             let suggested = provider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return .filename((suggested?.isEmpty == false) ? suggested! : "fichier-partage")
+            return .filename((suggested?.isEmpty == false) ? suggested! : tr("fichier-partage", "shared-file"))
         }
         return nil
     }
@@ -160,7 +160,7 @@ final class ShareViewController: UIViewController {
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
                 if let url = item as? URL {
                     if url.isFileURL {
-                        let name = url.lastPathComponent.isEmpty ? (fallbackName ?? "fichier") : url.lastPathComponent
+                        let name = url.lastPathComponent.isEmpty ? (fallbackName ?? tr("fichier", "file")) : url.lastPathComponent
                         continuation.resume(returning: .filename(name))
                     } else {
                         continuation.resume(returning: .url(url.absoluteString))

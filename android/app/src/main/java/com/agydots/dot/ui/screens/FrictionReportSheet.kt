@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.BuildConfig
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotSurface
@@ -105,7 +106,7 @@ fun FrictionReportSheet(
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    "Signaler une friction",
+                    tr("Signaler une friction", "Report feedback"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi
@@ -113,7 +114,10 @@ fun FrictionReportSheet(
             }
 
             Text(
-                "Enregistré localement sur ta VM (zéro envoi externe) pour le suivi dogfooding.",
+                tr(
+                    "Enregistré localement sur ton serveur privé (zéro envoi externe).",
+                    "Saved privately on your own server (nothing sent externally)."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = DotTextMuted
             )
@@ -126,6 +130,14 @@ fun FrictionReportSheet(
             ) {
                 FRICTION_TAGS.forEach { tag ->
                     val active = selectedTag == tag
+                    val displayLabel = when (tag) {
+                        "Lent" -> tr("Lent", "Slow")
+                        "Erreur" -> tr("Erreur", "Error")
+                        "Notif" -> tr("Notif", "Alerts")
+                        "Navigateur" -> tr("Navigateur", "Browser")
+                        "Réponse IA" -> tr("Réponse IA", "AI Reply")
+                        else -> tag
+                    }
                     Surface(
                         color = if (active) RuzuAccentSoft else DotSurfaceVariant,
                         shape = RoundedCornerShape(999.dp),
@@ -133,7 +145,7 @@ fun FrictionReportSheet(
                         modifier = Modifier.clickable { selectedTag = tag }
                     ) {
                         Text(
-                            text = tag,
+                            text = displayLabel,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (active) DotAmber else DotText,
@@ -146,7 +158,15 @@ fun FrictionReportSheet(
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                placeholder = { Text("Ex. trop lent sur Gmail, bouton peu lisible, notif non reçue…", color = DotTextMuted) },
+                placeholder = {
+                    Text(
+                        tr(
+                            "Ex. trop lent sur Gmail, bouton peu lisible, notif non reçue…",
+                            "e.g., slow on Gmail, hard-to-read button, missed notification…"
+                        ),
+                        color = DotTextMuted
+                    )
+                },
                 minLines = 3,
                 maxLines = 6,
                 shape = RoundedCornerShape(14.dp),
@@ -162,7 +182,10 @@ fun FrictionReportSheet(
             )
 
             Text(
-                text = "Contexte auto : $activeScreenLabel · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                text = tr(
+                    "Contexte auto : $activeScreenLabel · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    "Auto context: $activeScreenLabel · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = DotTextMuted
             )
@@ -208,7 +231,7 @@ fun FrictionReportSheet(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                Text("Enregistrer sur ma VM", fontWeight = FontWeight.SemiBold)
+                Text(tr("Enregistrer sur mon serveur", "Save to my server"), fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(10.dp))

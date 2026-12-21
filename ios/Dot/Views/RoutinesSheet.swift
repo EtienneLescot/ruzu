@@ -17,17 +17,19 @@ struct RoutinesSheet: View {
     @State private var editingRoutine: RoutineRecord?
     @State private var expandedHistoryRoutineIds: Set<String> = []
 
-    private let cronPresets: [(label: String, cron: String)] = [
-        ("Toutes les 15 min", "*/15 * * * *"),
-        ("Toutes les heures", "0 * * * *"),
-        ("Toutes les 4h", "0 */4 * * *"),
-        ("Toutes les 6h", "0 */6 * * *"),
-        ("Tous les matins 8h", "0 8 * * *"),
-        ("Jours ouvrés 8h00", "0 8 * * 1-5"),
-        ("Jours ouvrés 8h30", "30 8 * * 1-5"),
-        ("Chaque soir 19h", "0 19 * * *"),
-        ("Lundi 9h", "0 9 * * 1")
-    ]
+    private var cronPresets: [(label: String, cron: String)] {
+        [
+            (tr("Toutes les 15 min", "Every 15 min"), "*/15 * * * *"),
+            (tr("Toutes les heures", "Every hour"), "0 * * * *"),
+            (tr("Toutes les 4h", "Every 4 hours"), "0 */4 * * *"),
+            (tr("Toutes les 6h", "Every 6 hours"), "0 */6 * * *"),
+            (tr("Tous les matins 8h", "Every morning at 8:00"), "0 8 * * *"),
+            (tr("Jours ouvrés 8h00", "Weekdays at 8:00"), "0 8 * * 1-5"),
+            (tr("Jours ouvrés 8h30", "Weekdays at 8:30"), "30 8 * * 1-5"),
+            (tr("Chaque soir 19h", "Every evening at 19:00"), "0 19 * * *"),
+            (tr("Lundi 9h", "Mondays at 9:00"), "0 9 * * 1")
+        ]
+    }
 
     var body: some View {
         NavigationStack {
@@ -36,10 +38,10 @@ struct RoutinesSheet: View {
                 Section {
                     DisclosureGroup(isExpanded: $isQuietHoursExpanded) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Toggle("Activer les heures calmes", isOn: $draftQuietHours.enabled)
+                            Toggle(tr("Activer les heures calmes", "Enable quiet hours"), isOn: $draftQuietHours.enabled)
 
                             DatePicker(
-                                "Début",
+                                tr("Début", "Start"),
                                 selection: timeBinding(
                                     hour: Binding(get: { draftQuietHours.startHour }, set: { draftQuietHours.startHour = $0 }),
                                     minute: Binding(get: { draftQuietHours.startMinute }, set: { draftQuietHours.startMinute = $0 })
@@ -48,7 +50,7 @@ struct RoutinesSheet: View {
                             )
 
                             DatePicker(
-                                "Fin (digest matinal)",
+                                tr("Fin (digest matinal)", "End (morning digest)"),
                                 selection: timeBinding(
                                     hour: Binding(get: { draftQuietHours.endHour }, set: { draftQuietHours.endHour = $0 }),
                                     minute: Binding(get: { draftQuietHours.endMinute }, set: { draftQuietHours.endMinute = $0 })
@@ -56,11 +58,14 @@ struct RoutinesSheet: View {
                                 displayedComponents: .hourAndMinute
                             )
 
-                            Toggle("Laisser passer les validations Sentinel", isOn: $draftQuietHours.allowSentinelUrgent)
+                            Toggle(tr("Laisser passer les validations Sentinel", "Allow urgent Sentinel approvals"), isOn: $draftQuietHours.allowSentinelUrgent)
 
                             if viewModel.notificationPrefs.digestPendingCount > 0 {
                                 Label(
-                                    "\(viewModel.notificationPrefs.digestPendingCount) alerte\(viewModel.notificationPrefs.digestPendingCount > 1 ? "s" : "") en attente pour le digest matinal",
+                                    tr(
+                                        "\(viewModel.notificationPrefs.digestPendingCount) alerte\(viewModel.notificationPrefs.digestPendingCount > 1 ? "s" : "") en attente pour le digest matinal",
+                                        "\(viewModel.notificationPrefs.digestPendingCount) alert\(viewModel.notificationPrefs.digestPendingCount == 1 ? "" : "s") queued for morning digest"
+                                    ),
                                     systemImage: "tray.full.fill"
                                 )
                                 .font(.caption)
@@ -74,7 +79,7 @@ struct RoutinesSheet: View {
                                     if viewModel.isSavingNotificationPrefs {
                                         ProgressView().controlSize(.small)
                                     } else {
-                                        Label("Enregistrer les heures calmes", systemImage: "moon.stars.fill")
+                                        Label(tr("Enregistrer les heures calmes", "Save quiet hours"), systemImage: "moon.stars.fill")
                                     }
                                 }
                                 .font(.subheadline.weight(.semibold))
@@ -97,7 +102,7 @@ struct RoutinesSheet: View {
                             Image(systemName: draftQuietHours.enabled ? "moon.stars.fill" : "moon.zzz")
                                 .foregroundStyle(draftQuietHours.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Heures calmes & Digest matinal")
+                                Text(tr("Heures calmes & Digest matinal", "Quiet Hours & Morning Digest"))
                                     .font(.subheadline.weight(.semibold))
                                 Text(quietHoursSummary)
                                     .font(.caption)
@@ -118,7 +123,7 @@ struct RoutinesSheet: View {
                 // MARK: - 1-Tap Proactive Watchers
                 Section {
                     if viewModel.routinePresets.isEmpty {
-                        Text("Chargement des modèles de veille proactive…")
+                        Text(tr("Chargement des modèles de veille proactive…", "Loading proactive watcher presets…"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -140,7 +145,9 @@ struct RoutinesSheet: View {
                                                 .font(.subheadline.weight(.semibold))
                                             Spacer()
                                             badgeView(
-                                                label: preset.notifyOnlyIfRelevant ? "Veille silencieuse" : "Récurrent",
+                                                label: preset.notifyOnlyIfRelevant
+                                                    ? tr("Veille silencieuse", "Silent watcher")
+                                                    : tr("Récurrent", "Recurring"),
                                                 color: preset.notifyOnlyIfRelevant ? RuzuTheme.jade : RuzuTheme.textMuted
                                             )
                                         }
@@ -156,11 +163,11 @@ struct RoutinesSheet: View {
                                         .foregroundStyle(.tertiary)
                                     Spacer()
                                     if alreadyActive {
-                                        Label("Active", systemImage: "checkmark.circle.fill")
+                                        Label(tr("Active", "Active"), systemImage: "checkmark.circle.fill")
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(RuzuTheme.jade)
                                     } else {
-                                        Button("Activer") {
+                                        Button(tr("Activer", "Enable")) {
                                             Task { await viewModel.enableRoutinePreset(preset) }
                                         }
                                         .font(.caption.weight(.semibold))
@@ -174,14 +181,17 @@ struct RoutinesSheet: View {
                         }
                     }
                 } header: {
-                    Text("Veille proactive (1 tap)")
+                    Text(tr("Veille proactive (1 tap)", "Proactive Watchers (1 tap)"))
                 } footer: {
-                    Text("Les veilles silencieuses surveillent en arrière-plan et ne te dérangent que s'il y a quelque chose d'important.")
+                    Text(tr(
+                        "Les veilles silencieuses surveillent en arrière-plan et ne te dérangent que s'il y a quelque chose d'important.",
+                        "Silent watchers monitor in the background and only notify you when something important happens."
+                    ))
                 }
 
                 // MARK: - Active Routines, Watchers & One-Shot Reminders
                 if !viewModel.routines.isEmpty {
-                    Section("Routines & Veilles actives") {
+                    Section(tr("Routines & Veilles actives", "Active Routines & Watchers")) {
                         ForEach(viewModel.routines) { item in
                             let historyExpanded = expandedHistoryRoutineIds.contains(item.id)
                             let runsData = viewModel.routineRunsById[item.id]
@@ -197,7 +207,7 @@ struct RoutinesSheet: View {
                                             .font(.caption)
                                             .foregroundStyle(item.kind == "once" ? RuzuTheme.accent : RuzuTheme.jade)
                                         if item.lastStatus == "silent" {
-                                            Text("Dernier contrôle : rien de nouveau (silencieux)")
+                                            Text(tr("Dernier contrôle : rien de nouveau (silencieux)", "Last check: nothing new (silent)"))
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                         }
@@ -216,24 +226,24 @@ struct RoutinesSheet: View {
                                     .lineLimit(3)
 
                                 HStack(spacing: 8) {
-                                    Button("Lancer") {
+                                    Button(tr("Lancer", "Run")) {
                                         Task { await viewModel.runRoutineNow(id: item.id) }
                                     }
                                     .buttonStyle(.bordered)
 
-                                    Button("Modifier") {
+                                    Button(tr("Modifier", "Edit")) {
                                         editingRoutine = item
                                     }
                                     .buttonStyle(.bordered)
 
-                                    Menu("Reporter") {
+                                    Menu(tr("Reporter", "Snooze")) {
                                         Button("+15 min") {
                                             Task { await viewModel.snoozeRoutine(id: item.id, minutes: 15) }
                                         }
-                                        Button("+1 h") {
+                                        Button(tr("+1 h", "+1 hr")) {
                                             Task { await viewModel.snoozeRoutine(id: item.id, minutes: 60) }
                                         }
-                                        Button("Demain 9h") {
+                                        Button(tr("Demain 9h", "Tomorrow 9:00")) {
                                             Task { await viewModel.snoozeRoutine(id: item.id, untilTomorrowMorning: true) }
                                         }
                                     }
@@ -263,11 +273,14 @@ struct RoutinesSheet: View {
                                         Image(systemName: "clock.arrow.circlepath")
                                             .font(.caption2)
                                             .foregroundStyle(RuzuTheme.jade)
-                                        Text("Historique des vérifications")
+                                        Text(tr("Historique des vérifications", "Check history"))
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(RuzuTheme.textHi)
                                         if let stats = runsData?.stats {
-                                            Text("(\(stats.total) total · \(stats.silent) silencieuses · \(stats.alerts) alertes)")
+                                            Text(tr(
+                                                "(\(stats.total) total · \(stats.silent) silencieuses · \(stats.alerts) alertes)",
+                                                "(\(stats.total) total · \(stats.silent) silent · \(stats.alerts) alerts)"
+                                            ))
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)
@@ -288,18 +301,21 @@ struct RoutinesSheet: View {
                                     if viewModel.loadingRoutineRunsId == item.id && runsData == nil {
                                         HStack(spacing: 8) {
                                             ProgressView().controlSize(.mini)
-                                            Text("Chargement de l'historique…")
+                                            Text(tr("Chargement de l'historique…", "Loading history…"))
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                         }
                                         .padding(.leading, 4)
                                     } else if let data = runsData {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            Text("\(data.stats.total) total · \(data.stats.silent) silencieuses · \(data.stats.alerts) alertes")
+                                            Text(tr(
+                                                "\(data.stats.total) total · \(data.stats.silent) silencieuses · \(data.stats.alerts) alertes",
+                                                "\(data.stats.total) total · \(data.stats.silent) silent · \(data.stats.alerts) alerts"
+                                            ))
                                                 .font(.caption2.weight(.medium))
                                                 .foregroundStyle(RuzuTheme.jade)
                                             if data.runs.isEmpty {
-                                                Text("Aucune vérification enregistrée pour le moment.")
+                                                Text(tr("Aucune vérification enregistrée pour le moment.", "No checks recorded yet."))
                                                     .font(.caption2)
                                                     .foregroundStyle(.secondary)
                                             } else {
@@ -311,7 +327,7 @@ struct RoutinesSheet: View {
                                                             .padding(.top, 5)
                                                         VStack(alignment: .leading, spacing: 2) {
                                                             HStack(spacing: 6) {
-                                                                Text(run.suppressed ? "Silencieux" : (run.status == "error" ? "Erreur" : "Alerte"))
+                                                                Text(run.suppressed ? tr("Silencieux", "Silent") : (run.status == "error" ? tr("Erreur", "Error") : tr("Alerte", "Alert")))
                                                                     .font(.caption2.weight(.semibold))
                                                                     .foregroundStyle(run.status == "error" ? .red : (run.suppressed ? .secondary : RuzuTheme.jade))
                                                                 if let ms = run.durationMs, ms >= 0 {
@@ -350,10 +366,10 @@ struct RoutinesSheet: View {
 
                 // MARK: - Create Form
                 Section {
-                    Picker("Mode", selection: $selectedKind) {
-                        Text("Récurrent").tag("recurring")
-                        Text("Veille silencieuse").tag("watcher")
-                        Text("Rappel ponctuel").tag("once")
+                    Picker(tr("Mode", "Mode"), selection: $selectedKind) {
+                        Text(tr("Récurrent", "Recurring")).tag("recurring")
+                        Text(tr("Veille silencieuse", "Silent watcher")).tag("watcher")
+                        Text(tr("Rappel ponctuel", "One-time reminder")).tag("once")
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: selectedKind) { _, next in
@@ -362,29 +378,29 @@ struct RoutinesSheet: View {
                         }
                     }
 
-                    TextField("Nom (ex: Brief matinal)", text: $name)
+                    TextField(tr("Nom (ex: Brief matinal)", "Name (e.g. Morning brief)"), text: $name)
 
                     if selectedKind == "once" {
                         HStack(spacing: 8) {
-                            quickDelayButton("Dans 1h") {
+                            quickDelayButton(tr("Dans 1h", "In 1 hr")) {
                                 reminderDate = Date().addingTimeInterval(3600)
                             }
-                            quickDelayButton("Ce soir 19h") {
+                            quickDelayButton(tr("Ce soir 19h", "Tonight 7pm")) {
                                 reminderDate = nextOccurrence(hour: 19, minute: 0, addDayIfPast: true)
                             }
-                            quickDelayButton("Demain 9h") {
+                            quickDelayButton(tr("Demain 9h", "Tomorrow 9am")) {
                                 reminderDate = nextOccurrence(hour: 9, minute: 0, forceTomorrow: true)
                             }
                         }
 
                         DatePicker(
-                            "Date & heure",
+                            tr("Date & heure", "Date & time"),
                             selection: $reminderDate,
                             in: Date()...,
                             displayedComponents: [.date, .hourAndMinute]
                         )
                     } else {
-                        Picker("Fréquence", selection: Binding(
+                        Picker(tr("Fréquence", "Frequency"), selection: Binding(
                             get: { customCronMode ? "__custom__" : cron },
                             set: { newVal in
                                 if newVal == "__custom__" {
@@ -398,21 +414,24 @@ struct RoutinesSheet: View {
                             ForEach(cronPresets, id: \.cron) { p in
                                 Text(p.label).tag(p.cron)
                             }
-                            Text("Personnalisé (cron)").tag("__custom__")
+                            Text(tr("Personnalisé (cron)", "Custom (cron)")).tag("__custom__")
                         }
                         if customCronMode {
-                            TextField("Cron (ex: */15 * * * *)", text: $cron)
+                            TextField(tr("Cron (ex: */15 * * * *)", "Cron (e.g. */15 * * * *)"), text: $cron)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
                         }
                         if selectedKind == "watcher" {
-                            Text("Ruzu vérifiera silencieusement et ne t'enverra une notification que s'il y a du nouveau.")
+                            Text(tr(
+                                "Ruzu vérifiera silencieusement et ne t'enverra une notification que s'il y a du nouveau.",
+                                "Ruzu will check silently and only send you a notification when there's something new."
+                            ))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                     }
 
-                    TextField("Instruction pour Ruzu", text: $prompt, axis: .vertical)
+                    TextField(tr("Instruction pour Ruzu", "Instruction for Ruzu"), text: $prompt, axis: .vertical)
                         .lineLimit(2 ... 4)
 
                     Button {
@@ -454,12 +473,15 @@ struct RoutinesSheet: View {
                         (selectedKind != "once" && cron.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     )
                 } header: {
-                    Text("Nouvelle routine / veille / rappel")
+                    Text(tr("Nouvelle routine / veille / rappel", "New routine / watcher / reminder"))
                 } footer: {
-                    Text("Tu peux aussi simplement demander dans le fil : « Rappelle-moi demain à 9h de relancer Paul » ou « Surveille mes emails importants ».")
+                    Text(tr(
+                        "Tu peux aussi simplement demander dans le fil : « Rappelle-moi demain à 9h de relancer Paul » ou « Surveille mes emails importants ».",
+                        "You can also just ask in chat: \"Remind me tomorrow at 9am to follow up with Paul\" or \"Watch my important emails\"."
+                    ))
                 }
             }
-            .navigationTitle("Veille & Routines")
+            .navigationTitle(tr("Veille & Routines", "Watchers & Routines"))
             .onAppear {
                 draftQuietHours = viewModel.notificationPrefs
             }
@@ -474,7 +496,7 @@ struct RoutinesSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer") { dismiss() }
+                    Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
             .sheet(item: $editingRoutine) { routine in
@@ -487,11 +509,15 @@ struct RoutinesSheet: View {
 
     private var quietHoursSummary: String {
         guard draftQuietHours.enabled else {
-            return "Désactivées · alertes 24h/24"
+            return tr("Désactivées · alertes 24h/24", "Off · 24/7 alerts")
         }
-        let start = String(format: "%02dh%02d", draftQuietHours.startHour, draftQuietHours.startMinute)
-        let end = String(format: "%02dh%02d", draftQuietHours.endHour, draftQuietHours.endMinute)
-        return "Actives de \(start) à \(end) · digest au réveil"
+        let start = L10n.isFr
+            ? String(format: "%02dh%02d", draftQuietHours.startHour, draftQuietHours.startMinute)
+            : String(format: "%02d:%02d", draftQuietHours.startHour, draftQuietHours.startMinute)
+        let end = L10n.isFr
+            ? String(format: "%02dh%02d", draftQuietHours.endHour, draftQuietHours.endMinute)
+            : String(format: "%02d:%02d", draftQuietHours.endHour, draftQuietHours.endMinute)
+        return tr("Actives de \(start) à \(end) · digest au réveil", "Active \(start) – \(end) · morning digest")
     }
 
     private func timeBinding(hour: Binding<Int>, minute: Binding<Int>) -> Binding<Date> {
@@ -512,20 +538,20 @@ struct RoutinesSheet: View {
 
     private var createButtonTitle: String {
         switch selectedKind {
-        case "watcher": return "Activer la veille silencieuse"
-        case "once": return "Programmer le rappel"
-        default: return "Créer la routine"
+        case "watcher": return tr("Activer la veille silencieuse", "Enable silent watcher")
+        case "once": return tr("Programmer le rappel", "Schedule reminder")
+        default: return tr("Créer la routine", "Create routine")
         }
     }
 
     @ViewBuilder
     private func routineKindBadge(_ item: RoutineRecord) -> some View {
         if item.kind == "once" {
-            badgeView(label: "Rappel ponctuel", color: RuzuTheme.accent)
+            badgeView(label: tr("Rappel ponctuel", "One-time reminder"), color: RuzuTheme.accent)
         } else if item.kind == "watcher" || item.notifyOnlyIfRelevant {
-            badgeView(label: "Veille silencieuse", color: RuzuTheme.jade)
+            badgeView(label: tr("Veille silencieuse", "Silent watcher"), color: RuzuTheme.jade)
         } else {
-            badgeView(label: "Récurrent", color: RuzuTheme.textMuted)
+            badgeView(label: tr("Récurrent", "Recurring"), color: RuzuTheme.textMuted)
         }
     }
 
@@ -549,7 +575,8 @@ struct RoutinesSheet: View {
     private func scheduleLabel(for item: RoutineRecord) -> String {
         if item.kind == "once", let runAt = item.runAt, runAt > 0 {
             let date = Date(timeIntervalSince1970: Double(runAt) / 1000.0)
-            return "Prévu le \(date.formatted(date: .abbreviated, time: .shortened))"
+            let formatted = date.formatted(date: .abbreviated, time: .shortened)
+            return tr("Prévu le \(formatted)", "Scheduled for \(formatted)")
         }
         return describeCron(item.cron)
     }
@@ -584,12 +611,12 @@ struct RoutinesSheet: View {
             return found.label
         }
         switch clean {
-        case "0 8 * * 1-5": return "Jours ouvrés à 8h00"
-        case "0 9 * * *": return "Tous les jours à 9h00"
-        case "0 * * * *": return "Toutes les heures"
-        case "*/15 * * * *": return "Toutes les 15 min"
-        case "0 */4 * * *": return "Toutes les 4h"
-        default: return clean.isEmpty ? "Planifié" : "Planification · \(clean)"
+        case "0 8 * * 1-5": return tr("Jours ouvrés à 8h00", "Weekdays at 8:00")
+        case "0 9 * * *": return tr("Tous les jours à 9h00", "Every day at 9:00")
+        case "0 * * * *": return tr("Toutes les heures", "Every hour")
+        case "*/15 * * * *": return tr("Toutes les 15 min", "Every 15 min")
+        case "0 */4 * * *": return tr("Toutes les 4h", "Every 4 hours")
+        default: return clean.isEmpty ? tr("Planifié", "Scheduled") : tr("Planification · \(clean)", "Schedule · \(clean)")
         }
     }
 }
@@ -630,46 +657,46 @@ private struct EditRoutineSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Général") {
-                    TextField("Nom", text: $name)
-                    Picker("Mode", selection: $kind) {
-                        Text("Récurrent").tag("recurring")
-                        Text("Veille silencieuse").tag("watcher")
-                        Text("Rappel ponctuel").tag("once")
+                Section(tr("Général", "General")) {
+                    TextField(tr("Nom", "Name"), text: $name)
+                    Picker(tr("Mode", "Mode"), selection: $kind) {
+                        Text(tr("Récurrent", "Recurring")).tag("recurring")
+                        Text(tr("Veille silencieuse", "Silent watcher")).tag("watcher")
+                        Text(tr("Rappel ponctuel", "One-time reminder")).tag("once")
                     }
                     .pickerStyle(.segmented)
                     if kind != "once" {
-                        Toggle("Notifier uniquement si pertinent", isOn: $notifyOnlyIfRelevant)
+                        Toggle(tr("Notifier uniquement si pertinent", "Notify only if relevant"), isOn: $notifyOnlyIfRelevant)
                     }
                 }
 
-                Section("Planification") {
+                Section(tr("Planification", "Schedule")) {
                     if kind == "once" {
                         DatePicker(
-                            "Date & heure",
+                            tr("Date & heure", "Date & time"),
                             selection: $runDate,
                             displayedComponents: [.date, .hourAndMinute]
                         )
                     } else {
-                        TextField("Cron (ex: */15 * * * *)", text: $cron)
+                        TextField(tr("Cron (ex: */15 * * * *)", "Cron (e.g. */15 * * * *)"), text: $cron)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                     }
                 }
 
-                Section("Instruction") {
-                    TextField("Instruction pour Ruzu", text: $prompt, axis: .vertical)
+                Section(tr("Instruction", "Instruction")) {
+                    TextField(tr("Instruction pour Ruzu", "Instruction for Ruzu"), text: $prompt, axis: .vertical)
                         .lineLimit(3 ... 6)
                 }
             }
-            .navigationTitle("Modifier la veille")
+            .navigationTitle(tr("Modifier la veille", "Edit watcher"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuler") { dismiss() }
+                    Button(tr("Annuler", "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Enregistrer") {
+                    Button(tr("Enregistrer", "Save")) {
                         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         let cleanCron = cron.trimmingCharacters(in: .whitespacesAndNewlines)

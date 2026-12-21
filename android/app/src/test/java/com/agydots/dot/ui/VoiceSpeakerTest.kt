@@ -3,6 +3,7 @@ package com.agydots.dot.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class VoiceSpeakerTest {
     @Test
@@ -16,10 +17,15 @@ class VoiceSpeakerTest {
             ```
             Consulte https://example.com/details pour plus d'infos.
         """.trimIndent()
-        val cleaned = VoiceSpeaker.cleanTextForSpeech(raw)
+        val cleanedFr = VoiceSpeaker.cleanTextForSpeech(raw, locale = Locale.FRENCH)
         assertEquals(
             "Résumé matinal Vol Tokyo trouvé à 812 € sur ANA. bloc de code. Consulte pour plus d'infos.",
-            cleaned
+            cleanedFr
+        )
+        val cleanedEn = VoiceSpeaker.cleanTextForSpeech(raw, locale = Locale.ENGLISH)
+        assertEquals(
+            "Résumé matinal Vol Tokyo trouvé à 812 € sur ANA. code block. Consulte pour plus d'infos.",
+            cleanedEn
         )
     }
 

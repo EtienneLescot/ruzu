@@ -2,6 +2,7 @@ package com.agydots.dot.notifications
 
 import com.agydots.dot.data.HubApiClient
 import com.agydots.dot.data.HubConfigStore
+import com.agydots.dot.ui.L10n
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +50,9 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
                 DotNotifications.showAlert(
                     context = applicationContext,
                     title = decrypted.title.ifBlank { "Ruzu" },
-                    body = decrypted.body.ifBlank { "Nouvelle notification de Ruzu." },
+                    body = decrypted.body.ifBlank {
+                        L10n.tr("Nouvelle notification de Ruzu.", "New notification from Ruzu.")
+                    },
                     openBrowser = type == "takeover",
                     channel = channel,
                     deepLink = deepLink,
@@ -67,7 +70,10 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
             DotNotifications.showAlert(
                 context = applicationContext,
                 title = "Ruzu",
-                body = "Nouvelle notification chiffrée — ouvre l'app pour la consulter.",
+                body = L10n.tr(
+                    "Nouvelle notification chiffrée — ouvre l'app pour la consulter.",
+                    "New encrypted notification — open the app to view it."
+                ),
                 openBrowser = fallbackType == "takeover",
                 channel = fallbackChannel,
                 deepLink = deriveDeepLink(
@@ -86,7 +92,8 @@ class DotFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         val title = message.notification?.title ?: data["title"] ?: "Ruzu"
-        val body = message.notification?.body ?: data["body"] ?: "Nouvelle mise à jour de Ruzu."
+        val body = message.notification?.body ?: data["body"]
+            ?: L10n.tr("Nouvelle mise à jour de Ruzu.", "New update from Ruzu.")
         val type = data["type"]
         val channel = data["channel"]
         val approvalId = data["approvalId"]

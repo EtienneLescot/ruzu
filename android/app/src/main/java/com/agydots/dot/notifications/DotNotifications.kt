@@ -16,8 +16,10 @@ import com.agydots.dot.MainActivity
 import com.agydots.dot.R
 import com.agydots.dot.data.DeepLinkRouter
 import com.agydots.dot.data.RuzuDestination
+import com.agydots.dot.ui.L10n
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import java.util.Locale
 
 object DotNotifications {
     const val CHANNEL_SENTINEL = "ruzu_sentinel"
@@ -37,26 +39,35 @@ object DotNotifications {
 
         val sentinel = NotificationChannel(
             CHANNEL_SENTINEL,
-            "Validations Sentinel & 2FA",
+            L10n.tr("Validations Sentinel & 2FA", "Sentinel Approvals & 2FA"),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Demandes de validation Sentinel, connexions sécurisées et reprises navigateur"
+            description = L10n.tr(
+                "Demandes de validation Sentinel, connexions sécurisées et reprises navigateur",
+                "Sentinel approval prompts, secure sign-ins, and browser handoffs"
+            )
         }
 
         val watchers = NotificationChannel(
             CHANNEL_WATCHERS,
-            "Veille proactive",
+            L10n.tr("Veille proactive", "Proactive Watchers"),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Alertes urgentes détectées par tes veilles emails, agenda ou pages web"
+            description = L10n.tr(
+                "Alertes urgentes détectées par tes veilles emails, agenda ou pages web",
+                "Urgent alerts spotted by your email, calendar, or web watchers"
+            )
         }
 
         val routines = NotificationChannel(
             CHANNEL_ROUTINES,
-            "Briefs & rappels",
+            L10n.tr("Briefs & rappels", "Briefs & Reminders"),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Briefs planifiés, rappels et notifications système Ruzu"
+            description = L10n.tr(
+                "Briefs planifiés, rappels et notifications système Ruzu",
+                "Scheduled briefs, reminders, and Ruzu system updates"
+            )
         }
 
         manager.createNotificationChannels(listOf(sentinel, watchers, routines))
@@ -92,23 +103,34 @@ object DotNotifications {
         }
     }
 
-    fun actionLabelForDeepLink(deepLink: String?, openBrowser: Boolean = false): String? {
+    fun actionLabelForDeepLink(
+        deepLink: String?,
+        openBrowser: Boolean = false,
+        locale: Locale = Locale.getDefault()
+    ): String? {
         val link = deepLink?.trim()?.lowercase().orEmpty()
         return when {
-            link.startsWith("ruzu://approval") || link.contains("/open/approval") -> "Ouvrir la validation"
+            link.startsWith("ruzu://approval") || link.contains("/open/approval") ->
+                L10n.tr("Ouvrir la validation", "Open approval", locale)
             openBrowser ||
                 link.startsWith("ruzu://browser") ||
                 link.startsWith("ruzu://takeover") ||
-                link.contains("/open/browser") -> "Ouvrir le navigateur"
-            link.startsWith("ruzu://thread") || link.contains("/open/thread") -> "Voir le fil"
+                link.contains("/open/browser") ->
+                L10n.tr("Ouvrir le navigateur", "Open browser", locale)
+            link.startsWith("ruzu://thread") || link.contains("/open/thread") ->
+                L10n.tr("Voir le fil", "View thread", locale)
             link.startsWith("ruzu://routines") ||
                 link.startsWith("ruzu://watchers") ||
-                link.contains("/open/routines") -> "Voir les veilles"
-            link.startsWith("ruzu://permissions") || link.contains("/open/permissions") -> "Autorisations"
-            link.startsWith("ruzu://settings") || link.contains("/open/settings") -> "Ouvrir Réglages"
+                link.contains("/open/routines") ->
+                L10n.tr("Voir les veilles", "View watchers", locale)
+            link.startsWith("ruzu://permissions") || link.contains("/open/permissions") ->
+                L10n.tr("Autorisations", "Permissions", locale)
+            link.startsWith("ruzu://settings") || link.contains("/open/settings") ->
+                L10n.tr("Ouvrir Réglages", "Open Settings", locale)
             link.startsWith("ruzu://extensions") ||
                 link.startsWith("ruzu://channels") ||
-                link.contains("/open/extensions") -> "Ouvrir Connecteurs"
+                link.contains("/open/extensions") ->
+                L10n.tr("Ouvrir Connecteurs", "Open Accounts", locale)
             else -> null
         }
     }
@@ -203,7 +225,7 @@ object DotNotifications {
                 approveIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "Autoriser", approvePi)
+            builder.addAction(0, L10n.tr("Autoriser", "Allow"), approvePi)
 
             val rejectIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = NotificationActionReceiver.ACTION_SENTINEL_REJECT
@@ -216,7 +238,7 @@ object DotNotifications {
                 rejectIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "Refuser", rejectPi)
+            builder.addAction(0, L10n.tr("Refuser", "Decline"), rejectPi)
             addedDirectActions = true
         }
 
@@ -252,9 +274,9 @@ object DotNotifications {
                 replyFlags
             )
             val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_DIRECT_REPLY)
-                .setLabel("Répondre à Ruzu…")
+                .setLabel(L10n.tr("Répondre à Ruzu…", "Reply to Ruzu…"))
                 .build()
-            val replyAction = NotificationCompat.Action.Builder(0, "Répondre", replyPi)
+            val replyAction = NotificationCompat.Action.Builder(0, L10n.tr("Répondre", "Reply"), replyPi)
                 .addRemoteInput(remoteInput)
                 .setAllowGeneratedReplies(true)
                 .build()

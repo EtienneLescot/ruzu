@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ruzu</string>
+
+    <string name="shortcut_voice_short">Dicter</string>
+    <string name="shortcut_voice_long">Parler à Ruzu</string>
+    <string name="shortcut_goal_short">Nouvel objectif</string>
+    <string name="shortcut_goal_long">Nouvel objectif</string>
+    <string name="shortcut_watchers_short">Veilles actives</string>
+    <string name="shortcut_watchers_long">Veilles actives</string>
+    <string name="shortcut_browser_short">Navigateur live</string>
+    <string name="shortcut_browser_long">Navigateur live</string>
+
+    <string name="widget_ruzu_label">Ruzu</string>
+    <string name="widget_ruzu_description">Accès rapide 1 tap à la dictée vocale, aux veilles et au fil Ruzu.</string>
+    <string name="widget_ruzu_subtitle">Ton gardien IA · Accès 1 tap</string>
+    <string name="widget_btn_voice">Dicter</string>
+    <string name="widget_btn_watchers">Veilles</string>
+    <string name="widget_btn_chat">Fil</string>
+
+    <string name="tile_ruzu_label">Parler à Ruzu</string>
+    <string name="tile_ruzu_subtitle">Dictée vocale</string>
+</resources>

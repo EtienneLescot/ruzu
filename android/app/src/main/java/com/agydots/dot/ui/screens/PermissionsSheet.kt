@@ -49,6 +49,7 @@ import com.agydots.dot.permissions.CapabilityStatus
 import com.agydots.dot.permissions.PermissionHealth
 import com.agydots.dot.permissions.PermissionsSnapshot
 import com.agydots.dot.ui.theme.DotAmber
+import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
@@ -107,7 +108,7 @@ fun PermissionsSheet(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Autorisations & Système",
+                    tr("Autorisations & Système", "Permissions & System"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = RuzuTextHi,
@@ -126,7 +127,7 @@ fun PermissionsSheet(
                     )
                 ) {
                     Text(
-                        "${snapshot.activeCount}/${snapshot.totalTracked} actives",
+                        tr("${snapshot.activeCount}/${snapshot.totalTracked} actives", "${snapshot.activeCount}/${snapshot.totalTracked} active"),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = if (snapshot.activeCount >= snapshot.totalTracked) DotEmerald else DotAmber,
@@ -136,7 +137,10 @@ fun PermissionsSheet(
             }
 
             Text(
-                "État en direct des capacités Android utilisées par Ruzu. Aucune autorisation n'est demandée sans ton accord.",
+                tr(
+                    "État en direct des capacités Android utilisées par Ruzu. Aucune autorisation n'est demandée sans ton accord.",
+                    "Live status of the Android capabilities used by Ruzu. No permission is requested without your consent."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = DotTextMuted
             )
@@ -146,9 +150,9 @@ fun PermissionsSheet(
                 icon = Icons.Rounded.NotificationsActive,
                 status = snapshot.notifications,
                 actionLabel = when {
-                    snapshot.notifications.health == PermissionHealth.ACTIVE -> "Gérer les canaux Android"
-                    snapshot.notifications.canRequestInApp -> "Activer les notifications"
-                    else -> "Ouvrir réglages notifications"
+                    snapshot.notifications.health == PermissionHealth.ACTIVE -> tr("Gérer les canaux Android", "Manage Android channels")
+                    snapshot.notifications.canRequestInApp -> tr("Activer les notifications", "Enable notifications")
+                    else -> tr("Ouvrir réglages notifications", "Open notification settings")
                 },
                 primaryAction = snapshot.notifications.health != PermissionHealth.ACTIVE,
                 onAction = {
@@ -166,8 +170,8 @@ fun PermissionsSheet(
                 status = snapshot.microphone,
                 actionLabel = when {
                     snapshot.microphone.health == PermissionHealth.ACTIVE -> null
-                    snapshot.microphone.canRequestInApp -> "Autoriser le microphone"
-                    else -> "Ouvrir réglages Android"
+                    snapshot.microphone.canRequestInApp -> tr("Autoriser le microphone", "Allow microphone")
+                    else -> tr("Ouvrir réglages Android", "Open Android settings")
                 },
                 primaryAction = snapshot.microphone.health != PermissionHealth.ACTIVE,
                 onAction = {
@@ -184,8 +188,8 @@ fun PermissionsSheet(
                 icon = Icons.Rounded.Fingerprint,
                 status = snapshot.biometrics,
                 actionLabel = when (snapshot.biometrics.health) {
-                    PermissionHealth.ACTION_NEEDED -> "Configurer empreinte / PIN"
-                    PermissionHealth.ACTIVE -> "Paramètres de sécurité"
+                    PermissionHealth.ACTION_NEEDED -> tr("Configurer empreinte / PIN", "Set up biometrics / PIN")
+                    PermissionHealth.ACTIVE -> tr("Paramètres de sécurité", "Security settings")
                     else -> null
                 },
                 primaryAction = snapshot.biometrics.health == PermissionHealth.ACTION_NEEDED,
@@ -197,9 +201,9 @@ fun PermissionsSheet(
                 icon = Icons.Rounded.Link,
                 status = snapshot.appLinks,
                 actionLabel = if (snapshot.appLinks.health == PermissionHealth.ACTIVE) {
-                    "Vérifier dans Android"
+                    tr("Vérifier dans Android", "Check in Android")
                 } else {
-                    "Activer les liens ruzu.me"
+                    tr("Activer les liens ruzu.me", "Enable ruzu.me links")
                 },
                 primaryAction = snapshot.appLinks.health != PermissionHealth.ACTIVE,
                 onAction = onOpenAppLinksSettings
@@ -210,9 +214,9 @@ fun PermissionsSheet(
                 icon = Icons.Rounded.BatteryChargingFull,
                 status = snapshot.battery,
                 actionLabel = if (snapshot.battery.health == PermissionHealth.ACTIVE) {
-                    "Réglages batterie"
+                    tr("Réglages batterie", "Battery settings")
                 } else {
-                    "Passer en « Non restreinte »"
+                    tr("Passer en « Non restreinte »", "Set to \"Unrestricted\"")
                 },
                 primaryAction = false,
                 onAction = onOpenAppDetailsSettings
@@ -241,13 +245,16 @@ fun PermissionsSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        "Diagnostic des notifications",
+                        tr("Diagnostic des notifications", "Notification diagnostics"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = RuzuTextHi
                     )
                     Text(
-                        "Envoie une notification de test pour vérifier la réception temps réel, le chiffrement E2EE et l'ouverture directe dans Ruzu.",
+                        tr(
+                            "Envoie une notification de test pour vérifier la réception temps réel, le chiffrement et l'ouverture directe dans Ruzu.",
+                            "Send a test notification to verify real-time delivery, encryption, and direct opening in Ruzu."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = DotTextMuted
                     )
@@ -269,7 +276,7 @@ fun PermissionsSheet(
                                 color = RuzuOnInk
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Envoi en cours…", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Envoi en cours…", "Sending…"), fontWeight = FontWeight.SemiBold)
                         } else {
                             Icon(
                                 Icons.AutoMirrored.Rounded.Send,
@@ -277,12 +284,15 @@ fun PermissionsSheet(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Envoyer une notification test", fontWeight = FontWeight.SemiBold)
+                            Text(tr("Envoyer une notification test", "Send test notification"), fontWeight = FontWeight.SemiBold)
                         }
                     }
 
                     if (!pushTestStatus.isNullOrBlank()) {
-                        val isError = pushTestStatus.startsWith("Échec") || pushTestStatus.startsWith("Notifications désactivées")
+                        val isError = pushTestStatus.startsWith("Échec") ||
+                            pushTestStatus.startsWith("Notifications désactivées") ||
+                            pushTestStatus.startsWith("Failed") ||
+                            pushTestStatus.startsWith("Notifications are disabled")
                         Text(
                             text = pushTestStatus,
                             style = MaterialTheme.typography.bodySmall,

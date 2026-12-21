@@ -22,12 +22,15 @@ struct OnboardingView: View {
                             .tracking(-0.5)
                             .foregroundStyle(RuzuTheme.textHi)
 
-                        Text("Connecte ton Ruzu")
+                        Text(tr("Connecte ton Ruzu", "Connect your Ruzu"))
                             .font(.title2.weight(.semibold))
                             .foregroundStyle(RuzuTheme.textHi)
                             .padding(.top, 4)
 
-                        Text("Ton assistant privé sur ta propre VM.\nScanne le QR code affiché à la fin de ton setup.")
+                        Text(tr(
+                            "Ton gardien IA dans ta maison numérique privée.\nScanne le QR code affiché à la fin de ton installation.",
+                            "Your AI Keeper in your private digital home.\nScan the QR code shown at the end of your setup."
+                        ))
                             .font(.subheadline)
                             .foregroundStyle(RuzuTheme.textMuted)
                             .multilineTextAlignment(.center)
@@ -35,7 +38,14 @@ struct OnboardingView: View {
                     }
 
                     if let status = viewModel.onboardingStatus, !status.isEmpty {
-                        let isErr = status.hasPrefix("Échec") || status.hasPrefix("QR") || status.hasPrefix("URL")
+                        let isErr = status.hasPrefix("Échec")
+                            || status.hasPrefix("QR")
+                            || status.hasPrefix("URL")
+                            || status.hasPrefix("Failed")
+                            || status.hasPrefix("Pairing failed")
+                            || status.hasPrefix("Unrecognized")
+                            || status.hasPrefix("Invalid")
+                            || status.hasPrefix("Server URL")
                         Text(status)
                             .font(.footnote)
                             .foregroundStyle(isErr ? Color.red : RuzuTheme.celadon)
@@ -51,7 +61,7 @@ struct OnboardingView: View {
 
                     if showManualForm {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("URL de ta VM ou lien ruzu://pair")
+                            Text(tr("Adresse de ton serveur privé ou lien ruzu://pair", "Your private server URL or ruzu://pair link"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.textHi)
 
@@ -66,7 +76,7 @@ struct OnboardingView: View {
 
                             if !urlInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("ruzu://")
                                 && PairingUriParser.parse(urlInput) == nil {
-                                SecureField("Jeton d'accès (optionnel sur Tailscale)", text: $tokenInput)
+                                SecureField(tr("Jeton d'accès (optionnel sur Tailscale)", "Access token (optional on Tailscale)"), text: $tokenInput)
                                     .padding(12)
                                     .background(RuzuTheme.elevated)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -78,7 +88,7 @@ struct OnboardingView: View {
                             } label: {
                                 HStack {
                                     if viewModel.isPairing { ProgressView().tint(RuzuTheme.shell) }
-                                    Text("Connecter ma VM").fontWeight(.semibold)
+                                    Text(tr("Connecter mon serveur privé", "Connect my private server")).fontWeight(.semibold)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
@@ -99,7 +109,7 @@ struct OnboardingView: View {
                             viewModel.isQrScannerOpen = true
                         } label: {
                             Label(
-                                viewModel.isPairing ? "Couplage en cours…" : "Scanner le QR code",
+                                viewModel.isPairing ? tr("Couplage en cours…", "Pairing…") : tr("Scanner le QR code", "Scan QR code"),
                                 systemImage: "qrcode.viewfinder"
                             )
                             .font(.subheadline.weight(.semibold))
@@ -116,7 +126,7 @@ struct OnboardingView: View {
                                 showManualForm.toggle()
                             }
                         } label: {
-                            Text(showManualForm ? "Masquer la saisie manuelle" : "Entrer l'URL de ma VM")
+                            Text(showManualForm ? tr("Masquer la saisie manuelle", "Hide manual entry") : tr("Entrer l'adresse de mon serveur", "Enter my server URL"))
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
@@ -130,7 +140,7 @@ struct OnboardingView: View {
                         Button {
                             viewModel.enterDemoMode()
                         } label: {
-                            Text("Essayer la démo")
+                            Text(tr("Essayer la démo", "Try the demo"))
                                 .font(.footnote)
                                 .foregroundStyle(RuzuTheme.textMuted)
                                 .padding(.top, 4)

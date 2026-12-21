@@ -49,7 +49,7 @@ public final class VoiceSpeaker {
         try? audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
         let utterance = AVSpeechUtterance(string: cleaned)
-        utterance.voice = AVSpeechSynthesisVoice(language: "fr-FR")
+        utterance.voice = AVSpeechSynthesisVoice(language: L10n.isFr ? "fr-FR" : "en-US")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
         let uid = ObjectIdentifier(utterance)
@@ -71,7 +71,7 @@ public final class VoiceSpeaker {
         // Replace fenced code blocks with a concise spoken cue
         text = text.replacingOccurrences(
             of: "```[\\s\\S]*?```",
-            with: " bloc de code ",
+            with: tr(" bloc de code ", " code block "),
             options: .regularExpression
         )
         // Replace markdown links [label](url) with just label

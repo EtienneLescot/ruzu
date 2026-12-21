@@ -16,7 +16,10 @@ struct LiveBrowserSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if isGoogleSignInFlow {
-                    Text("Si Google propose une clé d'accès Bluetooth, choisis « Essayer une autre méthode » (notification téléphone ou code).")
+                    Text(tr(
+                        "Si Google propose une clé d'accès Bluetooth, choisis « Essayer une autre méthode » (notification téléphone ou code).",
+                        "If Google suggests a Bluetooth passkey, choose \"Try another way\" (phone notification or code)."
+                    ))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
@@ -28,9 +31,9 @@ struct LiveBrowserSheet: View {
                     LiveBrowserWebView(url: url, authToken: authToken, reloadTrigger: reloadTrigger)
                 } else {
                     ContentUnavailableView(
-                        "URL invalide",
+                        tr("URL invalide", "Invalid URL"),
                         systemImage: "exclamationmark.triangle",
-                        description: Text("Vérifie l'URL du hub dans les Réglages.")
+                        description: Text(tr("Vérifie l'adresse de ton serveur privé dans les Réglages.", "Check your private server URL in Settings."))
                     )
                 }
             }
@@ -47,9 +50,9 @@ struct LiveBrowserSheet: View {
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text(isGoogleSignInFlow ? "Connexion Google" : "Navigateur en direct").font(.subheadline.bold())
+                        Text(isGoogleSignInFlow ? tr("Connexion Google", "Google Sign-In") : tr("Navigateur en direct", "Live Browser")).font(.subheadline.bold())
                         if isGoogleSignInFlow {
-                            Text("Valide la 2FA puis active la synchro").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Text(tr("Valide la 2FA puis active la synchro", "Complete 2FA then turn on sync")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         } else if let activeTabUrl, !activeTabUrl.isEmpty {
                             Text(activeTabUrl).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -61,7 +64,7 @@ struct LiveBrowserSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    Button(isGoogleSignInFlow ? "Terminé" : "C'est bon") {
+                    Button(isGoogleSignInFlow ? tr("Terminé", "Done") : tr("C'est bon", "All set")) {
                         onTakeoverDone()
                     }
                     .buttonStyle(.borderedProminent)
