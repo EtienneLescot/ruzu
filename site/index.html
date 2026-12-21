@@ -26,6 +26,7 @@
       --accent: #b83a24;
       --accent-soft: #fbe9e5;
       --positive: #237a4b;
+      --positive-soft: rgba(35, 122, 75, 0.12);
       --line: rgba(27, 26, 24, 0.09);
       --line-strong: rgba(27, 26, 24, 0.16);
       --font-display: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
@@ -47,6 +48,7 @@
         --accent: #f26e52;
         --accent-soft: rgba(242, 110, 82, 0.14);
         --positive: #a8c69c;
+        --positive-soft: rgba(168, 198, 156, 0.15);
         --line: rgba(236, 240, 228, 0.09);
         --line-strong: rgba(236, 240, 228, 0.16);
       }
@@ -65,10 +67,12 @@
       --accent: #f26e52;
       --accent-soft: rgba(242, 110, 82, 0.14);
       --positive: #a8c69c;
+      --positive-soft: rgba(168, 198, 156, 0.15);
       --line: rgba(236, 240, 228, 0.09);
       --line-strong: rgba(236, 240, 228, 0.16);
     }
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
       font-family: var(--font-sans);
@@ -93,7 +97,7 @@
       font-family: var(--font-sans); font-size: 0.8rem; font-weight: 600;
     }
     .theme-btn { width: 34px; padding: 0; font-size: 0.95rem; }
-    .hero { padding: 12px 0 44px; max-width: 740px; }
+    .hero { padding: 12px 0 40px; max-width: 740px; }
     .kicker { font-size: 0.9rem; color: var(--positive); font-weight: 500; margin: 0 0 14px; }
     h1 {
       font-family: var(--font-display); font-weight: 500;
@@ -102,9 +106,7 @@
     }
     h1 span { color: var(--ink-faint); }
     .lead { margin: 0 0 24px; color: var(--ink-muted); font-size: 1.05rem; max-width: 640px; }
-    .providers {
-      display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 28px;
-    }
+    .providers { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 28px; }
     .prov-chip {
       font-size: 0.82rem; font-weight: 500; color: var(--ink-muted);
       background: var(--surface); border: 1px solid var(--line-strong);
@@ -112,19 +114,18 @@
     }
     .cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
     .btn {
-      display: inline-flex; align-items: center; gap: 8px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
       padding: 12px 20px; border-radius: 12px; font-weight: 500; font-size: 0.95rem;
+      cursor: pointer; border: none; font-family: inherit;
     }
     .btn-primary { background: var(--ink); color: var(--on-ink); }
     .btn-primary:hover { opacity: 0.9; }
     .btn-secondary {
       background: var(--surface); color: var(--ink);
-      border: 1px solid var(--line-strong); font-family: var(--font-mono); font-size: 0.85rem;
+      border: 1px solid var(--line-strong); font-size: 0.9rem;
     }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 28px; }
-    .card {
-      background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px;
-    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 24px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
     .card-tag {
       display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 500;
       padding: 3px 9px; border-radius: 999px; margin-bottom: 12px;
@@ -133,8 +134,55 @@
     .card h3 { font-family: var(--font-display); margin: 0 0 8px; font-size: 1.05rem; font-weight: 500; }
     .card p { margin: 0; color: var(--ink-muted); font-size: 0.92rem; }
     .dot-ok { width: 8px; height: 8px; border-radius: 50%; background: var(--positive); display: inline-block; }
+
+    /* Beta & Waitlist section */
+    .beta-box {
+      margin-top: 40px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 20px;
+      padding: 28px;
+    }
+    .beta-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+    .beta-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 0.78rem; font-weight: 600; padding: 4px 11px; border-radius: 999px;
+      background: var(--positive-soft); color: var(--positive);
+    }
+    .beta-box h2 { font-family: var(--font-display); font-weight: 500; font-size: 1.45rem; margin: 0 0 8px; letter-spacing: -0.02em; }
+    .beta-desc { color: var(--ink-muted); font-size: 0.95rem; margin: 0 0 22px; max-width: 660px; }
+    .form-grid { display: grid; gap: 14px; }
+    .field-label { display: block; font-size: 0.8rem; font-weight: 600; color: var(--ink-muted); margin-bottom: 6px; }
+    .email-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .email-input {
+      flex: 1; min-width: 220px; height: 46px; padding: 0 14px;
+      border-radius: 12px; border: 1px solid var(--line-strong);
+      background: var(--page); color: var(--ink); font-size: 0.95rem; font-family: inherit;
+    }
+    .email-input:focus { outline: 2px solid var(--positive); border-color: transparent; }
+    .chips-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .seg-btn {
+      padding: 7px 14px; border-radius: 999px; font-size: 0.84rem; font-weight: 500;
+      border: 1px solid var(--line-strong); background: var(--page); color: var(--ink-muted);
+      cursor: pointer; font-family: inherit; transition: all 0.12s ease;
+    }
+    .seg-btn.active { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+    .form-row-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .hp { position: absolute; left: -9999px; opacity: 0; height: 0; width: 0; }
+    .status-msg {
+      margin-top: 14px; padding: 14px 16px; border-radius: 12px; font-size: 0.9rem; display: none;
+    }
+    .status-msg.ok { display: block; background: var(--positive-soft); color: var(--ink); border: 1px solid var(--line-strong); }
+    .status-msg.err { display: block; background: var(--accent-soft); color: var(--accent); }
+    .status-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+    .status-links a {
+      display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px;
+      background: var(--ink); color: var(--on-ink); font-size: 0.85rem; font-weight: 500;
+    }
+    .beta-note { margin-top: 12px; font-size: 0.8rem; color: var(--ink-faint); }
+
     footer {
-      margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line);
+      margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
       display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
       font-size: 0.85rem; color: var(--ink-muted);
     }
@@ -149,6 +197,7 @@
         <span>Ruzu</span>
       </a>
       <div class="nav-links">
+        <a href="#beta" data-i18n="nav_beta">Rejoindre la bêta</a>
         <a href="https://github.com/EtienneLescot/ruzu" data-i18n="nav_setup">Installer mon espace</a>
         <a href="/privacy/" data-i18n="nav_privacy">Confidentialité</a>
         <a href="/support/" data-i18n="nav_support">Support</a>
@@ -170,8 +219,8 @@
         <span class="prov-chip" data-i18n="prov_more">+ ton IA au choix</span>
       </div>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/EtienneLescot/ruzu#d%C3%A9ployer-ta-vm-en-quelques-clics" data-i18n="cta_primary">Installer mon espace privé (3 min)</a>
-        <span class="btn btn-secondary">sudo ruzu-pair</span>
+        <a class="btn btn-primary" href="#beta" data-i18n="cta_beta">Rejoindre la bêta Android &amp; iOS</a>
+        <a class="btn btn-secondary" href="https://github.com/EtienneLescot/ruzu#d%C3%A9ployer-ta-vm-en-quelques-clics" data-i18n="cta_setup">Installer mon espace (3 min)</a>
       </div>
     </section>
 
@@ -193,6 +242,47 @@
       </div>
     </section>
 
+    <section class="beta-box" id="beta">
+      <div class="beta-head">
+        <span class="beta-badge"><span class="dot-ok"></span> <span data-i18n="beta_badge">Bêta ouverte · Android &amp; iOS</span></span>
+      </div>
+      <h2 data-i18n="beta_title">Essayer Ruzu en avant-première</h2>
+      <p class="beta-desc" data-i18n="beta_desc">
+        Inscris ton email pour recevoir l’accès bêta Google Play (Android) ou l’invitation TestFlight (iOS) dès son ouverture. L’application inclut un mode Démo immédiat — aucun serveur requis pour tester.
+      </p>
+      <form id="waitlist-form" class="form-grid" novalidate>
+        <input class="hp" type="text" name="company" tabindex="-1" autocomplete="off" />
+        <div class="form-row-2">
+          <div>
+            <span class="field-label" data-i18n="lbl_platform">Ton téléphone</span>
+            <div class="chips-row" data-group="platform">
+              <button type="button" class="seg-btn active" data-val="android">Android</button>
+              <button type="button" class="seg-btn" data-val="ios">iPhone (iOS)</button>
+              <button type="button" class="seg-btn" data-val="both" data-i18n="opt_both">Les deux</button>
+            </div>
+          </div>
+          <div>
+            <span class="field-label" data-i18n="lbl_ai">Ton IA principale</span>
+            <div class="chips-row" data-group="provider">
+              <button type="button" class="seg-btn active" data-val="gemini">Gemini</button>
+              <button type="button" class="seg-btn" data-val="claude">Claude</button>
+              <button type="button" class="seg-btn" data-val="chatgpt">ChatGPT</button>
+              <button type="button" class="seg-btn" data-val="other" data-i18n="opt_other">Autre</button>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="waitlist-email" data-i18n="lbl_email">Email (adresse Google recommandée pour Android Play Store)</label>
+          <div class="email-row">
+            <input id="waitlist-email" class="email-input" type="email" required placeholder="toi@exemple.com" autocomplete="email" />
+            <button type="submit" id="waitlist-submit" class="btn btn-primary" data-i18n="btn_join">Rejoindre la liste</button>
+          </div>
+        </div>
+      </form>
+      <div id="waitlist-status" class="status-msg" role="status" aria-live="polite"></div>
+      <p class="beta-note" data-i18n="beta_note">Zéro spam, zéro revente — ton email sert uniquement à t’inviter à la bêta Ruzu.</p>
+    </section>
+
     <footer>
       <span>© 2026 Ruzu (<code>ruzu.me</code>)</span>
       <span>
@@ -206,6 +296,7 @@
     const I18N = {
       fr: {
         doc_title: "Ruzu — Ton gardien IA · Ta maison numérique privée",
+        nav_beta: "Rejoindre la bêta",
         nav_setup: "Installer mon espace",
         nav_privacy: "Confidentialité",
         nav_support: "Support",
@@ -213,7 +304,8 @@
         hero_title: "Garde ta maison numérique <span>pendant que tu vis.</span>",
         hero_lead: "Branche l’IA de ton choix, connecte tes vrais outils en 1 tap et laisse Ruzu veiller et agir pour toi — dans ton propre espace privé, sans jamais confier tes données ni tes mots de passe à un cloud tiers.",
         prov_more: "+ ton IA au choix",
-        cta_primary: "Installer mon espace privé (3 min)",
+        cta_beta: "Rejoindre la bêta Android & iOS",
+        cta_setup: "Installer mon espace (3 min)",
         c1_tag: "1 · L’IA de ton choix",
         c1_title: "Zéro enfermement",
         c1_body: "Utilise ton compte Gemini, Claude ou ChatGPT et change d’IA quand tu veux : tu gardes ton fil, ta mémoire et tous tes outils connectés.",
@@ -223,11 +315,31 @@
         c3_tag: "3 · Privé par conception",
         c3_title: "Chez toi, sous ton contrôle",
         c3_body: "Aucun serveur tiers ne lit tes échanges. Tes mots de passe passent par biométrie chiffrée de bout en bout — l’IA ne les voit jamais.",
+        beta_badge: "Bêta ouverte · Android & iOS",
+        beta_title: "Essayer Ruzu en avant-première",
+        beta_desc: "Inscris ton email pour recevoir l’accès bêta Google Play (Android) ou l’invitation TestFlight (iOS) dès son ouverture. L’application inclut un mode Démo immédiat — aucun serveur requis pour tester.",
+        lbl_platform: "Ton téléphone",
+        opt_both: "Les deux",
+        lbl_ai: "Ton IA principale",
+        opt_other: "Autre",
+        lbl_email: "Email (adresse Google recommandée pour Android Play Store)",
+        email_ph: "toi@gmail.com",
+        btn_join: "Rejoindre la liste",
+        btn_sending: "Inscription…",
+        beta_note: "Zéro spam, zéro revente — ton email sert uniquement à t’inviter à la bêta Ruzu.",
+        msg_ok_android: "C’est noté ! Merci de rejoindre la bêta Ruzu.",
+        msg_ok_group: "Tu peux activer ton accès Android tout de suite en 2 étapes : 1) rejoins le groupe de testeurs, 2) accepte l’invitation sur Google Play.",
+        msg_ok_wait: "Tu es sur la liste ! Je t’ajoute au canal bêta et je t’envoie ton lien d’installation.",
+        msg_err_email: "Merci de saisir une adresse email valide.",
+        msg_err_generic: "Impossible d’enregistrer pour le moment. Réessaie dans un instant ou écris à support@ruzu.me.",
+        link_group: "1. Rejoindre le groupe Android",
+        link_play: "2. Ouvrir la bêta Google Play",
         foot_privacy: "Politique de confidentialité",
         foot_support: "Support"
       },
       en: {
         doc_title: "Ruzu — Your AI Keeper · Your private digital home",
+        nav_beta: "Join the beta",
         nav_setup: "Set up your home",
         nav_privacy: "Privacy",
         nav_support: "Support",
@@ -235,7 +347,8 @@
         hero_title: "Watch over your digital home <span>while you live your life.</span>",
         hero_lead: "Plug in the AI you already love, connect your real apps in 1 tap, and let Ruzu watch and act for you — inside your own private space, without handing your data or passwords to a third-party cloud.",
         prov_more: "+ your AI of choice",
-        cta_primary: "Set up your private space (3 min)",
+        cta_beta: "Join the Android & iOS beta",
+        cta_setup: "Set up your space (3 min)",
         c1_tag: "1 · Your AI of choice",
         c1_title: "Zero vendor lock-in",
         c1_body: "Bring Gemini, Claude, or ChatGPT and switch anytime — you keep your single thread, your memory, and every connected app.",
@@ -245,12 +358,33 @@
         c3_tag: "3 · Private by design",
         c3_title: "Yours, under your control",
         c3_body: "No central cloud reads your conversations. Passwords use biometric end-to-end encrypted handoff — the AI never sees them.",
+        beta_badge: "Early Beta · Android & iOS",
+        beta_title: "Try Ruzu early",
+        beta_desc: "Leave your email to get Google Play beta access (Android) or a TestFlight invite (iOS) as soon as it opens. Includes an instant Demo Mode — zero server setup required to explore.",
+        lbl_platform: "Your phone",
+        opt_both: "Both",
+        lbl_ai: "Your primary AI",
+        opt_other: "Other",
+        lbl_email: "Email (Google email recommended for Android Play Store)",
+        email_ph: "you@gmail.com",
+        btn_join: "Join waitlist",
+        btn_sending: "Joining…",
+        beta_note: "Zero spam, never shared — your email is used solely to invite you to the Ruzu beta.",
+        msg_ok_android: "You’re in! Thanks for joining the Ruzu beta.",
+        msg_ok_group: "You can activate Android access right now in 2 quick steps: 1) join the beta testers group, 2) opt in on Google Play.",
+        msg_ok_wait: "You’re on the list! We’ll add you to the beta channel and send your invite link.",
+        msg_err_email: "Please enter a valid email address.",
+        msg_err_generic: "Could not submit right now. Please retry in a moment or write to support@ruzu.me.",
+        link_group: "1. Join Android Beta Group",
+        link_play: "2. Open Google Play Beta",
         foot_privacy: "Privacy Policy",
         foot_support: "Support"
       }
     };
 
     const root = document.documentElement;
+    const state = { platform: "android", provider: "gemini" };
+
     function detectLang() {
       const saved = localStorage.getItem("ruzu_lang");
       if (saved === "fr" || saved === "en") return saved;
@@ -268,10 +402,12 @@
         const key = el.getAttribute("data-i18n-html");
         if (dict[key]) el.innerHTML = dict[key];
       });
+      document.getElementById("waitlist-email").placeholder = dict.email_ph;
       document.getElementById("lang-toggle").textContent = lang === "fr" ? "EN" : "FR";
     }
     let currentLang = detectLang();
     applyLang(currentLang);
+
     document.getElementById("lang-toggle").addEventListener("click", () => {
       currentLang = currentLang === "fr" ? "en" : "fr";
       localStorage.setItem("ruzu_lang", currentLang);
@@ -281,6 +417,88 @@
       const dark = root.getAttribute("data-theme") === "dark" ||
         (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
       root.setAttribute("data-theme", dark ? "light" : "dark");
+    });
+
+    document.querySelectorAll(".chips-row").forEach((group) => {
+      const key = group.getAttribute("data-group");
+      group.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-btn");
+        if (!btn) return;
+        group.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state[key] = btn.getAttribute("data-val");
+      });
+    });
+
+    const form = document.getElementById("waitlist-form");
+    const statusBox = document.getElementById("waitlist-status");
+    const submitBtn = document.getElementById("waitlist-submit");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const dict = I18N[currentLang] || I18N.en;
+      const email = document.getElementById("waitlist-email").value.trim();
+      const company = form.querySelector('input[name="company"]').value;
+      statusBox.className = "status-msg";
+      statusBox.textContent = "";
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        statusBox.className = "status-msg err";
+        statusBox.textContent = dict.msg_err_email;
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = dict.btn_sending;
+      try {
+        const res = await fetch("/api/waitlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email,
+            platform: state.platform,
+            provider: state.provider,
+            lang: currentLang,
+            source: new URLSearchParams(location.search).get("ref") || "ruzu.me",
+            company
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "failed");
+
+        statusBox.className = "status-msg ok";
+        const wantsAndroid = state.platform === "android" || state.platform === "both";
+        const p = document.createElement("div");
+        p.textContent = wantsAndroid && data.androidGroupUrl
+          ? `${dict.msg_ok_android} ${dict.msg_ok_group}`
+          : `${dict.msg_ok_android} ${dict.msg_ok_wait}`;
+        statusBox.innerHTML = "";
+        statusBox.appendChild(p);
+
+        if (wantsAndroid && data.androidGroupUrl) {
+          const links = document.createElement("div");
+          links.className = "status-links";
+          const a1 = document.createElement("a");
+          a1.href = data.androidGroupUrl;
+          a1.target = "_blank";
+          a1.rel = "noopener noreferrer";
+          a1.textContent = dict.link_group;
+          const a2 = document.createElement("a");
+          a2.href = data.androidBetaUrl || "https://play.google.com/apps/testing/me.ruzu.app";
+          a2.target = "_blank";
+          a2.rel = "noopener noreferrer";
+          a2.textContent = dict.link_play;
+          links.append(a1, a2);
+          statusBox.appendChild(links);
+        }
+        form.reset();
+      } catch {
+        statusBox.className = "status-msg err";
+        statusBox.textContent = dict.msg_err_generic;
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = dict.btn_join;
+      }
     });
   </script>
 </body>

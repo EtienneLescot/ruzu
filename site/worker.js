@@ -12,6 +12,10 @@ const ANDROID_ASSETLINKS = [
   },
 ];
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const VALID_PLATFORMS = new Set(["android", "ios", "both"]);
+const VALID_PROVIDERS = new Set(["gemini", "claude", "chatgpt", "other"]);
+
 function buildAppleAppSiteAssociation(env) {
   const rawTeam = typeof env?.APPLE_TEAM_ID === "string" ? env.APPLE_TEAM_ID.trim() : "";
   const teamId = /^[A-Z0-9]{10}$/.test(rawTeam) ? rawTeam : "M4LK7C6S84";
@@ -52,6 +56,180 @@ function detectRequestLang(request) {
   const accept = (request.headers.get("Accept-Language") || "").toLowerCase();
   const primary = accept.split(",")[0] || "";
   return primary.startsWith("fr") ? "fr" : "en";
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
+    },
+  });
+}
+
+function constantTimeEqual(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (sa.length !== sb.length || sa.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function listWaitlistEntries(kv) {
+  const entries = [];
+  let cursor;
+  for (let page = 0; page < 20; page++) {
+    const listed = await kv.list({ prefix: "lead:", limit: 1000, cursor });
+    for (const key of listed.keys) {
+      const raw = await kv.get(key.name);
+      if (raw) {
+        try {
+          entries.push(JSON.parse(raw));
+        } catch {
+          // ignore corrupted record
+        }
+      }
+    }
+    if (listed.list_complete || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  entries.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  return entries;
+}
+
+async function countWaitlistEntries(kv) {
+  let total = 0;
+  let cursor;
+  for (let page = 0; page < 20; page++) {
+    const listed = await kv.list({ prefix: "lead:", limit: 1000, cursor });
+    total += listed.keys.length;
+    if (listed.list_complete || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  return total;
+}
+
+async function handleWaitlistApi(request, env, url) {
+  const kv = env?.RUZU_WAITLIST;
+  const androidBetaUrl =
+    (typeof env?.ANDROID_BETA_URL === "string" && env.ANDROID_BETA_URL.trim()) ||
+    "https://play.google.com/apps/testing/me.ruzu.app";
+  const androidGroupUrl =
+    (typeof env?.ANDROID_GROUP_URL === "string" && env.ANDROID_GROUP_URL.trim()) || "";
+
+  if (url.pathname === "/api/waitlist/count" && request.method === "GET") {
+    const count = kv ? await countWaitlistEntries(kv) : 0;
+    return jsonResponse({ ok: true, count, androidBetaUrl, androidGroupUrl });
+  }
+
+  if (url.pathname === "/api/waitlist/export" && request.method === "GET") {
+    const adminToken = typeof env?.WAITLIST_ADMIN_TOKEN === "string" ? env.WAITLIST_ADMIN_TOKEN.trim() : "";
+    const auth = request.headers.get("Authorization") || "";
+    const provided = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    if (!adminToken || !constantTimeEqual(provided, adminToken)) {
+      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+    }
+    if (!kv) {
+      return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+    }
+    const entries = await listWaitlistEntries(kv);
+    if (url.searchParams.get("format") === "csv") {
+      const header = "email,platform,provider,lang,source,createdAt";
+      const rows = entries.map((e) =>
+        [e.email, e.platform, e.provider, e.lang, e.source || "", e.createdAt || ""]
+          .map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`)
+          .join(",")
+      );
+      return new Response([header, ...rows].join("\n"), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="ruzu-waitlist.csv"',
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    const androidEmails = entries
+      .filter((e) => e.platform === "android" || e.platform === "both")
+      .map((e) => e.email);
+    const iosEmails = entries
+      .filter((e) => e.platform === "ios" || e.platform === "both")
+      .map((e) => e.email);
+    return jsonResponse({
+      ok: true,
+      count: entries.length,
+      androidEmails,
+      iosEmails,
+      entries,
+    });
+  }
+
+  if (url.pathname === "/api/waitlist" && request.method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    }
+
+    // Silent honeypot check for automated bots
+    if (typeof body?.company === "string" && body.company.trim().length > 0) {
+      return jsonResponse({ ok: true, alreadyJoined: false, androidBetaUrl, androidGroupUrl });
+    }
+
+    const email = String(body?.email || "").trim().toLowerCase().slice(0, 254);
+    if (!EMAIL_RE.test(email)) {
+      return jsonResponse({ ok: false, error: "invalid_email" }, 400);
+    }
+
+    const platform = VALID_PLATFORMS.has(body?.platform) ? body.platform : "android";
+    const provider = VALID_PROVIDERS.has(body?.provider) ? body.provider : "gemini";
+    const lang = body?.lang === "fr" || body?.lang === "en" ? body.lang : detectRequestLang(request);
+    const source = String(body?.source || "ruzu.me").trim().slice(0, 64);
+
+    if (!kv) {
+      return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+    }
+
+    // Lightweight per-IP rate limit (10 submissions / hour)
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const rlKey = `rl:${ip}`;
+    const prevHits = Number((await kv.get(rlKey)) || "0");
+    if (prevHits >= 10) {
+      return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+    }
+    await kv.put(rlKey, String(prevHits + 1), { expirationTtl: 3600 });
+
+    const leadKey = `lead:${email}`;
+    const existing = await kv.get(leadKey);
+    const record = {
+      email,
+      platform,
+      provider,
+      lang,
+      source,
+      createdAt: existing ? JSON.parse(existing).createdAt : new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await kv.put(leadKey, JSON.stringify(record));
+    const count = await countWaitlistEntries(kv);
+
+    return jsonResponse({
+      ok: true,
+      alreadyJoined: Boolean(existing),
+      count,
+      androidBetaUrl,
+      androidGroupUrl,
+    });
+  }
+
+  return jsonResponse({ ok: false, error: "not_found" }, 404);
 }
 
 function resolveFallbackRoute(url, lang) {
@@ -280,6 +458,10 @@ export default {
     if (url.hostname === "www.ruzu.me") {
       url.hostname = "ruzu.me";
       return Response.redirect(url.toString(), 301);
+    }
+
+    if (url.pathname.startsWith("/api/waitlist")) {
+      return handleWaitlistApi(request, env, url);
     }
 
     if (url.pathname === "/.well-known/assetlinks.json") {

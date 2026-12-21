@@ -995,5 +995,68 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
     const htmlFr = await openResFr.text();
     expect(htmlFr).toContain("Ouvrir dans Ruzu");
     expect(htmlFr).not.toContain("<script>");
+
+    // Waitlist API (Cloudflare KV mock)
+    const kvStore = new Map<string, string>();
+    const mockKv = {
+      get: async (k: string) => kvStore.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        kvStore.set(k, v);
+      },
+      list: async ({ prefix = "" }: { prefix?: string } = {}) => ({
+        keys: Array.from(kvStore.keys())
+          .filter((k) => k.startsWith(prefix))
+          .map((name) => ({ name })),
+        list_complete: true,
+      }),
+    };
+    const wlEnv = {
+      RUZU_WAITLIST: mockKv,
+      WAITLIST_ADMIN_TOKEN: "secret-admin-token",
+      ANDROID_BETA_URL: "https://play.google.com/apps/testing/me.ruzu.app",
+      ANDROID_GROUP_URL: "https://groups.google.com/g/ruzu-beta",
+      ASSETS: { fetch: async () => new Response("fallback") },
+    };
+
+    const badEmailRes = await workerMod.default.fetch(
+      new Request("https://ruzu.me/api/waitlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "not-an-email" }),
+      }),
+      wlEnv
+    );
+    expect(badEmailRes.status).toBe(400);
+
+    const okJoinRes = await workerMod.default.fetch(
+      new Request("https://ruzu.me/api/waitlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.2.3.4" },
+        body: JSON.stringify({ email: "Tester@Example.com", platform: "android", provider: "claude", lang: "en" }),
+      }),
+      wlEnv
+    );
+    expect(okJoinRes.status).toBe(200);
+    const okJoinJson = (await okJoinRes.json()) as { ok: boolean; count: number; alreadyJoined: boolean };
+    expect(okJoinJson.ok).toBe(true);
+    expect(okJoinJson.count).toBe(1);
+    expect(okJoinJson.alreadyJoined).toBe(false);
+
+    // Export rejects unauthorized and returns androidEmails when authorized
+    const unauthExport = await workerMod.default.fetch(
+      new Request("https://ruzu.me/api/waitlist/export"),
+      wlEnv
+    );
+    expect(unauthExport.status).toBe(401);
+
+    const authExport = await workerMod.default.fetch(
+      new Request("https://ruzu.me/api/waitlist/export", {
+        headers: { Authorization: "Bearer secret-admin-token" },
+      }),
+      wlEnv
+    );
+    expect(authExport.status).toBe(200);
+    const exportJson = (await authExport.json()) as { ok: boolean; androidEmails: string[] };
+    expect(exportJson.androidEmails).toContain("tester@example.com");
   });
 });

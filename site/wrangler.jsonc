@@ -18,10 +18,18 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "none",
-    "run_worker_first": ["/.well-known/*"]
+    "run_worker_first": ["/.well-known/*", "/api/*"]
   },
+  "kv_namespaces": [
+    {
+      "binding": "RUZU_WAITLIST",
+      "id": "8a6cb7a6c4ad47a5893a6271134ee6da"
+    }
+  ],
   "vars": {
-    "APPLE_TEAM_ID": "M4LK7C6S84"
+    "APPLE_TEAM_ID": "M4LK7C6S84",
+    "ANDROID_BETA_URL": "https://play.google.com/apps/testing/me.ruzu.app",
+    "ANDROID_GROUP_URL": ""
   },
   "routes": [
     { "pattern": "ruzu.me", "custom_domain": true },
