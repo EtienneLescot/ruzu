@@ -30,6 +30,7 @@ import urllib.request
 PROFILE_DIR = "/config/chrome-profile"
 PREFS_PATH = os.path.join(PROFILE_DIR, "Default", "Preferences")
 LOGIN_DATA_PATH = os.path.join(PROFILE_DIR, "Default", "Login Data")
+ACCOUNT_LOGIN_DATA_PATH = os.path.join(PROFILE_DIR, "Default", "Login Data For Account")
 CHROME_BIN = "/opt/google/chrome/chrome"
 DEFAULT_GOOGLE_SYNC_URL = (
     "https://accounts.google.com/signin/chrome/sync?ssp=1&hl=fr&continue=https%3A%2F%2Fwww.google.com"
@@ -84,8 +85,10 @@ def _extract_host(url_or_realm: str) -> str:
 
 
 def lookup_gpm_domain_metadata(raw_domain: str) -> dict:
-    """Strictly non-secret metadata lookup against Chrome Login Data.
+    """Strictly non-secret metadata lookup against Chrome Login Data stores.
 
+    Checks both `Login Data For Account` (modern Chrome Uno / Google Password Manager
+    account storage) and `Login Data` (legacy profile storage).
     NEVER queries or touches password_value or any secret column.
     Returns only whether a saved entry exists for the requested registrable domain
     and the deduplicated list of non-secret username/email values ordered by recency.
@@ -99,65 +102,76 @@ def lookup_gpm_domain_metadata(raw_domain: str) -> dict:
         "usernames": [],
         "maskedUsernames": [],
     }
-    if not target_root or not os.path.exists(LOGIN_DATA_PATH):
+    candidate_paths = [p for p in (ACCOUNT_LOGIN_DATA_PATH, LOGIN_DATA_PATH) if p and os.path.exists(p)]
+    if not target_root or not candidate_paths:
         return empty
 
     tmp_dir = tempfile.mkdtemp(prefix="ruzu-gpm-meta-")
-    tmp_db = os.path.join(tmp_dir, "login-data.sqlite")
     try:
-        shutil.copy2(LOGIN_DATA_PATH, tmp_db)
-        for suffix in ("-wal", "-shm"):
-            src_extra = LOGIN_DATA_PATH + suffix
-            if os.path.exists(src_extra):
-                try:
-                    shutil.copy2(src_extra, tmp_db + suffix)
-                except OSError:
-                    pass
+        matches = []
+        for idx, src_path in enumerate(candidate_paths):
+            tmp_db = os.path.join(tmp_dir, f"login-data-{idx}.sqlite")
+            try:
+                shutil.copy2(src_path, tmp_db)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    src_extra = src_path + suffix
+                    if os.path.exists(src_extra):
+                        try:
+                            shutil.copy2(src_extra, tmp_db + suffix)
+                        except OSError:
+                            pass
 
-        conn = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True, timeout=2.0)
-        try:
-            cur = conn.execute(
-                """
-                SELECT origin_url, signon_realm, username_value, date_last_used, times_used
-                FROM logins
-                WHERE COALESCE(blacklisted_by_user, 0) = 0
-                  AND username_value IS NOT NULL
-                  AND TRIM(username_value) != ''
-                ORDER BY COALESCE(date_last_used, 0) DESC, COALESCE(times_used, 0) DESC
-                """
-            )
-            seen = set()
-            usernames = []
-            for origin_url, signon_realm, username_value, _last_used, _times_used in cur.fetchall():
-                h1 = _extract_host(origin_url or "")
-                h2 = _extract_host(signon_realm or "")
-                matched = False
-                for h in (h1, h2):
-                    if not h:
-                        continue
-                    if h == target_host or h.endswith("." + target_root) or _registrable_domain(h) == target_root:
-                        matched = True
-                        break
-                if not matched:
-                    continue
-                clean_user = str(username_value or "").strip()
-                if not clean_user:
-                    continue
-                key = clean_user.lower()
-                if key not in seen:
-                    seen.add(key)
-                    usernames.append(clean_user)
-                    if len(usernames) >= 5:
-                        break
-            return {
-                "domain": target_root,
-                "hasEntry": len(usernames) > 0,
-                "count": len(usernames),
-                "usernames": usernames,
-                "maskedUsernames": [mask_email(u) for u in usernames],
-            }
-        finally:
-            conn.close()
+                conn = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True, timeout=2.0)
+                try:
+                    cur = conn.execute(
+                        """
+                        SELECT origin_url, signon_realm, username_value, date_last_used, times_used
+                        FROM logins
+                        WHERE COALESCE(blacklisted_by_user, 0) = 0
+                          AND username_value IS NOT NULL
+                          AND TRIM(username_value) != ''
+                        ORDER BY COALESCE(date_last_used, 0) DESC, COALESCE(times_used, 0) DESC
+                        """
+                    )
+                    for origin_url, signon_realm, username_value, last_used, times_used in cur.fetchall():
+                        h1 = _extract_host(origin_url or "")
+                        h2 = _extract_host(signon_realm or "")
+                        matched = False
+                        for h in (h1, h2):
+                            if not h:
+                                continue
+                            if h == target_host or h.endswith("." + target_root) or _registrable_domain(h) == target_root:
+                                matched = True
+                                break
+                        if not matched:
+                            continue
+                        clean_user = str(username_value or "").strip()
+                        if not clean_user:
+                            continue
+                        matches.append((int(last_used or 0), int(times_used or 0), -idx, clean_user))
+                finally:
+                    conn.close()
+            except Exception:
+                continue
+
+        matches.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        seen = set()
+        usernames = []
+        for _last_used, _times_used, _store_prio, clean_user in matches:
+            key = clean_user.lower()
+            if key not in seen:
+                seen.add(key)
+                usernames.append(clean_user)
+                if len(usernames) >= 5:
+                    break
+
+        return {
+            "domain": target_root,
+            "hasEntry": len(usernames) > 0,
+            "count": len(usernames),
+            "usernames": usernames,
+            "maskedUsernames": [mask_email(u) for u in usernames],
+        }
     except Exception:
         return empty
     finally:
