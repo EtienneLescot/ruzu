@@ -110,8 +110,36 @@ public final class HubClient: @unchecked Sendable {
         return try await requestJson("/api/messages", method: "POST", body: body)
     }
 
-    public func cancelRun() async throws {
-        try await requestEmpty("/api/cancel", method: "POST", body: Data("{}".utf8))
+    public func sendMessageAsync(
+        text: String,
+        images: [ImageAttachment],
+        threadId: String = "main",
+        clientMessageId: String? = nil
+    ) async throws -> AcceptMessageResponse {
+        let payload = SendMessageRequest(
+            text: text,
+            images: images,
+            threadId: threadId,
+            clientMessageId: clientMessageId,
+            async: true
+        )
+        let body = try JSONEncoder().encode(payload)
+        return try await requestJson("/api/messages", method: "POST", body: body)
+    }
+
+    public func prioritizeQueuedMessage(queueId: String) async throws {
+        let encoded = encodeQueryValue(queueId)
+        try await requestEmpty("/api/messages/queue/\(encoded)/prioritize", method: "POST", body: Data("{}".utf8))
+    }
+
+    public func cancelQueuedMessage(queueId: String) async throws {
+        let encoded = encodeQueryValue(queueId)
+        try await requestEmpty("/api/messages/queue/\(encoded)", method: "DELETE")
+    }
+
+    public func cancelRun(threadId: String = "main") async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["threadId": threadId])
+        try await requestEmpty("/api/cancel", method: "POST", body: body)
     }
 
     public func notifyTakeoverDone(threadId: String = "main") async throws -> SendMessageResponse {

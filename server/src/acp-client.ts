@@ -4,6 +4,15 @@ import fs from "node:fs";
 import readline from "node:readline";
 import type { HubDatabase, ImageAttachment, MemoryRecord, ToolEventRecord, UserProfile } from "./db.js";
 
+export type SteeringCapability = "meta_steering" | "concurrent_prompt" | "none";
+export type TurnPriority = "user" | "background";
+
+export interface SteerResult {
+  outcome: "injected" | "promptRequired" | "startedNewTurn" | "unsupported" | "busy" | "blocked_approval" | "failed";
+  method?: "_session/steering" | "session/prompt";
+  error?: string;
+}
+
 export interface PromptResult {
   text: string;
   stopReason: string;
@@ -190,7 +199,11 @@ export class AcpClient {
   private runtimeExtraEnv?: Record<string, string | undefined>;
   private initialized = false;
   private initPromise: Promise<void> | null = null;
-  private turnQueue: Promise<void> = Promise.resolve();
+  private steeringCap: SteeringCapability = "none";
+  private isExecutingTurn = false;
+  private activePriorityKind: TurnPriority | null = null;
+  private userLane: Array<() => Promise<void>> = [];
+  private backgroundLane: Array<() => Promise<void>> = [];
   private activeCallbacks: PromptCallbacks | null = null;
   private activeTools = new Map<string, ToolEventRecord>();
   private loggedAuditToolIds = new Set<string>();
@@ -210,6 +223,7 @@ export class AcpClient {
       args?: string[];
       extraEnv?: Record<string, string | undefined>;
       requestTimeoutMs?: number;
+      steerAckWindowMs?: number;
       getActiveEngineId?: () => string;
       getActiveConnectorsSummary?: () => string;
       getExtraMcpServers?: () => Array<{
@@ -224,6 +238,27 @@ export class AcpClient {
 
   get isReady(): boolean {
     return Boolean(this.proc && !this.proc.killed && this.initialized && this.loadedSessions.size > 0);
+  }
+
+  get steeringCapability(): SteeringCapability {
+    return this.steeringCap;
+  }
+
+  get isBusy(): boolean {
+    return this.isExecutingTurn || this.activeSessionId !== null;
+  }
+
+  get activePriority(): TurnPriority | null {
+    return this.activePriorityKind;
+  }
+
+  get activeThread(): string | null {
+    return this.activeSessionId ? this.activeThreadId : null;
+  }
+
+  private isAgyCommand(): boolean {
+    if (/(?:^|[/\\])agy(?:\.exe)?$/i.test(this.command)) return true;
+    return this.opts.getActiveEngineId?.() === "agy";
   }
 
   get currentSessionId(): string | null {
@@ -319,10 +354,12 @@ export class AcpClient {
   private resetProcessState(reason: string): void {
     this.initialized = false;
     this.initPromise = null;
+    this.steeringCap = "none";
     this.loadedSessions.clear();
     this.sessionInitPromises.clear();
     this.sessionsNeedingSystemPrompt.clear();
     this.activeSessionId = null;
+    this.activePriorityKind = null;
     this.rl?.close();
     this.rl = null;
     this.proc = null;
@@ -350,7 +387,9 @@ export class AcpClient {
       this.pending.delete(msg.id);
       if (msg.error) {
         const errObj = msg.error as { message?: string; code?: number };
-        entry.reject(new Error(errObj.message || JSON.stringify(msg.error)));
+        const err = new Error(errObj.message || JSON.stringify(msg.error)) as Error & { code?: number };
+        if (typeof errObj.code === "number") err.code = errObj.code;
+        entry.reject(err);
       } else {
         entry.resolve(msg.result);
       }
@@ -534,10 +573,27 @@ export class AcpClient {
         if (this.proc === spawned) this.handleLine(line);
       });
 
-      await this.sendRequest("initialize", { protocolVersion: 1, clientCapabilities: {} }, 30_000);
+      const initRes = await this.sendRequest<Record<string, unknown>>(
+        "initialize",
+        { protocolVersion: 1, clientCapabilities: {} },
+        30_000
+      );
       if (this.proc !== spawned || this.closed) {
         if (!spawned.killed) spawned.kill("SIGTERM");
         throw new Error("ACP process superseded during initialize");
+      }
+      const rootMeta = (initRes?._meta || {}) as Record<string, unknown>;
+      const capsMeta = ((initRes?.agentCapabilities as Record<string, unknown> | undefined)?._meta || {}) as Record<
+        string,
+        unknown
+      >;
+      const metaSteering = (rootMeta.steering || capsMeta.steering) as { supported?: boolean } | undefined;
+      if (metaSteering?.supported === true) {
+        this.steeringCap = "meta_steering";
+      } else if (this.isAgyCommand() && process.env.RUZU_AGY_CONCURRENT_STEER !== "false") {
+        this.steeringCap = "concurrent_prompt";
+      } else {
+        this.steeringCap = "none";
       }
       this.initialized = true;
     };
@@ -623,9 +679,14 @@ export class AcpClient {
     }
   }
 
-  async cancel(): Promise<void> {
-    const targetSessionId = this.activeSessionId || this.loadedSessions.get("main");
-    if (!this.proc || !targetSessionId) return;
+  async cancel(threadId?: string): Promise<boolean> {
+    const tid = threadId?.trim();
+    const targetSessionId =
+      (tid && this.activeSessionId && this.activeThreadId === tid ? this.activeSessionId : null) ||
+      (tid ? this.loadedSessions.get(tid) : null) ||
+      this.activeSessionId ||
+      this.loadedSessions.get("main");
+    if (!this.proc || this.proc.killed || !targetSessionId) return false;
     this.proc.stdin.write(
       JSON.stringify({
         jsonrpc: "2.0",
@@ -634,16 +695,147 @@ export class AcpClient {
         params: { sessionId: targetSessionId },
       }) + "\n"
     );
+    return true;
+  }
+
+  /**
+   * Attempts non-destructive mid-turn steering using the active ACP adapter's negotiated capability:
+   * - `_session/steering` when advertised via `InitializeResponse._meta.steering.supported === true`
+   *   (codex-acp, newer claude-agent-acp, newer opencode acp).
+   * - Concurrent `session/prompt` on `agy acp` (1.5+), guarded against `-32600` (busy) and `-32603`
+   *   (blocked waiting for permission/question).
+   * Never issues destructive `session/cancel`; callers fall back to a safe `collect` queue on non-injected outcomes.
+   */
+  async steer(
+    input: { text: string; images?: ImageAttachment[]; threadId?: string },
+    opts?: { onLateReject?: (code: number | undefined, message: string) => void }
+  ): Promise<SteerResult> {
+    const threadId = (input.threadId || "main").trim() || "main";
+    if (!this.proc || this.proc.killed || !this.activeSessionId || this.activeThreadId !== threadId) {
+      return { outcome: "promptRequired" };
+    }
+    if (this.activePriorityKind !== "user") {
+      return { outcome: "busy" };
+    }
+    if ((input.images?.length || 0) > 0) {
+      return { outcome: "unsupported" };
+    }
+    const sessionId = this.activeSessionId;
+
+    const classifyError = (err: unknown): { outcome: SteerResult["outcome"]; code?: number; message: string } => {
+      const e = err as Error & { code?: number };
+      const message = e?.message || String(err);
+      const code = e?.code;
+      if (code === -32601 || /method not found|not implemented/i.test(message)) {
+        return { outcome: "unsupported", code, message };
+      }
+      if (code === -32603 || /permission|question|approval|elicitation/i.test(message)) {
+        return { outcome: "blocked_approval", code, message };
+      }
+      if (code === -32600 || /busy|already running|in progress|one prompt/i.test(message)) {
+        return { outcome: "busy", code, message };
+      }
+      return { outcome: "failed", code, message };
+    };
+
+    if (this.steeringCap === "meta_steering") {
+      try {
+        const res = await this.sendRequest<{ outcome?: string }>(
+          "_session/steering",
+          {
+            sessionId,
+            prompt: [{ type: "text", text: input.text }],
+            _meta: { steering: { idleBehavior: "promptRequired" } },
+          },
+          15_000
+        );
+        const raw = String(res?.outcome || "injected");
+        if (raw === "promptRequired") return { outcome: "promptRequired", method: "_session/steering" };
+        if (raw === "startedNewTurn") return { outcome: "startedNewTurn", method: "_session/steering" };
+        if (raw === "failed") return { outcome: "failed", method: "_session/steering" };
+        return { outcome: "injected", method: "_session/steering" };
+      } catch (err) {
+        const classified = classifyError(err);
+        if (classified.outcome === "unsupported") {
+          this.steeringCap = "none";
+        }
+        return { outcome: classified.outcome, method: "_session/steering", error: classified.message };
+      }
+    }
+
+    if (this.steeringCap === "concurrent_prompt") {
+      const ackWindowMs = this.opts.steerAckWindowMs ?? 250;
+      const reqPromise = this.sendRequest<{ stopReason?: string }>(
+        "session/prompt",
+        {
+          sessionId,
+          prompt: [{ type: "text", text: input.text }],
+        },
+        this.opts.requestTimeoutMs
+      );
+
+      let settledEarly = false;
+      const guarded = reqPromise.then(
+        () => {
+          settledEarly = true;
+          return { outcome: "injected" as const, method: "session/prompt" as const };
+        },
+        (err: unknown) => {
+          const classified = classifyError(err);
+          if (classified.outcome === "unsupported") {
+            this.steeringCap = "none";
+          }
+          if (settledEarly) {
+            opts?.onLateReject?.(classified.code, classified.message);
+          }
+          return {
+            outcome: classified.outcome,
+            method: "session/prompt" as const,
+            error: classified.message,
+          };
+        }
+      );
+
+      return await new Promise<SteerResult>((resolve) => {
+        const timer = setTimeout(() => {
+          settledEarly = true;
+          resolve({ outcome: "injected", method: "session/prompt" });
+        }, ackWindowMs);
+        timer.unref?.();
+        void guarded.then((result) => {
+          if (!settledEarly) {
+            clearTimeout(timer);
+            settledEarly = true;
+            resolve(result);
+          }
+        });
+      });
+    }
+
+    return { outcome: "unsupported" };
+  }
+
+  private drainLanes(): void {
+    if (this.isExecutingTurn) return;
+    const nextTask = this.userLane.shift() ?? this.backgroundLane.shift();
+    if (!nextTask) return;
+    this.isExecutingTurn = true;
+    void nextTask().finally(() => {
+      this.isExecutingTurn = false;
+      this.drainLanes();
+    });
   }
 
   prompt(
-    input: { text: string; images?: ImageAttachment[]; threadId?: string },
+    input: { text: string; images?: ImageAttachment[]; threadId?: string; priority?: TurnPriority },
     callbacks?: PromptCallbacks
   ): Promise<PromptResult> {
+    const priority: TurnPriority = input.priority === "background" ? "background" : "user";
     const run = async (): Promise<PromptResult> => {
       const threadId = (input.threadId || "main").trim() || "main";
       const sessionId = await this.ensureThreadSession(threadId);
       this.activeSessionId = sessionId;
+      this.activePriorityKind = priority;
 
       let fullText = input.text;
       const sys = this.readSystemPrompt();
@@ -773,6 +965,7 @@ export class AcpClient {
       } finally {
         this.activeCallbacks = null;
         this.activeSessionId = null;
+        this.activePriorityKind = null;
         if (this.pendingToolsRefresh && !this.closed && this.proc && !this.proc.killed) {
           this.pendingToolsRefresh = false;
           const prevProc = this.proc;
@@ -784,12 +977,21 @@ export class AcpClient {
       }
     };
 
-    const next = this.turnQueue.then(run, run);
-    this.turnQueue = next.then(
-      () => undefined,
-      () => undefined
-    );
-    return next;
+    return new Promise<PromptResult>((resolve, reject) => {
+      const wrapped = async () => {
+        try {
+          resolve(await run());
+        } catch (err) {
+          reject(err);
+        }
+      };
+      if (priority === "background") {
+        this.backgroundLane.push(wrapped);
+      } else {
+        this.userLane.push(wrapped);
+      }
+      this.drainLanes();
+    });
   }
 
   close(): void {

@@ -221,9 +221,33 @@ data class ChatMessage(
     @SerialName("tool_events") val toolEvents: List<ToolEventRecord> = emptyList(),
     @SerialName("browser_url") val browserUrl: String? = null,
     @SerialName("takeover_requested") val takeoverRequested: Boolean = false,
+    @SerialName("client_message_id") val clientMessageId: String? = null,
+    @SerialName("delivery_status") val deliveryStatus: String? = null,
     @SerialName("created_at") val createdAt: Long = 0L,
     val artifacts: List<ArtifactRecord> = emptyList(),
     @SerialName("rich_blocks") val richBlocks: List<RichBlock> = emptyList()
+)
+
+@Serializable
+data class ActiveRunSnapshot(
+    val runId: String = "",
+    val threadId: String = "main",
+    val startedAt: Long = 0L,
+    val text: String = "",
+    val thought: String = "",
+    val tools: List<ToolEventRecord> = emptyList()
+)
+
+@Serializable
+data class QueuedMessageItem(
+    val id: String,
+    val threadId: String = "main",
+    val messageId: Long = 0L,
+    val clientMessageId: String? = null,
+    val text: String = "",
+    val status: String = "queued",
+    val position: Int = 1,
+    val createdAt: Long = 0L
 )
 
 @Serializable
@@ -231,14 +255,32 @@ data class MessagesResponse(
     val messages: List<ChatMessage> = emptyList(),
     val threadId: String = "main",
     val hasMore: Boolean = false,
-    val nextBeforeId: Long? = null
+    val nextBeforeId: Long? = null,
+    val activeRun: ActiveRunSnapshot? = null,
+    val queuedMessages: List<QueuedMessageItem> = emptyList(),
+    val steeringCapability: String = "none"
 )
 
 @Serializable
 data class SendMessageRequest(
     val text: String,
     val images: List<ImageAttachment> = emptyList(),
-    val threadId: String = "main"
+    val threadId: String = "main",
+    val clientMessageId: String? = null,
+    val async: Boolean = false
+)
+
+@Serializable
+data class AcceptMessageResponse(
+    val accepted: Boolean = true,
+    val delivery: String = "started",
+    val runId: String? = null,
+    val userMessage: ChatMessage,
+    val assistantMessage: ChatMessage? = null,
+    val queueId: String? = null,
+    val queuePosition: Int? = null,
+    val steeringCapability: String = "none",
+    val deduplicated: Boolean = false
 )
 
 @Serializable
@@ -696,7 +738,19 @@ data class SnoozeRoutineResponse(
 )
 
 sealed interface WsEvent {
-    data class Ready(val acpReady: Boolean) : WsEvent
+    data class Ready(val acpReady: Boolean, val steeringCapability: String = "none") : WsEvent
+    data class ChatUserMessage(val message: ChatMessage, val threadId: String = "main") : WsEvent
+    data class ChatDelivery(
+        val messageId: Long?,
+        val clientMessageId: String?,
+        val delivery: String,
+        val queueId: String? = null,
+        val queuePosition: Int? = null,
+        val runId: String? = null,
+        val threadId: String = "main"
+    ) : WsEvent
+    data class ChatQueueUpdated(val items: List<QueuedMessageItem>, val threadId: String = "main") : WsEvent
+    data class ChatCancelled(val runId: String, val threadId: String = "main") : WsEvent
     data class ChatStart(val runId: String, val userMessage: ChatMessage?, val threadId: String = "main") : WsEvent
     data class ChatDelta(val runId: String, val delta: String, val threadId: String = "main") : WsEvent
     data class ChatThought(val runId: String, val delta: String, val threadId: String = "main") : WsEvent
@@ -730,7 +784,32 @@ fun parseWsEvent(raw: String): WsEvent {
     val threadIdField = obj["threadId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
     return when (type) {
         "ready" -> WsEvent.Ready(
-            acpReady = obj["acpReady"]?.jsonPrimitive?.booleanOrNull ?: false
+            acpReady = obj["acpReady"]?.jsonPrimitive?.booleanOrNull ?: false,
+            steeringCapability = obj["steeringCapability"]?.jsonPrimitive?.contentOrNull ?: "none"
+        )
+        "chat:user_message" -> {
+            val msg = hubJson.decodeFromJsonElement<ChatMessage>(obj.getValue("message"))
+            WsEvent.ChatUserMessage(
+                message = msg,
+                threadId = threadIdField ?: msg.threadId.takeIf { it.isNotBlank() } ?: "main"
+            )
+        }
+        "chat:delivery" -> WsEvent.ChatDelivery(
+            messageId = obj["messageId"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
+            clientMessageId = obj["clientMessageId"]?.jsonPrimitive?.contentOrNull,
+            delivery = obj["delivery"]?.jsonPrimitive?.contentOrNull ?: "sent",
+            queueId = obj["queueId"]?.jsonPrimitive?.contentOrNull,
+            queuePosition = obj["queuePosition"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+            runId = obj["runId"]?.jsonPrimitive?.contentOrNull,
+            threadId = threadIdField ?: "main"
+        )
+        "chat:queue_updated" -> WsEvent.ChatQueueUpdated(
+            items = obj["items"]?.let { hubJson.decodeFromJsonElement<List<QueuedMessageItem>>(it) } ?: emptyList(),
+            threadId = threadIdField ?: "main"
+        )
+        "chat:cancelled" -> WsEvent.ChatCancelled(
+            runId = obj["runId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            threadId = threadIdField ?: "main"
         )
         "chat:start" -> {
             val userMsg = obj["userMessage"]?.let { hubJson.decodeFromJsonElement<ChatMessage>(it) }

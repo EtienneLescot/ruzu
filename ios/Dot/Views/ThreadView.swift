@@ -354,7 +354,12 @@ struct ThreadView: View {
     }
 
     private func userBubble(_ msg: ChatMessage) -> some View {
-        HStack {
+        let queueEntry = viewModel.queuedMessages.first { q in
+            q.messageId == msg.id ||
+                (msg.clientMessageId != nil && !msg.clientMessageId!.isEmpty && q.clientMessageId == msg.clientMessageId)
+        }
+        let delivery = queueEntry?.status ?? msg.deliveryStatus
+        return HStack {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 6) {
                 if !msg.images.isEmpty {
@@ -381,6 +386,57 @@ struct ThreadView: View {
                     .background(surfaceVariant)
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+
+                if let delivery, ["sending", "steered", "queued", "held_approval", "cancelled"].contains(delivery) {
+                    HStack(spacing: 6) {
+                        switch delivery {
+                        case "sending":
+                            Text(tr("Envoi…", "Sending…"))
+                                .font(.caption2)
+                                .foregroundStyle(RuzuTheme.textMuted)
+                        case "steered":
+                            Text(tr("⚡ Transmis en direct", "⚡ Sent live"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.jade)
+                        case "queued":
+                            Text(tr("En file · au tour suivant", "Queued · next turn"))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(RuzuTheme.textHi)
+                            if let queueEntry {
+                                Button(tr("Prioriser", "Prioritize")) {
+                                    Task { await viewModel.prioritizeQueuedMessage(queueEntry.id) }
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(surfaceVariant)
+                                .foregroundStyle(RuzuTheme.textHi)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(RuzuTheme.lineStrong, lineWidth: 1))
+
+                                Button("×") {
+                                    Task { await viewModel.cancelQueuedMessage(queueEntry.id) }
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .foregroundStyle(RuzuTheme.textMuted)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                            }
+                        case "held_approval":
+                            Text(tr("En attente de ta validation Sentinel", "Waiting for Sentinel approval"))
+                                .font(.caption2)
+                                .foregroundStyle(RuzuTheme.textMuted)
+                        case "cancelled":
+                            Text(tr("Annulé", "Cancelled"))
+                                .font(.caption2)
+                                .foregroundStyle(RuzuTheme.textMuted)
+                        default:
+                            EmptyView()
+                        }
+                    }
+                }
             }
         }
     }
@@ -892,19 +948,22 @@ struct ThreadView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 20))
                     .foregroundStyle(RuzuTheme.textHi)
 
+                let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                    !viewModel.pendingImages.isEmpty
                 if viewModel.isSending {
                     Button {
                         Task { await viewModel.cancelCurrentRun() }
                     } label: {
                         Image(systemName: "stop.fill")
-                            .padding(10)
-                            .background(Color.red)
-                            .foregroundStyle(.white)
+                            .font(.caption.weight(.bold))
+                            .padding(9)
+                            .background(canSend ? Color.red.opacity(0.18) : Color.red)
+                            .foregroundStyle(canSend ? Color.red : Color.white)
                             .clipShape(Circle())
                     }
-                } else {
-                    let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                        !viewModel.pendingImages.isEmpty
+                    .accessibilityLabel(tr("Arrêter", "Stop"))
+                }
+                if !viewModel.isSending || canSend {
                     Button {
                         let toSend = draft
                         draft = ""
@@ -919,6 +978,7 @@ struct ThreadView: View {
                             .clipShape(Circle())
                     }
                     .disabled(!canSend)
+                    .accessibilityLabel(tr("Envoyer", "Send"))
                 }
             }
             .padding(.horizontal, 10)

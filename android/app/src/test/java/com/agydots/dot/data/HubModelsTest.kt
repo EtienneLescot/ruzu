@@ -445,6 +445,63 @@ class HubModelsTest {
     }
 
     @Test
+    fun parsesContinuousMessagingEventsAndResponses() {
+        assertEquals(
+            WsEvent.Ready(true, "meta_steering"),
+            parseWsEvent("""{"type":"ready","acpReady":true,"steeringCapability":"meta_steering"}""")
+        )
+        val userMsgEvt = parseWsEvent(
+            """{"type":"chat:user_message","threadId":"main","message":{"id":77,"thread_id":"main","role":"user","text":"Plutôt mardi","client_message_id":"cid-9","delivery_status":"steered","created_at":999}}"""
+        )
+        assertTrue(userMsgEvt is WsEvent.ChatUserMessage)
+        assertEquals("steered", (userMsgEvt as WsEvent.ChatUserMessage).message.deliveryStatus)
+        assertEquals("cid-9", userMsgEvt.message.clientMessageId)
+
+        val deliveryEvt = parseWsEvent(
+            """{"type":"chat:delivery","threadId":"main","messageId":77,"clientMessageId":"cid-9","delivery":"queued","queueId":"q-1","queuePosition":2}"""
+        )
+        assertEquals(
+            WsEvent.ChatDelivery(
+                messageId = 77L,
+                clientMessageId = "cid-9",
+                delivery = "queued",
+                queueId = "q-1",
+                queuePosition = 2,
+                runId = null,
+                threadId = "main"
+            ),
+            deliveryEvt
+        )
+
+        val queueEvt = parseWsEvent(
+            """{"type":"chat:queue_updated","threadId":"main","items":[{"id":"q-1","threadId":"main","messageId":77,"clientMessageId":"cid-9","text":"Plutôt mardi","status":"queued","position":1,"createdAt":999}]}"""
+        )
+        assertTrue(queueEvt is WsEvent.ChatQueueUpdated)
+        assertEquals(1, (queueEvt as WsEvent.ChatQueueUpdated).items.size)
+        assertEquals("q-1", queueEvt.items.first().id)
+
+        assertEquals(
+            WsEvent.ChatCancelled("r-stop", "main"),
+            parseWsEvent("""{"type":"chat:cancelled","runId":"r-stop","threadId":"main"}""")
+        )
+
+        val accepted = hubJson.decodeFromString<AcceptMessageResponse>(
+            """{"accepted":true,"delivery":"queued","runId":"r1","userMessage":{"id":77,"thread_id":"main","role":"user","text":"Suite","delivery_status":"queued","created_at":100},"queueId":"q-1","queuePosition":1,"steeringCapability":"none"}"""
+        )
+        assertTrue(accepted.accepted)
+        assertEquals("queued", accepted.delivery)
+        assertEquals("q-1", accepted.queueId)
+        assertEquals(1, accepted.queuePosition)
+
+        val page = hubJson.decodeFromString<MessagesResponse>(
+            """{"messages":[],"threadId":"main","hasMore":false,"activeRun":{"runId":"r1","threadId":"main","startedAt":100,"text":"En cours","thought":"","tools":[]},"queuedMessages":[{"id":"q-1","threadId":"main","messageId":77,"text":"Suite","status":"queued","position":1,"createdAt":100}],"steeringCapability":"meta_steering"}"""
+        )
+        assertEquals("r1", page.activeRun?.runId)
+        assertEquals(1, page.queuedMessages.size)
+        assertEquals("meta_steering", page.steeringCapability)
+    }
+
+    @Test
     fun derivesUrlsCorrectly() {
         assertEquals(
             "wss://my-vm.tail12345.ts.net:8444/ws",

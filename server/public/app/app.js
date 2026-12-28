@@ -137,6 +137,8 @@ const state = {
   threads: [],
   messagesByThread: new Map(), // threadId -> ChatMessage[]
   streamingByThread: new Map(), // threadId -> { runId, text, thought, tools: [] }
+  queuedByThread: new Map(), // threadId -> QueuedMessageItem[]
+  steeringCapability: "none",
   pendingImages: [], // { data, mimeType, previewUrl }
   sidebarSearchQuery: "",
   sidebarSearchResults: [],
@@ -944,17 +946,43 @@ function updateConnectionIndicators() {
   }
 }
 
+function generateClientMessageId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `web_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function upsertMessage(threadId, msg) {
   if (!msg) return;
   const tid = threadId || msg.thread_id || msg.threadId || "main";
   const list = state.messagesByThread.get(tid) || [];
-  const idx = list.findIndex((m) => m.id === msg.id);
+  let idx = list.findIndex((m) => m.id === msg.id);
+  if (idx < 0 && msg.client_message_id) {
+    idx = list.findIndex((m) => m.client_message_id && m.client_message_id === msg.client_message_id);
+  }
   if (idx >= 0) {
-    list[idx] = msg;
+    list[idx] = { ...list[idx], ...msg };
   } else {
     list.push(msg);
   }
   state.messagesByThread.set(tid, list);
+}
+
+function updateMessageDelivery(threadId, messageId, clientMessageId, delivery) {
+  const tid = threadId || state.activeThreadId || "main";
+  const list = state.messagesByThread.get(tid) || [];
+  const idx = list.findIndex(
+    (m) =>
+      (messageId !== undefined && messageId !== null && m.id === messageId) ||
+      (clientMessageId && m.client_message_id === clientMessageId)
+  );
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], delivery_status: delivery };
+    state.messagesByThread.set(tid, list);
+    return true;
+  }
+  return false;
 }
 
 function handleWsEvent(evt) {
@@ -963,7 +991,48 @@ function handleWsEvent(evt) {
 
   if (type === "ready") {
     state.health = { ...(state.health || {}), acpReady: Boolean(evt.acpReady) };
+    if (evt.steeringCapability) state.steeringCapability = String(evt.steeringCapability);
     updateConnectionIndicators();
+    return;
+  }
+
+  if (type === "chat:user_message") {
+    const msg = evt.message;
+    const tid = evt.threadId || msg?.thread_id || state.activeThreadId || "main";
+    if (msg) upsertMessage(tid, msg);
+    if (tid === state.activeThreadId) {
+      renderChat(true);
+      syncComposerState();
+    }
+    return;
+  }
+
+  if (type === "chat:delivery") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    if (updateMessageDelivery(tid, evt.messageId, evt.clientMessageId, evt.delivery)) {
+      if (tid === state.activeThreadId) renderChat();
+    }
+    return;
+  }
+
+  if (type === "chat:queue_updated") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    state.queuedByThread.set(tid, Array.isArray(evt.items) ? evt.items : []);
+    if (tid === state.activeThreadId) {
+      renderChat();
+      syncComposerState();
+    }
+    return;
+  }
+
+  if (type === "chat:cancelled") {
+    const tid = evt.threadId || state.activeThreadId || "main";
+    state.streamingByThread.delete(tid);
+    if (tid === state.activeThreadId) {
+      stopBrowserPreviewPolling();
+      renderChat();
+      syncComposerState();
+    }
     return;
   }
 
@@ -1071,6 +1140,7 @@ function handleWsEvent(evt) {
     const tid = evt.threadId || "main";
     state.messagesByThread.set(tid, []);
     state.streamingByThread.delete(tid);
+    state.queuedByThread.set(tid, []);
     if (tid === state.activeThreadId) {
       stopBrowserPreviewPolling();
       renderChat();
@@ -1292,8 +1362,23 @@ async function loadThreads() {
 async function loadMessages(threadId = state.activeThreadId) {
   const data = await apiFetch(`/api/messages?threadId=${encodeURIComponent(threadId)}`);
   state.messagesByThread.set(threadId, Array.isArray(data?.messages) ? data.messages : []);
+  if (data?.steeringCapability) {
+    state.steeringCapability = String(data.steeringCapability);
+  }
+  state.queuedByThread.set(threadId, Array.isArray(data?.queuedMessages) ? data.queuedMessages : []);
+  if (data?.activeRun && data.activeRun.runId) {
+    state.streamingByThread.set(threadId, {
+      runId: data.activeRun.runId,
+      text: data.activeRun.text || "",
+      thought: data.activeRun.thought || "",
+      tools: Array.isArray(data.activeRun.tools) ? data.activeRun.tools : [],
+    });
+  } else {
+    state.streamingByThread.delete(threadId);
+  }
   if (threadId === state.activeThreadId) {
     renderChat(true);
+    syncComposerState();
   }
 }
 
@@ -2282,9 +2367,36 @@ function renderMessageHtml(msg) {
             })
             .join("")}</div>`
         : "";
+    const queuedItems = state.queuedByThread.get(msg.thread_id || state.activeThreadId) || [];
+    const queueEntry = queuedItems.find(
+      (q) => q.messageId === msg.id || (msg.client_message_id && q.clientMessageId === msg.client_message_id)
+    );
+    const delivery = queueEntry?.status || msg.delivery_status || "";
+    let deliveryHtml = "";
+    if (delivery === "sending") {
+      deliveryHtml = `<div class="msg-delivery-row"><span class="msg-delivery-pill">Envoi…</span></div>`;
+    } else if (delivery === "steered") {
+      deliveryHtml = `<div class="msg-delivery-row"><span class="msg-delivery-pill positive">⚡ Transmis en direct</span></div>`;
+    } else if (delivery === "queued") {
+      const qIdAttr = queueEntry?.id ? escapeHtml(queueEntry.id) : "";
+      const actions = qIdAttr
+        ? `<button type="button" class="msg-delivery-action" data-prioritize-queue="${qIdAttr}">Prioriser</button>` +
+          `<button type="button" class="msg-delivery-action muted" data-cancel-queue="${qIdAttr}" title="Retirer de la file">×</button>`
+        : "";
+      deliveryHtml =
+        `<div class="msg-delivery-row">` +
+          `<span class="msg-delivery-pill accent">En file · au tour suivant</span>` +
+          actions +
+        `</div>`;
+    } else if (delivery === "held_approval") {
+      deliveryHtml = `<div class="msg-delivery-row"><span class="msg-delivery-pill accent">En attente de ta validation Sentinel</span></div>`;
+    } else if (delivery === "cancelled") {
+      deliveryHtml = `<div class="msg-delivery-row"><span class="msg-delivery-pill muted">Annulé</span></div>`;
+    }
     return (
       `<div class="msg-row user">` +
         `<div class="msg-bubble-user">${imgsHtml}<div>${escapeHtml(msg.text || "")}</div></div>` +
+        deliveryHtml +
         `<span class="msg-time">${escapeHtml(timeStr)}</span>` +
       `</div>`
     );
@@ -2806,9 +2918,10 @@ function syncComposerState() {
   const stopBtn = $("btn-stop-msg");
   const hasContent = Boolean(input.value.trim() || state.pendingImages.length > 0);
 
-  sendBtn.classList.toggle("hidden", isSending);
+  // Composer stays always open & sendable even while Ruzu is running; Stop appears discretely alongside
   stopBtn.classList.toggle("hidden", !isSending);
-  sendBtn.disabled = !hasContent || isSending;
+  sendBtn.classList.toggle("hidden", isSending && !hasContent);
+  sendBtn.disabled = !hasContent;
 }
 
 function autoResizeComposer() {
@@ -2825,7 +2938,6 @@ async function sendMessage(overrideText = null) {
   const threadId = state.activeThreadId;
 
   if (!text && images.length === 0) return;
-  if (state.streamingByThread.has(threadId)) return;
 
   if (overrideText === null) {
     input.value = "";
@@ -2834,39 +2946,63 @@ async function sendMessage(overrideText = null) {
   state.pendingImages = [];
   renderPendingImages();
 
-  // Optimistic streaming indicator until WS chat:start arrives
-  state.streamingByThread.set(threadId, {
-    runId: "pending",
-    text: "",
-    thought: "",
-    tools: [],
-  });
+  const clientMessageId = generateClientMessageId();
+  const wasStreaming = state.streamingByThread.has(threadId);
+  const optimisticMsg = {
+    id: -Date.now() - Math.floor(Math.random() * 1000),
+    thread_id: threadId,
+    role: "user",
+    text: text || "(Image envoyée)",
+    images,
+    client_message_id: clientMessageId,
+    delivery_status: "sending",
+    created_at: Date.now(),
+  };
+  upsertMessage(threadId, optimisticMsg);
+
+  if (!wasStreaming) {
+    state.streamingByThread.set(threadId, {
+      runId: "pending",
+      text: "",
+      thought: "",
+      tools: [],
+    });
+  }
   renderChat(true);
   syncComposerState();
 
   try {
     const res = await apiFetch("/api/messages", {
       method: "POST",
-      body: { text, images, threadId },
+      body: { text, images, threadId, clientMessageId, async: true },
     });
-    state.streamingByThread.delete(threadId);
-    if (res?.userMessage) upsertMessage(threadId, res.userMessage);
-    if (res?.assistantMessage) {
-      const existed = (state.messagesByThread.get(threadId) || []).some(
-        (m) => m.id === res.assistantMessage.id
-      );
-      upsertMessage(threadId, res.assistantMessage);
-      if (!existed && state.autoTts && threadId === state.activeThreadId && res.assistantMessage.text) {
-        speakMessage(res.assistantMessage.id, res.assistantMessage.text);
-      }
+    if (res?.steeringCapability) {
+      state.steeringCapability = String(res.steeringCapability);
+    }
+    if (res?.userMessage) {
+      const normalizedStatus =
+        res.delivery && res.delivery !== "started" ? res.delivery : res.userMessage.delivery_status || "sent";
+      upsertMessage(threadId, { ...res.userMessage, delivery_status: normalizedStatus });
+    }
+    if (res?.delivery === "cancelled") {
+      state.streamingByThread.delete(threadId);
+    } else if (res?.delivery === "started" && res.runId && !state.streamingByThread.has(threadId)) {
+      state.streamingByThread.set(threadId, {
+        runId: res.runId,
+        text: "",
+        thought: "",
+        tools: [],
+      });
     }
     if (threadId === state.activeThreadId) {
       renderChat(true);
       syncComposerState();
     }
-    void loadThreads();
   } catch (err) {
-    state.streamingByThread.delete(threadId);
+    if (!wasStreaming) {
+      state.streamingByThread.delete(threadId);
+    }
+    updateMessageDelivery(threadId, optimisticMsg.id, clientMessageId, "cancelled");
     if (threadId === state.activeThreadId) {
       renderChat();
       syncComposerState();
@@ -2875,9 +3011,29 @@ async function sendMessage(overrideText = null) {
   }
 }
 
+async function prioritizeQueuedMessage(queueId) {
+  if (!queueId) return;
+  try {
+    await apiFetch(`/api/messages/queue/${encodeURIComponent(queueId)}/prioritize`, { method: "POST" });
+    showToast("Message priorisé — interruption de l'étape en cours…");
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
+async function cancelQueuedMessage(queueId) {
+  if (!queueId) return;
+  try {
+    await apiFetch(`/api/messages/queue/${encodeURIComponent(queueId)}`, { method: "DELETE" });
+    showToast("Message retiré de la file.");
+  } catch (err) {
+    showToast(err.message, "err");
+  }
+}
+
 async function cancelGeneration() {
   try {
-    await apiFetch("/api/cancel", { method: "POST" });
+    await apiFetch("/api/cancel", { method: "POST", body: { threadId: state.activeThreadId } });
     state.streamingByThread.delete(state.activeThreadId);
     stopBrowserPreviewPolling();
     renderChat();
@@ -5394,6 +5550,16 @@ function bindEvents() {
     const dlArt = e.target.closest("[data-download-artifact]");
     if (dlArt) {
       void downloadArtifactById(dlArt.dataset.downloadArtifact);
+      return;
+    }
+    const prioBtn = e.target.closest("[data-prioritize-queue]");
+    if (prioBtn) {
+      void prioritizeQueuedMessage(prioBtn.dataset.prioritizeQueue);
+      return;
+    }
+    const cancelQBtn = e.target.closest("[data-cancel-queue]");
+    if (cancelQBtn) {
+      void cancelQueuedMessage(cancelQBtn.dataset.cancelQueue);
     }
   });
 

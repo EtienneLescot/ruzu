@@ -74,6 +74,7 @@ import {
   type SendPushOptions,
 } from "./push.js";
 import { ROUTINE_PRESETS, RoutineScheduler } from "./scheduler.js";
+import { ChatOrchestrator } from "./chat-orchestrator.js";
 import { normalizeDomain, type SealedVaultEnvelope } from "./vault-crypto.js";
 import { resolveDefaultLoginUrl, VaultManager } from "./vault-manager.js";
 
@@ -116,6 +117,8 @@ export interface HubServerOptions {
   gatewayHomeDir?: string;
   gatewayExecFile?: EngineExecFileFn;
   multiAcpIdleTtlMs?: number;
+  idleDebounceMs?: number;
+  steerAckWindowMs?: number;
 }
 
 export interface HubServerHandle {
@@ -271,6 +274,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
 
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
+  let chatOrchestrator: ChatOrchestrator | null = null;
 
   function broadcast(event: Record<string, unknown>): void {
     const raw = JSON.stringify(event);
@@ -278,6 +282,11 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       if (client.readyState === WebSocket.OPEN) {
         client.send(raw);
       }
+    }
+    if (event.type === "vault:approval_resolved" && chatOrchestrator) {
+      queueMicrotask(() => {
+        void chatOrchestrator?.onApprovalsCleared().catch(() => undefined);
+      });
     }
   }
 
@@ -342,6 +351,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     command: initialLaunch.command,
     args: initialLaunch.args,
     extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
+    steerAckWindowMs: opts.steerAckWindowMs,
     getActiveEngineId: () => activeEngineId,
     getActiveConnectorsSummary: () => buildActiveConnectorsSummaryForAgent(),
     getExtraMcpServers: () => acpGateway.listBridgedStdioForAcp(activeEngineId),
@@ -392,7 +402,13 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         // Non-fatal
       }
     });
-    ws.send(JSON.stringify({ type: "ready", acpReady: acp.isReady }));
+    ws.send(
+      JSON.stringify({
+        type: "ready",
+        acpReady: acp.isReady,
+        steeringCapability: acp.steeringCapability,
+      })
+    );
   });
 
   const artifacts = new ArtifactManager(db, workspaceDir, (threadId) => {
@@ -1098,12 +1114,74 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     const beforeId =
       Number.isFinite(parsedBefore) && parsedBefore > 0 ? Math.floor(parsedBefore) : undefined;
     const page = db.listMessagesPage(threadId, { limit, beforeId });
+    const queuedItems = chatOrchestrator ? chatOrchestrator.listQueued(threadId) : [];
     res.json({
       messages: page.messages,
       threadId,
       hasMore: page.hasMore,
       nextBeforeId: page.nextBeforeId,
+      activeRun: chatOrchestrator ? chatOrchestrator.getActiveRun(threadId) : null,
+      queuedMessages: queuedItems.map((item, idx) => ({
+        id: item.id,
+        threadId: item.threadId,
+        messageId: item.messageId,
+        clientMessageId: item.clientMessageId,
+        text: item.text,
+        status: item.status,
+        position: idx + 1,
+        createdAt: item.createdAt,
+      })),
+      steeringCapability: acp.steeringCapability,
     });
+  });
+
+  app.get("/api/messages/queue", requireAuth, (req, res) => {
+    const threadId =
+      typeof req.query.threadId === "string" && req.query.threadId.trim()
+        ? req.query.threadId.trim()
+        : "main";
+    const items = chatOrchestrator ? chatOrchestrator.listQueued(threadId) : [];
+    res.json({
+      threadId,
+      steeringCapability: acp.steeringCapability,
+      activeRun: chatOrchestrator ? chatOrchestrator.getActiveRun(threadId) : null,
+      items: items.map((item, idx) => ({
+        id: item.id,
+        threadId: item.threadId,
+        messageId: item.messageId,
+        clientMessageId: item.clientMessageId,
+        text: item.text,
+        status: item.status,
+        position: idx + 1,
+        createdAt: item.createdAt,
+      })),
+    });
+  });
+
+  app.post("/api/messages/queue/:id/prioritize", requireAuth, async (req, res) => {
+    if (!chatOrchestrator) {
+      res.status(503).json({ error: "Orchestrator not ready" });
+      return;
+    }
+    const result = await chatOrchestrator.prioritizeQueuedMessage(paramStr(req.params.id));
+    if (!result.ok) {
+      res.status(404).json({ error: result.error || "Queued message not found" });
+      return;
+    }
+    res.json({ ok: true, threadId: result.threadId });
+  });
+
+  app.delete("/api/messages/queue/:id", requireAuth, (req, res) => {
+    if (!chatOrchestrator) {
+      res.status(503).json({ error: "Orchestrator not ready" });
+      return;
+    }
+    const result = chatOrchestrator.cancelQueuedMessage(paramStr(req.params.id));
+    if (!result.ok) {
+      res.status(404).json({ error: "Queued message not found" });
+      return;
+    }
+    res.json({ ok: true, threadId: result.threadId });
   });
 
   app.delete("/api/messages", requireAuth, async (req, res) => {
@@ -1111,146 +1189,48 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       typeof req.query.threadId === "string" && req.query.threadId.trim()
         ? req.query.threadId.trim()
         : "main";
+    chatOrchestrator?.resetThread(threadId);
     await acp.resetSession(threadId);
     broadcast({ type: "thread:reset", threadId });
     broadcast({ type: "threads:updated", threads: db.listThreads() });
     res.json({ ok: true, threadId });
   });
 
+  chatOrchestrator = new ChatOrchestrator(db, acp, {
+    cdpTarget,
+    idleDebounceMs: opts.idleDebounceMs,
+    getActiveEngineId: () => activeEngineId,
+    hasPendingApproval: () => vault.listPendingApprovals().length > 0,
+    broadcast,
+    pushOptions,
+  });
+
   async function runChatTurn(
     text: string,
     images?: ImageAttachment[],
-    opts?: { displayText?: string; threadId?: string }
+    turnOpts?: { displayText?: string; threadId?: string; clientMessageId?: string | null }
   ): Promise<{
     userMessage: ReturnType<HubDatabase["addMessage"]>;
     assistantMessage: ReturnType<HubDatabase["addMessage"]>;
   }> {
-    const threadId = (opts?.threadId || "main").trim() || "main";
-    const turnStartedAt = Date.now();
-    const userMessage = db.addMessage({
-      threadId,
-      role: "user",
-      text: opts?.displayText || text,
+    const res = await chatOrchestrator!.acceptMessage({
+      text,
+      displayText: turnOpts?.displayText,
       images,
+      threadId: turnOpts?.threadId,
+      clientMessageId: turnOpts?.clientMessageId,
+      async: false,
     });
-    const runId = crypto.randomUUID();
-    broadcast({ type: "chat:start", runId, threadId, userMessage });
-    let firstTokenAt: number | null = null;
-
-    try {
-      const result = await acp.prompt(
-        { text, images, threadId },
-        {
-          onDelta: (delta) => {
-            if (firstTokenAt === null) firstTokenAt = Date.now();
-            broadcast({ type: "chat:delta", runId, threadId, delta });
-          },
-          onThought: (delta) => {
-            if (firstTokenAt === null) firstTokenAt = Date.now();
-            broadcast({ type: "chat:thought", runId, threadId, delta });
-          },
-          onTool: (tool: ToolEventRecord) => {
-            if (firstTokenAt === null) firstTokenAt = Date.now();
-            broadcast({ type: "chat:tool", runId, threadId, tool });
-          },
-        }
-      );
-
-      let browserUrl = result.browserUrl;
-      if (browserUrl === "live") {
-        try {
-          const r = await fetch(`${cdpTarget}/json/list`);
-          if (r.ok) {
-            const list = (await r.json()) as Array<{ type: string; url: string }>;
-            const page = list.find((t) => t.type === "page" && /^https?:/i.test(t.url));
-            if (page) browserUrl = page.url;
-          }
-        } catch {
-          // Keep "live"
-        }
-      }
-
-      const turnArtifacts = db.listArtifactsCreatedSince(threadId, turnStartedAt);
-      const turnRichBlocks = db.listRichBlocksCreatedSince(threadId, turnStartedAt);
-
-      const assistantMessage = db.addMessage({
-        threadId,
-        role: "assistant",
-        text: result.text || "(Aucune réponse texte)",
-        toolEvents: result.toolEvents,
-        artifacts: turnArtifacts,
-        richBlocks: turnRichBlocks,
-        browserUrl,
-        takeoverRequested: result.takeoverRequested,
-      });
-
-      broadcast({ type: "chat:done", runId, threadId, message: assistantMessage });
-      broadcast({ type: "threads:updated", threads: db.listThreads() });
-
-      if (result.takeoverRequested) {
-        void sendPushNotification(
-          db,
-          {
-            title: "Ruzu attend ton action",
-            body: assistantMessage.text,
-            type: "takeover",
-            channel: "sentinel",
-            deepLink: "ruzu://browser",
-            threadId,
-            data: {
-              type: "takeover",
-              channel: "sentinel",
-              deepLink: "ruzu://browser",
-              threadId,
-              browserUrl,
-            },
-          },
-          pushOptions
-        );
-      }
-
-      try {
-        const failedTools = result.toolEvents.filter((t) => t.status === "error" || t.status === "failed").length;
-        db.recordDiagnostic({
-          category: "turn",
-          level: failedTools > 0 ? "warn" : "info",
-          name: "acp_turn",
-          durationMs: Date.now() - turnStartedAt,
-          ttftMs: firstTokenAt !== null ? Math.max(0, firstTokenAt - turnStartedAt) : null,
-          threadId,
-          engineId: activeEngineId,
-          message: failedTools > 0 ? `${failedTools} tool(s) reported error` : "",
-          metadata: {
-            toolCount: result.toolEvents.length,
-            failedTools,
-            takeoverRequested: result.takeoverRequested,
-            stopReason: result.stopReason,
-          },
-        });
-      } catch {
-        // Non-fatal
-      }
-
-      return { userMessage, assistantMessage };
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      try {
-        db.recordDiagnostic({
-          category: "turn",
-          level: "error",
-          name: "acp_turn",
-          durationMs: Date.now() - turnStartedAt,
-          ttftMs: firstTokenAt !== null ? Math.max(0, firstTokenAt - turnStartedAt) : null,
-          threadId,
-          engineId: activeEngineId,
-          message: errorMsg,
-        });
-      } catch {
-        // Non-fatal
-      }
-      broadcast({ type: "chat:error", runId, threadId, error: errorMsg });
-      throw err;
-    }
+    return {
+      userMessage: res.userMessage,
+      assistantMessage:
+        res.assistantMessage ??
+        db.addMessage({
+          threadId: turnOpts?.threadId || "main",
+          role: "assistant",
+          text: "(Action annulée)",
+        }),
+    };
   }
 
   app.post("/api/messages", requireAuth, async (req, res) => {
@@ -1258,10 +1238,23 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       text?: string;
       images?: ImageAttachment[];
       threadId?: string;
+      clientMessageId?: string;
+      async?: boolean;
     };
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const images = Array.isArray(body.images) ? body.images : [];
     const threadId = typeof body.threadId === "string" && body.threadId.trim() ? body.threadId.trim() : "main";
+    const clientMessageId =
+      typeof body.clientMessageId === "string" && body.clientMessageId.trim()
+        ? body.clientMessageId.trim().slice(0, 128)
+        : null;
+    const preferHeader = String(req.headers.prefer || "").toLowerCase();
+    const isAsync =
+      body.async === true ||
+      req.query.async === "true" ||
+      req.query.async === "1" ||
+      preferHeader.includes("respond-async");
+
     if (!text && images.length === 0) {
       res.status(400).json({ error: "text or images required" });
       return;
@@ -1271,15 +1264,32 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     try {
-      const result = await runChatTurn(text || "(Image envoyée)", images, { threadId });
+      if (isAsync) {
+        const accepted = await chatOrchestrator!.acceptMessage({
+          text: text || "(Image envoyée)",
+          images,
+          threadId,
+          clientMessageId,
+          async: true,
+        });
+        res.status(202).json(accepted);
+        return;
+      }
+      const result = await runChatTurn(text || "(Image envoyée)", images, { threadId, clientMessageId });
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });
 
-  app.post("/api/cancel", requireAuth, async (_req, res) => {
-    await acp.cancel();
+  app.post("/api/cancel", requireAuth, async (req, res) => {
+    const body = (req.body || {}) as { threadId?: string };
+    const threadId = typeof body.threadId === "string" && body.threadId.trim() ? body.threadId.trim() : undefined;
+    if (chatOrchestrator) {
+      await chatOrchestrator.cancelRun(threadId);
+    } else {
+      await acp.cancel(threadId);
+    }
     res.json({ ok: true });
   });
 
@@ -3388,12 +3398,22 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         googleWatchTimer = null;
       }
       channels.stop();
+      chatOrchestrator?.close();
       vault.close();
       scheduler.stop();
       multiAcpRouter.closeAll();
       acp.close();
+      for (const client of clients) {
+        try {
+          client.terminate();
+        } catch {
+          // Ignore
+        }
+      }
+      clients.clear();
       wss.close();
       browserProxy.close();
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
     },

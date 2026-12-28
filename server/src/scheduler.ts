@@ -299,6 +299,7 @@ export class RoutineScheduler {
       const res = await this.acp.prompt({
         text: promptText,
         threadId,
+        priority: "background",
       });
 
       const durationMs = Math.max(0, Date.now() - runStartedAt);

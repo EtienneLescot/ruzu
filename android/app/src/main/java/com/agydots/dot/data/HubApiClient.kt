@@ -128,6 +128,38 @@ class HubApiClient {
         return executeJson(requestBuilder("/api/messages").post(body).build())
     }
 
+    suspend fun sendMessageAsync(
+        text: String,
+        images: List<ImageAttachment>,
+        threadId: String = "main",
+        clientMessageId: String? = null
+    ): AcceptMessageResponse {
+        val body = hubJson.encodeToString(
+            SendMessageRequest(
+                text = text,
+                images = images,
+                threadId = threadId.ifBlank { "main" },
+                clientMessageId = clientMessageId,
+                async = true
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(requestBuilder("/api/messages").post(body).build())
+    }
+
+    suspend fun prioritizeQueuedMessage(queueId: String) {
+        val encoded = encodeQueryComponent(queueId)
+        executeEmpty(
+            requestBuilder("/api/messages/queue/$encoded/prioritize")
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun cancelQueuedMessage(queueId: String) {
+        val encoded = encodeQueryComponent(queueId)
+        executeEmpty(requestBuilder("/api/messages/queue/$encoded").delete().build())
+    }
+
     // ---- Multi-Thread & Goals ----
 
     suspend fun getThreads(): List<ThreadRecord> {
@@ -157,8 +189,10 @@ class HubApiClient {
         return executeJson(requestBuilder("/api/threads/$encoded").delete().build())
     }
 
-    suspend fun cancelRun() {
-        executeEmpty(requestBuilder("/api/cancel").post("{}".toRequestBody(JSON_MEDIA_TYPE)).build())
+    suspend fun cancelRun(threadId: String = "main") {
+        val body = hubJson.encodeToString(TakeoverDoneRequest(threadId = threadId.ifBlank { "main" }))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        executeEmpty(requestBuilder("/api/cancel").post(body).build())
     }
 
     suspend fun notifyTakeoverDone(threadId: String = "main"): SendMessageResponse {

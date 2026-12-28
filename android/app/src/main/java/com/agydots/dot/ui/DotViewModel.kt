@@ -152,6 +152,8 @@ data class DotUiState(
     val pendingSharedText: String? = null,
     val pendingVoiceTrigger: Boolean = false,
     val isSending: Boolean = false,
+    val queuedMessages: List<QueuedMessageItem> = emptyList(),
+    val steeringCapability: String = "none",
     val isThreadsOpen: Boolean = false,
     val threadsOpenCreateGoal: Boolean = false,
     val isLiveBrowserOpen: Boolean = false,
@@ -267,13 +269,75 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun upsertMessageInList(list: List<ChatMessage>, incoming: ChatMessage): List<ChatMessage> {
+        val idxById = list.indexOfFirst { it.id == incoming.id }
+        if (idxById >= 0) {
+            return list.toMutableList().apply { set(idxById, incoming) }
+        }
+        val cid = incoming.clientMessageId
+        if (!cid.isNullOrBlank()) {
+            val idxByClient = list.indexOfFirst { it.clientMessageId == cid }
+            if (idxByClient >= 0) {
+                return list.toMutableList().apply { set(idxByClient, incoming) }
+            }
+        }
+        return list + incoming
+    }
+
     private fun handleWsEvent(event: WsEvent) {
         when (event) {
             is WsEvent.Ready -> {
                 _uiState.update { state ->
                     state.copy(
                         health = state.health?.copy(acpReady = event.acpReady)
-                            ?: HealthResponse(ok = true, acpReady = event.acpReady)
+                            ?: HealthResponse(ok = true, acpReady = event.acpReady),
+                        steeringCapability = event.steeringCapability
+                    )
+                }
+            }
+
+            is WsEvent.ChatUserMessage -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
+                _uiState.update { state ->
+                    val next = upsertMessageInList(state.messages, event.message)
+                    state.copy(
+                        messages = next,
+                        hasLoadedMessages = true,
+                        oldestLoadedMessageId = state.oldestLoadedMessageId ?: next.firstOrNull()?.id
+                    )
+                }
+                persistActiveMainCache()
+            }
+
+            is WsEvent.ChatDelivery -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
+                _uiState.update { state ->
+                    val next = state.messages.map { msg ->
+                        val matches = (event.messageId != null && msg.id == event.messageId) ||
+                            (!event.clientMessageId.isNullOrBlank() && msg.clientMessageId == event.clientMessageId)
+                        if (matches) msg.copy(deliveryStatus = event.delivery) else msg
+                    }
+                    state.copy(messages = next)
+                }
+            }
+
+            is WsEvent.ChatQueueUpdated -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
+                _uiState.update { state ->
+                    state.copy(queuedMessages = event.items)
+                }
+            }
+
+            is WsEvent.ChatCancelled -> {
+                if (event.threadId != _uiState.value.activeThreadId) return
+                _uiState.update {
+                    it.copy(
+                        streamingRunId = null,
+                        streamingText = "",
+                        streamingThought = "",
+                        streamingTools = emptyList(),
+                        streamingRichBlocks = emptyList(),
+                        isSending = false
                     )
                 }
             }
@@ -281,11 +345,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             is WsEvent.ChatStart -> {
                 if (event.threadId != _uiState.value.activeThreadId) return
                 _uiState.update { state ->
-                    val updatedMessages = if (
-                        event.userMessage != null &&
-                        state.messages.none { it.id == event.userMessage.id }
-                    ) {
-                        state.messages + event.userMessage
+                    val updatedMessages = if (event.userMessage != null) {
+                        upsertMessageInList(state.messages, event.userMessage)
                     } else {
                         state.messages
                     }
@@ -2055,11 +2116,19 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                 existingNextBefore = cur.oldestLoadedMessageId,
                                 page = page
                             )
+                            val activeRun = page.activeRun
                             cur.copy(
                                 messages = merged,
                                 hasLoadedMessages = true,
                                 hasMoreMessages = hasMore,
-                                oldestLoadedMessageId = nextBefore
+                                oldestLoadedMessageId = nextBefore,
+                                queuedMessages = page.queuedMessages,
+                                steeringCapability = page.steeringCapability,
+                                isSending = activeRun != null || cur.isSending,
+                                streamingRunId = activeRun?.runId ?: cur.streamingRunId,
+                                streamingText = if (activeRun != null && cur.streamingText.isEmpty()) activeRun.text else cur.streamingText,
+                                streamingThought = if (activeRun != null && cur.streamingThought.isEmpty()) activeRun.thought else cur.streamingThought,
+                                streamingTools = if (activeRun != null && cur.streamingTools.isEmpty()) activeRun.tools else cur.streamingTools
                             )
                         }
                         persistActiveMainCache()
@@ -2463,57 +2532,72 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val threadId = _uiState.value.activeThreadId
-        _uiState.update {
-            it.copy(
+        val displayText = text.ifEmpty { L10n.tr("(Image envoyée)", "(Image sent)") }
+        val clientMessageId = java.util.UUID.randomUUID().toString()
+        val wasAlreadySending = _uiState.value.isSending
+        val optimisticMsg = ChatMessage(
+            id = -(System.currentTimeMillis() * 1000L + (Math.random() * 999).toLong()),
+            threadId = threadId,
+            role = "user",
+            text = displayText,
+            images = images,
+            clientMessageId = clientMessageId,
+            deliveryStatus = "sending",
+            createdAt = System.currentTimeMillis()
+        )
+
+        _uiState.update { state ->
+            val nextMessages = upsertMessageInList(state.messages, optimisticMsg)
+            state.copy(
+                messages = nextMessages,
+                hasLoadedMessages = true,
                 isSending = true,
-                streamingRichBlocks = emptyList(),
+                streamingRichBlocks = if (wasAlreadySending) state.streamingRichBlocks else emptyList(),
                 pendingImages = emptyList(),
                 errorMessage = null
             )
         }
         viewModelScope.launch {
             runCatching {
-                apiClient.sendMessage(
-                    text.ifEmpty { L10n.tr("(Image envoyée)", "(Image sent)") },
-                    images,
-                    threadId = threadId
+                apiClient.sendMessageAsync(
+                    text = displayText,
+                    images = images,
+                    threadId = threadId,
+                    clientMessageId = clientMessageId
                 )
             }.onSuccess { resp ->
                 if (_uiState.value.activeThreadId == threadId) {
-                    val shouldAutoRead = _uiState.value.autoReadAloud &&
-                        resp.assistantMessage.text.isNotBlank() &&
-                        lastAutoReadMessageId != resp.assistantMessage.id
-                    if (shouldAutoRead) {
-                        lastAutoReadMessageId = resp.assistantMessage.id
+                    val normalizedDelivery = when (resp.delivery) {
+                        "started" -> resp.userMessage.deliveryStatus ?: "sent"
+                        else -> resp.delivery
                     }
+                    val persisted = resp.userMessage.copy(deliveryStatus = normalizedDelivery)
                     _uiState.update { state ->
-                        var next = state.messages
-                        if (next.none { it.id == resp.userMessage.id }) next = next + resp.userMessage
-                        if (next.none { it.id == resp.assistantMessage.id }) next = next + resp.assistantMessage
+                        val next = upsertMessageInList(state.messages, persisted)
+                        val cancelled = resp.delivery == "cancelled"
                         state.copy(
                             messages = next,
                             hasLoadedMessages = true,
                             oldestLoadedMessageId = state.oldestLoadedMessageId ?: next.firstOrNull()?.id,
-                            isSending = false,
-                            streamingRunId = null,
-                            streamingText = "",
-                            streamingThought = "",
-                            streamingTools = emptyList(),
-                            streamingRichBlocks = emptyList(),
-                            pendingAutoReadMessage = if (shouldAutoRead) resp.assistantMessage else state.pendingAutoReadMessage
+                            steeringCapability = resp.steeringCapability,
+                            isSending = if (cancelled) false else state.isSending,
+                            streamingRunId = if (cancelled) null else (resp.runId ?: state.streamingRunId),
+                            streamingText = if (cancelled) "" else state.streamingText,
+                            streamingThought = if (cancelled) "" else state.streamingThought,
+                            streamingTools = if (cancelled) emptyList() else state.streamingTools
                         )
                     }
                     persistActiveMainCache()
                 }
-                refreshBrowserTabs()
-                refreshConnections()
-                refreshThreads()
-                refreshArtifacts()
             }.onFailure { err ->
                 reportClientError("send_message", err.message ?: "sendMessage failed")
-                _uiState.update {
-                    it.copy(
-                        isSending = false,
+                _uiState.update { state ->
+                    val marked = state.messages.map { m ->
+                        if (m.clientMessageId == clientMessageId) m.copy(deliveryStatus = "cancelled") else m
+                    }
+                    state.copy(
+                        messages = marked,
+                        isSending = if (wasAlreadySending) state.isSending else false,
                         errorMessage = err.message
                             ?: L10n.tr("Impossible d'envoyer le message", "Unable to send message")
                     )
@@ -2522,9 +2606,26 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cancelCurrentRun() {
+    fun prioritizeQueuedMessage(queueId: String) {
+        if (queueId.isBlank()) return
         viewModelScope.launch {
-            runCatching { apiClient.cancelRun() }
+            runCatching { apiClient.prioritizeQueuedMessage(queueId) }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun cancelQueuedMessage(queueId: String) {
+        if (queueId.isBlank()) return
+        viewModelScope.launch {
+            runCatching { apiClient.cancelQueuedMessage(queueId) }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun cancelCurrentRun() {
+        val threadId = _uiState.value.activeThreadId
+        viewModelScope.launch {
+            runCatching { apiClient.cancelRun(threadId) }
                 .onSuccess {
                     _uiState.update {
                         it.copy(

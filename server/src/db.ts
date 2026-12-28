@@ -35,6 +35,19 @@ export interface ToolEventRecord {
   summary?: string;
 }
 
+export type MessageDeliveryStatus = "sent" | "steered" | "queued" | "held_approval" | "cancelled";
+
+export interface QueuedMessageRecord {
+  id: string;
+  threadId: string;
+  messageId: number;
+  clientMessageId: string | null;
+  text: string;
+  images: ImageAttachment[];
+  status: "queued" | "held_approval" | "dispatched" | "cancelled";
+  createdAt: number;
+}
+
 export interface ChatMessage {
   id: number;
   thread_id: string;
@@ -46,6 +59,8 @@ export interface ChatMessage {
   rich_blocks?: RichBlock[];
   browser_url: string | null;
   takeover_requested: boolean;
+  client_message_id?: string | null;
+  delivery_status?: MessageDeliveryStatus | null;
   created_at: number;
 }
 
@@ -521,10 +536,25 @@ export class HubDatabase {
         artifacts_json TEXT,
         browser_url TEXT,
         takeover_requested INTEGER NOT NULL DEFAULT 0,
+        client_message_id TEXT,
+        delivery_status TEXT,
         created_at INTEGER NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, id);
+
+      CREATE TABLE IF NOT EXISTS queued_messages (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        client_message_id TEXT,
+        text TEXT NOT NULL,
+        images_json TEXT,
+        status TEXT NOT NULL DEFAULT 'queued',
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_queued_messages_thread ON queued_messages(thread_id, status, created_at);
 
       CREATE TABLE IF NOT EXISTS routines (
         id TEXT PRIMARY KEY,
@@ -737,6 +767,13 @@ export class HubDatabase {
     this.ensureColumn("routines", "thread_id", "TEXT NOT NULL DEFAULT 'main'");
     this.ensureColumn("messages", "artifacts_json", "TEXT");
     this.ensureColumn("messages", "rich_blocks_json", "TEXT");
+    this.ensureColumn("messages", "client_message_id", "TEXT");
+    this.ensureColumn("messages", "delivery_status", "TEXT");
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id
+      ON messages(thread_id, client_message_id)
+      WHERE client_message_id IS NOT NULL;
+    `);
     this.ensureColumn("push_tokens", "device_id", "TEXT");
     this.ensureColumn("push_tokens", "push_e2e_key", "TEXT");
     this.ensureColumn("memories", "pinned", "INTEGER NOT NULL DEFAULT 0");
@@ -905,6 +942,8 @@ export class HubDatabase {
     richBlocks?: RichBlock[];
     browserUrl?: string | null;
     takeoverRequested?: boolean;
+    clientMessageId?: string | null;
+    deliveryStatus?: MessageDeliveryStatus | null;
   }): ChatMessage {
     const threadId = (input.threadId || "main").trim() || "main";
     const now = Date.now();
@@ -913,6 +952,15 @@ export class HubDatabase {
     const artifacts = input.artifacts ?? [];
     const richBlocks = input.richBlocks ?? [];
     const takeover = input.takeoverRequested ? 1 : 0;
+    const clientMessageId = input.clientMessageId?.trim() ? input.clientMessageId.trim().slice(0, 128) : null;
+    const deliveryStatus = input.deliveryStatus ?? null;
+
+    if (clientMessageId) {
+      const existing = this.findMessageByClientId(threadId, clientMessageId);
+      if (existing) {
+        return existing;
+      }
+    }
 
     // Keep thread row fresh
     this.db
@@ -921,8 +969,8 @@ export class HubDatabase {
 
     const info = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, client_message_id, delivery_status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         threadId,
@@ -934,6 +982,8 @@ export class HubDatabase {
         richBlocks.length ? JSON.stringify(richBlocks) : null,
         input.browserUrl ?? null,
         takeover,
+        clientMessageId,
+        deliveryStatus,
         now
       );
 
@@ -951,8 +1001,194 @@ export class HubDatabase {
       ...(richBlocks.length ? { rich_blocks: richBlocks } : {}),
       browser_url: input.browserUrl ?? null,
       takeover_requested: Boolean(takeover),
+      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+      ...(deliveryStatus ? { delivery_status: deliveryStatus } : {}),
       created_at: now,
     };
+  }
+
+  private mapMessageRow(r: {
+    id: number;
+    thread_id: string;
+    role: "user" | "assistant" | "routine";
+    text: string;
+    images_json: string | null;
+    tool_events_json: string | null;
+    artifacts_json: string | null;
+    rich_blocks_json: string | null;
+    browser_url: string | null;
+    takeover_requested: number;
+    client_message_id?: string | null;
+    delivery_status?: string | null;
+    created_at: number;
+  }): ChatMessage {
+    const parsedArtifacts = r.artifacts_json
+      ? (JSON.parse(r.artifacts_json) as ArtifactRecord[])
+      : [];
+    const parsedRichBlocks = r.rich_blocks_json
+      ? (JSON.parse(r.rich_blocks_json) as RichBlock[])
+      : [];
+    return {
+      id: r.id,
+      thread_id: r.thread_id,
+      role: r.role,
+      text: r.text,
+      images: r.images_json ? (JSON.parse(r.images_json) as ImageAttachment[]) : [],
+      tool_events: r.tool_events_json ? (JSON.parse(r.tool_events_json) as ToolEventRecord[]) : [],
+      ...(parsedArtifacts.length ? { artifacts: parsedArtifacts } : {}),
+      ...(parsedRichBlocks.length ? { rich_blocks: parsedRichBlocks } : {}),
+      browser_url: r.browser_url,
+      takeover_requested: Boolean(r.takeover_requested),
+      ...(r.client_message_id ? { client_message_id: r.client_message_id } : {}),
+      ...(r.delivery_status ? { delivery_status: r.delivery_status as MessageDeliveryStatus } : {}),
+      created_at: r.created_at,
+    };
+  }
+
+  findMessageByClientId(threadId: string, clientMessageId: string): ChatMessage | null {
+    const cleanId = (clientMessageId || "").trim();
+    if (!cleanId) return null;
+    const tid = (threadId || "main").trim() || "main";
+    const row = this.db
+      .prepare(
+        `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, client_message_id, delivery_status, created_at
+         FROM messages WHERE thread_id = ? AND client_message_id = ? LIMIT 1`
+      )
+      .get(tid, cleanId) as Parameters<HubDatabase["mapMessageRow"]>[0] | undefined;
+    return row ? this.mapMessageRow(row) : null;
+  }
+
+  getMessageById(id: number): ChatMessage | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, client_message_id, delivery_status, created_at
+         FROM messages WHERE id = ? LIMIT 1`
+      )
+      .get(id) as Parameters<HubDatabase["mapMessageRow"]>[0] | undefined;
+    return row ? this.mapMessageRow(row) : null;
+  }
+
+  updateMessageDeliveryStatus(id: number, status: MessageDeliveryStatus | null): void {
+    this.db.prepare("UPDATE messages SET delivery_status = ? WHERE id = ?").run(status, id);
+  }
+
+  enqueueMessage(input: {
+    id?: string;
+    threadId?: string;
+    messageId: number;
+    clientMessageId?: string | null;
+    text: string;
+    images?: ImageAttachment[];
+    status?: "queued" | "held_approval";
+  }): QueuedMessageRecord {
+    const id = input.id || crypto.randomUUID();
+    const threadId = (input.threadId || "main").trim() || "main";
+    const status = input.status || "queued";
+    const images = input.images ?? [];
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO queued_messages (id, thread_id, message_id, client_message_id, text, images_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        threadId,
+        input.messageId,
+        input.clientMessageId ?? null,
+        input.text,
+        images.length ? JSON.stringify(images) : null,
+        status,
+        now
+      );
+    return {
+      id,
+      threadId,
+      messageId: input.messageId,
+      clientMessageId: input.clientMessageId ?? null,
+      text: input.text,
+      images,
+      status,
+      createdAt: now,
+    };
+  }
+
+  private mapQueuedRow(r: {
+    id: string;
+    thread_id: string;
+    message_id: number;
+    client_message_id: string | null;
+    text: string;
+    images_json: string | null;
+    status: string;
+    created_at: number;
+  }): QueuedMessageRecord {
+    return {
+      id: r.id,
+      threadId: r.thread_id,
+      messageId: r.message_id,
+      clientMessageId: r.client_message_id,
+      text: r.text,
+      images: r.images_json ? (JSON.parse(r.images_json) as ImageAttachment[]) : [],
+      status: r.status as QueuedMessageRecord["status"],
+      createdAt: r.created_at,
+    };
+  }
+
+  listQueuedMessages(threadId = "main"): QueuedMessageRecord[] {
+    const tid = (threadId || "main").trim() || "main";
+    const rows = this.db
+      .prepare(
+        `SELECT id, thread_id, message_id, client_message_id, text, images_json, status, created_at
+         FROM queued_messages
+         WHERE thread_id = ? AND status IN ('queued', 'held_approval')
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all(tid) as Parameters<HubDatabase["mapQueuedRow"]>[0][];
+    return rows.map((r) => this.mapQueuedRow(r));
+  }
+
+  getQueuedMessage(id: string): QueuedMessageRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, thread_id, message_id, client_message_id, text, images_json, status, created_at
+         FROM queued_messages WHERE id = ? LIMIT 1`
+      )
+      .get(id) as Parameters<HubDatabase["mapQueuedRow"]>[0] | undefined;
+    return row ? this.mapQueuedRow(row) : null;
+  }
+
+  updateQueuedMessageStatus(id: string, status: QueuedMessageRecord["status"]): void {
+    this.db.prepare("UPDATE queued_messages SET status = ? WHERE id = ?").run(status, id);
+  }
+
+  markQueuedMessagesDispatched(ids: string[]): void {
+    const stmt = this.db.prepare("UPDATE queued_messages SET status = 'dispatched' WHERE id = ?");
+    for (const id of ids) {
+      stmt.run(id);
+    }
+  }
+
+  cancelQueuedMessage(id: string): QueuedMessageRecord | null {
+    const existing = this.getQueuedMessage(id);
+    if (!existing || (existing.status !== "queued" && existing.status !== "held_approval")) {
+      return null;
+    }
+    this.db.prepare("UPDATE queued_messages SET status = 'cancelled' WHERE id = ?").run(id);
+    this.updateMessageDeliveryStatus(existing.messageId, "cancelled");
+    return { ...existing, status: "cancelled" };
+  }
+
+  clearQueuedMessages(threadId = "main"): number {
+    const tid = (threadId || "main").trim() || "main";
+    const pending = this.listQueuedMessages(tid);
+    for (const item of pending) {
+      this.updateMessageDeliveryStatus(item.messageId, "cancelled");
+    }
+    this.db
+      .prepare("UPDATE queued_messages SET status = 'cancelled' WHERE thread_id = ? AND status IN ('queued', 'held_approval')")
+      .run(tid);
+    return pending.length;
   }
 
   listMessagesPage(
@@ -966,31 +1202,19 @@ export class HubDatabase {
         : null;
     const queryLimit = safeLimit + 1;
 
-    type MessageRow = {
-      id: number;
-      thread_id: string;
-      role: "user" | "assistant" | "routine";
-      text: string;
-      images_json: string | null;
-      tool_events_json: string | null;
-      artifacts_json: string | null;
-      rich_blocks_json: string | null;
-      browser_url: string | null;
-      takeover_requested: number;
-      created_at: number;
-    };
+    type MessageRow = Parameters<HubDatabase["mapMessageRow"]>[0];
 
     const rows = (
       beforeId !== null
         ? this.db
             .prepare(
-              `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at
+              `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, client_message_id, delivery_status, created_at
                FROM messages WHERE thread_id = ? AND id < ? ORDER BY id DESC LIMIT ?`
             )
             .all(threadId, beforeId, queryLimit)
         : this.db
             .prepare(
-              `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, created_at
+              `SELECT id, thread_id, role, text, images_json, tool_events_json, artifacts_json, rich_blocks_json, browser_url, takeover_requested, client_message_id, delivery_status, created_at
                FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?`
             )
             .all(threadId, queryLimit)
@@ -998,27 +1222,7 @@ export class HubDatabase {
 
     const hasMore = rows.length > safeLimit;
     const sliced = hasMore ? rows.slice(0, safeLimit) : rows;
-    const messages = sliced.reverse().map((r) => {
-      const parsedArtifacts = r.artifacts_json
-        ? (JSON.parse(r.artifacts_json) as ArtifactRecord[])
-        : [];
-      const parsedRichBlocks = r.rich_blocks_json
-        ? (JSON.parse(r.rich_blocks_json) as RichBlock[])
-        : [];
-      return {
-        id: r.id,
-        thread_id: r.thread_id,
-        role: r.role,
-        text: r.text,
-        images: r.images_json ? (JSON.parse(r.images_json) as ImageAttachment[]) : [],
-        tool_events: r.tool_events_json ? (JSON.parse(r.tool_events_json) as ToolEventRecord[]) : [],
-        ...(parsedArtifacts.length ? { artifacts: parsedArtifacts } : {}),
-        ...(parsedRichBlocks.length ? { rich_blocks: parsedRichBlocks } : {}),
-        browser_url: r.browser_url,
-        takeover_requested: Boolean(r.takeover_requested),
-        created_at: r.created_at,
-      };
-    });
+    const messages = sliced.reverse().map((r) => this.mapMessageRow(r));
 
     return {
       messages,
@@ -1074,6 +1278,7 @@ export class HubDatabase {
 
   clearThread(threadId = "main"): void {
     this.deleteThreadMessagesFts(threadId);
+    this.db.prepare("DELETE FROM queued_messages WHERE thread_id = ?").run(threadId);
     this.db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(threadId);
     this.db.prepare("UPDATE threads SET updated_at = ? WHERE id = ?").run(Date.now(), threadId);
@@ -1258,6 +1463,7 @@ export class HubDatabase {
       return { deleted: false, resetMain: true };
     }
     this.deleteThreadMessagesFts(id);
+    this.db.prepare("DELETE FROM queued_messages WHERE thread_id = ?").run(id);
     this.db.prepare("DELETE FROM messages WHERE thread_id = ?").run(id);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
     const res = this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);

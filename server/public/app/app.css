@@ -2944,3 +2944,58 @@ html[data-theme="paper"] .toast.err { color: #b91c1c; }
     justify-content: space-between;
   }
 }
+
+/* Continuous messaging delivery badges & 1-tap Prioritize */
+.msg-delivery-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.msg-delivery-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+}
+.msg-delivery-pill.positive {
+  background: var(--positive-soft);
+  border-color: var(--positive-border);
+  color: var(--positive);
+}
+.msg-delivery-pill.accent {
+  background: var(--accent-soft, rgba(212, 165, 116, 0.14));
+  border-color: var(--accent-border, rgba(212, 165, 116, 0.35));
+  color: var(--accent);
+}
+.msg-delivery-pill.muted {
+  opacity: 0.7;
+}
+.msg-delivery-action {
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.msg-delivery-action:hover {
+  background: var(--elevated-hover);
+  border-color: var(--accent);
+}
+.msg-delivery-action.muted {
+  color: var(--ink-muted);
+  padding: 2px 6px;
+}

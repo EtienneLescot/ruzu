@@ -169,6 +169,8 @@ fun ThreadScreen(
     onDraftChange: (String) -> Unit,
     onSend: (String) -> Unit,
     onCancelRun: () -> Unit,
+    onPrioritizeQueued: (String) -> Unit = {},
+    onCancelQueued: (String) -> Unit = {},
     onPickImage: () -> Unit,
     onVoiceInput: () -> Unit,
     onToggleAutoRead: () -> Unit = {},
@@ -487,7 +489,16 @@ fun ThreadScreen(
                                         Spacer(Modifier.height(14.dp))
                                     }
                                     if (msg.role == "user") {
-                                        UserMessageBubble(msg)
+                                        val queueEntry = state.queuedMessages.firstOrNull { q ->
+                                            q.messageId == msg.id ||
+                                                (!msg.clientMessageId.isNullOrBlank() && q.clientMessageId == msg.clientMessageId)
+                                        }
+                                        UserMessageBubble(
+                                            msg = msg,
+                                            queueEntry = queueEntry,
+                                            onPrioritizeQueued = onPrioritizeQueued,
+                                            onCancelQueued = onCancelQueued
+                                        )
                                     } else {
                                         AssistantMessageCard(
                                             msg = msg,
@@ -681,7 +692,13 @@ private fun EmptyStateWelcome(
 }
 
 @Composable
-private fun UserMessageBubble(msg: ChatMessage) {
+private fun UserMessageBubble(
+    msg: ChatMessage,
+    queueEntry: com.agydots.dot.data.QueuedMessageItem? = null,
+    onPrioritizeQueued: (String) -> Unit = {},
+    onCancelQueued: (String) -> Unit = {}
+) {
+    val delivery = queueEntry?.status ?: msg.deliveryStatus
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End
@@ -707,6 +724,57 @@ private fun UserMessageBubble(msg: ChatMessage) {
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                     color = DotText
                 )
+            }
+        }
+        if (delivery in setOf("sending", "steered", "queued", "held_approval", "cancelled")) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val (label, pillColor) = when (delivery) {
+                    "sending" -> tr("Envoi…", "Sending…") to DotTextMuted
+                    "steered" -> tr("⚡ Transmis en direct", "⚡ Sent live") to DotEmerald
+                    "queued" -> tr("En file · au tour suivant", "Queued · next turn") to RuzuTextHi
+                    "held_approval" -> tr("En attente de ta validation Sentinel", "Waiting for Sentinel approval") to DotTextMuted
+                    "cancelled" -> tr("Annulé", "Cancelled") to DotTextMuted
+                    else -> "" to DotTextMuted
+                }
+                if (label.isNotEmpty()) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = pillColor
+                    )
+                }
+                if (delivery == "queued" && queueEntry != null) {
+                    Surface(
+                        onClick = { onPrioritizeQueued(queueEntry.id) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = DotSurfaceVariant,
+                        border = BorderStroke(1.dp, DotBorder)
+                    ) {
+                        Text(
+                            text = tr("Prioriser", "Prioritize"),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RuzuTextHi
+                        )
+                    }
+                    Surface(
+                        onClick = { onCancelQueued(queueEntry.id) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, DotBorder)
+                    ) {
+                        Text(
+                            text = "×",
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextMuted
+                        )
+                    }
+                }
             }
         }
     }
@@ -1695,7 +1763,7 @@ private fun ComposerBar(
                         ),
                         keyboardActions = KeyboardActions(
                             onSend = {
-                                if (!isSending && (draftText.isNotBlank() || pendingImages.isNotEmpty())) {
+                                if (draftText.isNotBlank() || pendingImages.isNotEmpty()) {
                                     onSend()
                                 }
                             }
@@ -1722,19 +1790,21 @@ private fun ComposerBar(
                     )
                 }
 
+                val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
                 if (isSending) {
                     FilledIconButton(
                         onClick = onCancelRun,
-                        modifier = Modifier.size(38.dp),
+                        modifier = Modifier.size(36.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = DotError,
-                            contentColor = Color.White
+                            containerColor = DotError.copy(alpha = if (canSend) 0.18f else 1f),
+                            contentColor = if (canSend) DotError else Color.White
                         )
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = tr("Arrêter", "Stop"), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Stop, contentDescription = tr("Arrêter", "Stop"), modifier = Modifier.size(17.dp))
                     }
-                } else {
-                    val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
+                }
+                if (!isSending || canSend) {
+                    if (isSending) Spacer(Modifier.width(4.dp))
                     FilledIconButton(
                         onClick = onSend,
                         enabled = canSend,

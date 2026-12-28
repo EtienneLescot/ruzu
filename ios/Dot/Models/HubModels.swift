@@ -240,6 +240,8 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     public let toolEvents: [ToolEventRecord]
     public let browserUrl: String?
     public let takeoverRequested: Bool
+    public let clientMessageId: String?
+    public var deliveryStatus: String?
     public let createdAt: Int64
     public let artifacts: [ArtifactRecord]?
 
@@ -252,6 +254,8 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         case toolEvents = "tool_events"
         case browserUrl = "browser_url"
         case takeoverRequested = "takeover_requested"
+        case clientMessageId = "client_message_id"
+        case deliveryStatus = "delivery_status"
         case createdAt = "created_at"
         case artifacts
     }
@@ -265,6 +269,8 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         toolEvents: [ToolEventRecord] = [],
         browserUrl: String? = nil,
         takeoverRequested: Bool = false,
+        clientMessageId: String? = nil,
+        deliveryStatus: String? = nil,
         createdAt: Int64,
         artifacts: [ArtifactRecord]? = nil
     ) {
@@ -276,6 +282,8 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         self.toolEvents = toolEvents
         self.browserUrl = browserUrl
         self.takeoverRequested = takeoverRequested
+        self.clientMessageId = clientMessageId
+        self.deliveryStatus = deliveryStatus
         self.createdAt = createdAt
         self.artifacts = artifacts
     }
@@ -290,8 +298,66 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         self.toolEvents = try c.decodeIfPresent([ToolEventRecord].self, forKey: .toolEvents) ?? []
         self.browserUrl = try c.decodeIfPresent(String.self, forKey: .browserUrl)
         self.takeoverRequested = try c.decodeIfPresent(Bool.self, forKey: .takeoverRequested) ?? false
+        self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
+        self.deliveryStatus = try c.decodeIfPresent(String.self, forKey: .deliveryStatus)
         self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
         self.artifacts = try c.decodeIfPresent([ArtifactRecord].self, forKey: .artifacts)
+    }
+}
+
+public struct ActiveRunSnapshot: Codable, Equatable, Sendable {
+    public let runId: String
+    public let threadId: String
+    public let startedAt: Int64
+    public let text: String
+    public let thought: String
+    public let tools: [ToolEventRecord]
+
+    public init(
+        runId: String = "",
+        threadId: String = "main",
+        startedAt: Int64 = 0,
+        text: String = "",
+        thought: String = "",
+        tools: [ToolEventRecord] = []
+    ) {
+        self.runId = runId
+        self.threadId = threadId
+        self.startedAt = startedAt
+        self.text = text
+        self.thought = thought
+        self.tools = tools
+    }
+}
+
+public struct QueuedMessageItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let threadId: String
+    public let messageId: Int64
+    public let clientMessageId: String?
+    public let text: String
+    public let status: String
+    public let position: Int
+    public let createdAt: Int64
+
+    public init(
+        id: String,
+        threadId: String = "main",
+        messageId: Int64 = 0,
+        clientMessageId: String? = nil,
+        text: String = "",
+        status: String = "queued",
+        position: Int = 1,
+        createdAt: Int64 = 0
+    ) {
+        self.id = id
+        self.threadId = threadId
+        self.messageId = messageId
+        self.clientMessageId = clientMessageId
+        self.text = text
+        self.status = status
+        self.position = position
+        self.createdAt = createdAt
     }
 }
 
@@ -300,17 +366,26 @@ public struct MessagesResponse: Codable, Sendable {
     public let threadId: String?
     public let hasMore: Bool?
     public let nextBeforeId: Int64?
+    public let activeRun: ActiveRunSnapshot?
+    public let queuedMessages: [QueuedMessageItem]?
+    public let steeringCapability: String?
 
     public init(
         messages: [ChatMessage],
         threadId: String? = nil,
         hasMore: Bool? = nil,
-        nextBeforeId: Int64? = nil
+        nextBeforeId: Int64? = nil,
+        activeRun: ActiveRunSnapshot? = nil,
+        queuedMessages: [QueuedMessageItem]? = nil,
+        steeringCapability: String? = nil
     ) {
         self.messages = messages
         self.threadId = threadId
         self.hasMore = hasMore
         self.nextBeforeId = nextBeforeId
+        self.activeRun = activeRun
+        self.queuedMessages = queuedMessages
+        self.steeringCapability = steeringCapability
     }
 }
 
@@ -318,12 +393,34 @@ public struct SendMessageRequest: Codable, Sendable {
     public let text: String
     public let images: [ImageAttachment]
     public let threadId: String?
+    public let clientMessageId: String?
+    public let async: Bool?
 
-    public init(text: String, images: [ImageAttachment], threadId: String? = nil) {
+    public init(
+        text: String,
+        images: [ImageAttachment],
+        threadId: String? = nil,
+        clientMessageId: String? = nil,
+        async: Bool? = nil
+    ) {
         self.text = text
         self.images = images
         self.threadId = threadId
+        self.clientMessageId = clientMessageId
+        self.async = async
     }
+}
+
+public struct AcceptMessageResponse: Codable, Sendable {
+    public let accepted: Bool?
+    public let delivery: String
+    public let runId: String?
+    public let userMessage: ChatMessage
+    public let assistantMessage: ChatMessage?
+    public let queueId: String?
+    public let queuePosition: Int?
+    public let steeringCapability: String?
+    public let deduplicated: Bool?
 }
 
 public struct SendMessageResponse: Codable, Sendable {
@@ -1831,7 +1928,11 @@ public enum BrowserScreenshotOutcome: Equatable, Sendable {
 }
 
 public enum WsEvent: Equatable, Sendable {
-    case ready(acpReady: Bool)
+    case ready(acpReady: Bool, steeringCapability: String)
+    case chatUserMessage(threadId: String, message: ChatMessage)
+    case chatDelivery(threadId: String, messageId: Int64?, clientMessageId: String?, delivery: String)
+    case chatQueueUpdated(threadId: String, items: [QueuedMessageItem])
+    case chatCancelled(runId: String, threadId: String)
     case chatStart(runId: String, threadId: String, userMessage: ChatMessage?)
     case chatDelta(runId: String, threadId: String, delta: String)
     case chatThought(runId: String, threadId: String, delta: String)
@@ -1880,7 +1981,36 @@ public enum WsEvent: Equatable, Sendable {
 
         switch type {
         case "ready":
-            return .ready(acpReady: (dict["acpReady"] as? Bool) ?? false)
+            return .ready(
+                acpReady: (dict["acpReady"] as? Bool) ?? false,
+                steeringCapability: (dict["steeringCapability"] as? String) ?? "none"
+            )
+        case "chat:user_message":
+            guard let message = decodeField("message", as: ChatMessage.self) else { return .unknown(type) }
+            let tid = (dict["threadId"] as? String)
+                ?? (dict["thread_id"] as? String)
+                ?? message.threadId
+            return .chatUserMessage(threadId: tid, message: message)
+        case "chat:delivery":
+            let msgId: Int64? = {
+                if let n = dict["messageId"] as? NSNumber { return n.int64Value }
+                if let s = dict["messageId"] as? String { return Int64(s) }
+                return nil
+            }()
+            return .chatDelivery(
+                threadId: eventThreadId,
+                messageId: msgId,
+                clientMessageId: dict["clientMessageId"] as? String,
+                delivery: (dict["delivery"] as? String) ?? "sent"
+            )
+        case "chat:queue_updated":
+            let items = decodeField("items", as: [QueuedMessageItem].self) ?? []
+            return .chatQueueUpdated(threadId: eventThreadId, items: items)
+        case "chat:cancelled":
+            return .chatCancelled(
+                runId: (dict["runId"] as? String) ?? "",
+                threadId: eventThreadId
+            )
         case "chat:start":
             let userMsg = decodeField("userMessage", as: ChatMessage.self)
             let tid = (dict["threadId"] as? String)

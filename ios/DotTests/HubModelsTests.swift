@@ -22,7 +22,32 @@ final class HubModelsTests: XCTestCase {
     }
 
     func testParsesWsEvents() {
-        XCTAssertEqual(WsEvent.parse(from: #"{"type":"ready","acpReady":true}"#), .ready(acpReady: true))
+        XCTAssertEqual(
+            WsEvent.parse(from: #"{"type":"ready","acpReady":true}"#),
+            .ready(acpReady: true, steeringCapability: "none")
+        )
+        XCTAssertEqual(
+            WsEvent.parse(from: #"{"type":"ready","acpReady":true,"steeringCapability":"meta_steering"}"#),
+            .ready(acpReady: true, steeringCapability: "meta_steering")
+        )
+        XCTAssertEqual(
+            WsEvent.parse(from: #"{"type":"chat:delivery","threadId":"main","messageId":42,"clientMessageId":"cid-1","delivery":"steered"}"#),
+            .chatDelivery(threadId: "main", messageId: 42, clientMessageId: "cid-1", delivery: "steered")
+        )
+        XCTAssertEqual(
+            WsEvent.parse(from: #"{"type":"chat:cancelled","runId":"r9","threadId":"main"}"#),
+            .chatCancelled(runId: "r9", threadId: "main")
+        )
+        if case let .chatQueueUpdated(threadId, items) = WsEvent.parse(
+            from: #"{"type":"chat:queue_updated","threadId":"main","items":[{"id":"q1","threadId":"main","messageId":7,"text":"Plus tard","status":"queued","position":1,"createdAt":100}]}"#
+        ) {
+            XCTAssertEqual(threadId, "main")
+            XCTAssertEqual(items.count, 1)
+            XCTAssertEqual(items[0].id, "q1")
+            XCTAssertEqual(items[0].status, "queued")
+        } else {
+            XCTFail("Expected .chatQueueUpdated")
+        }
         XCTAssertEqual(
             WsEvent.parse(from: #"{"type":"chat:delta","runId":"r1","delta":"Salut"}"#),
             .chatDelta(runId: "r1", threadId: "main", delta: "Salut")

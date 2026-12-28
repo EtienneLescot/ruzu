@@ -283,6 +283,8 @@ class MainActivity : FragmentActivity() {
                             viewModel.sendMessage(text)
                         },
                         onCancelRun = viewModel::cancelCurrentRun,
+                        onPrioritizeQueued = viewModel::prioritizeQueuedMessage,
+                        onCancelQueued = viewModel::cancelQueuedMessage,
                         onPickImage = {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

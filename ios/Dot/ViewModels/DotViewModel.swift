@@ -65,6 +65,8 @@ public final class DotViewModel {
     public var lastWebhookInboundPath: String?
     public var isDownloadingArtifactId: String?
     public var isSending = false
+    public var queuedMessages: [QueuedMessageItem] = []
+    public var steeringCapability: String = "none"
     public var isLiveBrowserOpen = false
     public var isGoogleSignInFlow = false
     public var isThreadsOpen = false
@@ -2248,6 +2250,20 @@ public final class DotViewModel {
     }
 
     private func mergeRecentMessagesPage(_ page: MessagesResponse) {
+        if let cap = page.steeringCapability, !cap.isEmpty {
+            steeringCapability = cap
+        }
+        if let queued = page.queuedMessages {
+            queuedMessages = queued
+        }
+        if let active = page.activeRun, !active.runId.isEmpty {
+            isSending = true
+            streamingRunId = active.runId
+            if streamingText.isEmpty { streamingText = active.text }
+            if streamingThought.isEmpty { streamingThought = active.thought }
+            if streamingTools.isEmpty { streamingTools = active.tools }
+        }
+
         let incoming = page.messages
         if incoming.isEmpty {
             messages = []
@@ -2366,27 +2382,74 @@ public final class DotViewModel {
         }
 
         let targetThreadId = activeThreadId
+        let displayText = text.isEmpty ? tr("(Image envoyée)", "(Image sent)") : text
+        let clientMessageId = UUID().uuidString
+        let wasAlreadySending = isSending
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let optimistic = ChatMessage(
+            id: -(nowMs * 1000 + Int64.random(in: 1 ... 999)),
+            threadId: targetThreadId,
+            role: "user",
+            text: displayText,
+            images: images,
+            clientMessageId: clientMessageId,
+            deliveryStatus: "sending",
+            createdAt: nowMs
+        )
+
         pendingImages = []
+        appendUnique(optimistic)
         isSending = true
         errorMessage = nil
 
         do {
-            let resp = try await client.sendMessage(
-                text: text.isEmpty ? tr("(Image envoyée)", "(Image sent)") : text,
+            let resp = try await client.sendMessageAsync(
+                text: displayText,
                 images: images,
-                threadId: targetThreadId
+                threadId: targetThreadId,
+                clientMessageId: clientMessageId
             )
-            if activeThreadId == targetThreadId {
-                appendUnique(resp.userMessage)
-                appendUnique(resp.assistantMessage)
-                lastSpokenTriggerMessage = resp.assistantMessage
+            if let cap = resp.steeringCapability, !cap.isEmpty {
+                steeringCapability = cap
             }
-            isSending = false
-            resetStreaming()
-            await refreshBrowserTabs()
-            await refreshThreads()
+            if activeThreadId == targetThreadId {
+                var persisted = resp.userMessage
+                persisted.deliveryStatus = resp.delivery == "started"
+                    ? (resp.userMessage.deliveryStatus ?? "sent")
+                    : resp.delivery
+                appendUnique(persisted)
+                if resp.delivery == "cancelled" {
+                    isSending = false
+                    resetStreaming()
+                } else if let rid = resp.runId, !rid.isEmpty, streamingRunId == nil {
+                    streamingRunId = rid
+                }
+            }
         } catch {
-            isSending = false
+            if let idx = messages.firstIndex(where: { $0.clientMessageId == clientMessageId }) {
+                messages[idx].deliveryStatus = "cancelled"
+            }
+            if !wasAlreadySending {
+                isSending = false
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func prioritizeQueuedMessage(_ queueId: String) async {
+        guard !queueId.isEmpty else { return }
+        do {
+            try await client.prioritizeQueuedMessage(queueId: queueId)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func cancelQueuedMessage(_ queueId: String) async {
+        guard !queueId.isEmpty else { return }
+        do {
+            try await client.cancelQueuedMessage(queueId: queueId)
+        } catch {
             errorMessage = error.localizedDescription
         }
     }
@@ -2398,7 +2461,7 @@ public final class DotViewModel {
             return
         }
         do {
-            try await client.cancelRun()
+            try await client.cancelRun(threadId: activeThreadId)
             isSending = false
             resetStreaming()
         } catch {
@@ -3447,7 +3510,8 @@ public final class DotViewModel {
 
     private func handle(_ event: WsEvent) {
         switch event {
-        case let .ready(acpReady):
+        case let .ready(acpReady, steeringCap):
+            steeringCapability = steeringCap
             health = HealthResponse(
                 ok: true,
                 acpReady: acpReady,
@@ -3456,6 +3520,24 @@ public final class DotViewModel {
                 sessionId: health?.sessionId,
                 push: health?.push
             )
+        case let .chatUserMessage(threadId, message):
+            guard threadId == activeThreadId else { return }
+            appendUnique(message)
+        case let .chatDelivery(threadId, messageId, clientMessageId, delivery):
+            guard threadId == activeThreadId else { return }
+            if let idx = messages.firstIndex(where: { msg in
+                (messageId != nil && msg.id == messageId) ||
+                    (clientMessageId != nil && !clientMessageId!.isEmpty && msg.clientMessageId == clientMessageId)
+            }) {
+                messages[idx].deliveryStatus = delivery
+            }
+        case let .chatQueueUpdated(threadId, items):
+            guard threadId == activeThreadId else { return }
+            queuedMessages = items
+        case let .chatCancelled(_, threadId):
+            guard threadId == activeThreadId else { return }
+            isSending = false
+            resetStreaming()
         case let .chatStart(runId, threadId, userMessage):
             guard threadId == activeThreadId else { return }
             if let userMessage { appendUnique(userMessage) }
@@ -3644,14 +3726,23 @@ public final class DotViewModel {
     }
 
     private func appendUnique(_ message: ChatMessage) {
-        if !messages.contains(where: { $0.id == message.id }) {
-            messages.append(message)
-            hasLoadedMessages = true
-            if oldestLoadedMessageId == nil {
-                oldestLoadedMessageId = message.id
-            }
+        if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+            messages[idx] = message
             persistActiveMainCache()
+            return
         }
+        if let cid = message.clientMessageId, !cid.isEmpty,
+           let idx = messages.firstIndex(where: { $0.clientMessageId == cid }) {
+            messages[idx] = message
+            persistActiveMainCache()
+            return
+        }
+        messages.append(message)
+        hasLoadedMessages = true
+        if oldestLoadedMessageId == nil {
+            oldestLoadedMessageId = message.id
+        }
+        persistActiveMainCache()
     }
 
     private func demoMemoriesExportData(format: String) -> Data {
