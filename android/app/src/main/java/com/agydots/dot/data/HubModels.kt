@@ -5,6 +5,7 @@ import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.GpmExtensionConfig
 import com.agydots.dot.vault.VaultApprovalRequest
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -449,9 +450,11 @@ data class EngineCredentialsRequest(
     val apiKey: String
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class PushTokenRequest(
     val token: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val platform: String = "android",
     val deviceId: String? = null
 )

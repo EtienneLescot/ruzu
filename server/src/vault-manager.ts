@@ -11,6 +11,7 @@ import {
   injectOtpViaCdp,
   injectPasswordOnlyViaCdp,
   injectSessionViaCdp,
+  lookupGpmDomainMetadata,
   openUrlInBrowser,
   triggerGpmAutofillViaCdp,
   type BlindInjectionResult,
@@ -23,6 +24,8 @@ import {
   type CdpSessionInjectorFn,
   type CdpSignupFn,
   type FindTabFn,
+  type GpmDomainLookupResult,
+  type GpmLookupFn,
   type OpenUrlFn,
   type PostLoginStep,
 } from "./cdp-injector.js";
@@ -93,6 +96,7 @@ export interface BlindVaultToolResponse {
     | "choice_selected"
     | "connected"
     | "account_created_and_submitted"
+    | "gpm_not_found"
     | "rejected"
     | "expired"
     | "no_matching_tab"
@@ -105,6 +109,9 @@ export interface BlindVaultToolResponse {
   credentialToken?: string;
   selectedId?: string;
   selectedLabel?: string;
+  gpmHasEntry?: boolean;
+  savedUsernames?: string[];
+  step1Submitted?: boolean;
   tabUrl?: string;
   note: string;
 }
@@ -227,6 +234,7 @@ export class VaultManager {
   private checkPostLoginCdp: CdpCheckPostLoginFn;
   private injectSessionCdp: CdpSessionInjectorFn;
   private gpmAutofillCdp: CdpGpmAutofillFn;
+  private gpmLookup: GpmLookupFn;
   private signupCdp: CdpSignupFn;
   private openUrl: OpenUrlFn;
   private switchChromeMode: ChromeModeFn;
@@ -250,6 +258,7 @@ export class VaultManager {
       checkPostLoginCdp?: CdpCheckPostLoginFn;
       injectSessionCdp?: CdpSessionInjectorFn;
       gpmAutofillCdp?: CdpGpmAutofillFn;
+      gpmLookup?: GpmLookupFn;
       signupCdp?: CdpSignupFn;
       openUrl?: OpenUrlFn;
       switchChromeMode?: ChromeModeFn;
@@ -268,6 +277,7 @@ export class VaultManager {
     this.checkPostLoginCdp = opts.checkPostLoginCdp ?? checkPostLoginStateViaCdp;
     this.injectSessionCdp = opts.injectSessionCdp ?? injectSessionViaCdp;
     this.gpmAutofillCdp = opts.gpmAutofillCdp ?? triggerGpmAutofillViaCdp;
+    this.gpmLookup = opts.gpmLookup ?? lookupGpmDomainMetadata;
     this.signupCdp = opts.signupCdp ?? createAccountViaCdp;
     this.openUrl = opts.openUrl ?? openUrlInBrowser;
     this.switchChromeMode = opts.switchChromeMode ?? defaultSwitchChromeMode;
@@ -418,18 +428,28 @@ export class VaultManager {
     return tab;
   }
 
+  async lookupGpmDomain(rawDomain: string): Promise<GpmDomainLookupResult> {
+    const domain = normalizeDomain(rawDomain);
+    if (!domain) {
+      return { domain: "", hasEntry: false, count: 0, usernames: [], maskedUsernames: [] };
+    }
+    return this.gpmLookup(this.cdpTarget, domain);
+  }
+
   /**
-   * Agent-driven Step 1: request encrypted credentials from the native mobile modal
-   * (Google Password Manager autofill) and inject whatever fields are currently visible.
-   * If only email/username was visible (2-step login), retains the password strictly in
-   * volatile RAM behind an opaque single-use 90s credentialToken so the agent can click
-   * Next / choose Password method and call injectPendingPassword without prompting again.
+   * Agent-driven Step 1: request encrypted credentials from Chrome's Google Password Manager
+   * (including 2-step email -> password flows) or from the native mobile modal.
+   * When `gpmOnly: true`, returns a fast non-blocking `gpm_not_found` result with non-secret
+   * metadata (`gpmHasEntry`, `savedUsernames`, `step1Submitted`) instead of opening a blocking
+   * mobile approval modal.
    */
   async requestCredentials(input: {
     domain: string;
     reason?: string;
     submit?: boolean;
     tryGpmFirst?: boolean;
+    gpmOnly?: boolean;
+    preferredUsername?: string;
   }): Promise<BlindVaultToolResponse> {
     const domain = normalizeDomain(input.domain);
     if (!domain) {
@@ -447,11 +467,32 @@ export class VaultManager {
 
     // Tier 1 (zero-friction): when Google Password Manager is enabled & connected in Chrome,
     // automatically try Chrome's native GPM autofill first (zero secret ever exposed to the LLM,
-    // zero mobile prompt needed if Chrome already has the saved credential for this site!).
+    // including 2-step logins where Step 1 only has an email/username input).
     const gpm = this.db.getGpmConfig();
-    if (input.tryGpmFirst !== false && gpm.enabled && gpm.googleConnected && domain !== "accounts.google.com") {
+    const gpmAllowed = gpm.enabled && gpm.googleConnected && domain !== "accounts.google.com";
+    let suggestedEmailFromGpm: string | null = null;
+
+    if (input.gpmOnly === true && !gpmAllowed) {
+      return {
+        ok: false,
+        status: "gpm_not_found",
+        domain,
+        gpmHasEntry: false,
+        savedUsernames: [],
+        tabUrl: tab.url,
+        note: "Google Password Manager n'est pas actif ou connecté dans Chrome. Utilise la modale mobile (tryGpmFirst: false) si nécessaire.",
+      };
+    }
+
+    if ((input.tryGpmFirst !== false || input.gpmOnly === true) && gpmAllowed) {
       try {
-        const gpmRes = await this.gpmAutofillCdp(this.cdpTarget, domain);
+        const gpmRes = await this.gpmAutofillCdp(this.cdpTarget, domain, {
+          preferredUsername: input.preferredUsername,
+          lookupMetadata: this.gpmLookup,
+        });
+        if (gpmRes.savedUsernames && gpmRes.savedUsernames.length > 0) {
+          suggestedEmailFromGpm = gpmRes.savedUsernames[0] || null;
+        }
         if (gpmRes.ok) {
           return {
             ok: true,
@@ -460,11 +501,41 @@ export class VaultManager {
             fieldsFilled: gpmRes.fieldsFilled,
             submitted: gpmRes.submitted,
             passwordPending: false,
+            gpmHasEntry: gpmRes.gpmHasEntry ?? true,
+            savedUsernames: gpmRes.savedUsernames,
+            step1Submitted: gpmRes.step1Submitted,
             tabUrl: gpmRes.tabUrl,
-            note: "Identifiants remplis automatiquement via ton Google Password Manager dans Chrome. Observe maintenant la page avec browser_snapshot pour vérifier si une 2FA ou la session connectée apparaît.",
+            note:
+              gpmRes.note ||
+              "Identifiants remplis automatiquement via ton Google Password Manager dans Chrome. Observe maintenant la page avec browser_snapshot pour vérifier si une 2FA ou la session connectée apparaît.",
           };
         }
-      } catch {
+        if (input.gpmOnly === true) {
+          return {
+            ok: false,
+            status: "gpm_not_found",
+            domain,
+            fieldsFilled: gpmRes.fieldsFilled,
+            submitted: gpmRes.submitted,
+            gpmHasEntry: gpmRes.gpmHasEntry,
+            savedUsernames: gpmRes.savedUsernames,
+            step1Submitted: gpmRes.step1Submitted,
+            tabUrl: gpmRes.tabUrl || tab.url,
+            note:
+              gpmRes.note ||
+              "Google Password Manager n'a pas pu remplir automatiquement cette page. Observe la page avec browser_snapshot avant d'ouvrir la modale mobile si nécessaire.",
+          };
+        }
+      } catch (err) {
+        if (input.gpmOnly === true) {
+          return {
+            ok: false,
+            status: "gpm_not_found",
+            domain,
+            tabUrl: tab.url,
+            note: `Échec de l'autofill Google Password Manager (${err instanceof Error ? err.message : String(err)}).`,
+          };
+        }
         // Transparently fall through to the native mobile credential modal
       }
     }
@@ -474,7 +545,7 @@ export class VaultManager {
       domain,
       tabUrl: tab.url,
       reason: input.reason?.trim() || `Connexion à ${domain}`,
-      suggestedEmail: null,
+      suggestedEmail: suggestedEmailFromGpm,
       gpmEnabled: false,
       pushTitle: `Dot · Connexion à ${domain}`,
       submit: input.submit !== false,

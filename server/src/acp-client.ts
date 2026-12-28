@@ -332,7 +332,7 @@ export class AcpClient {
     const cdpTarget = process.env.CDP_TARGET || "http://browser:9223";
     const hubPort = process.env.AGY_HUB_PORT || "8787";
     return [
-      { name: "browser", command: "playwright-mcp", args: ["--cdp-endpoint", cdpTarget], env: [] },
+      { name: "browser", command: "node", args: ["/app/dist/safe-browser-mcp.js", "--cdp-endpoint", cdpTarget], env: [] },
       { name: "cua-driver", command: "/home/node/.local/bin/cua-driver", args: ["mcp", "--socket", "/run/cua/cua-driver.sock"], env: [] },
       { name: "vault", command: "node", args: ["/app/dist/vault-mcp.js"], env: [{ name: "AGY_HUB_PORT", value: hubPort }] },
       { name: "connectors", command: "node", args: ["/app/dist/connectors-mcp.js"], env: [{ name: "AGY_HUB_PORT", value: hubPort }] },
@@ -413,6 +413,8 @@ export class AcpClient {
     }
 
     if (msg.method === "session/update") {
+      // Ignore historical updates replayed during `session/load` before any active turn starts
+      if (this.activeSessionId === null) return;
       const params = (msg.params || {}) as { update?: Record<string, unknown> };
       const update = params.update;
       if (!update) return;

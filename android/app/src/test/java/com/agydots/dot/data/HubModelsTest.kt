@@ -502,6 +502,17 @@ class HubModelsTest {
     }
 
     @Test
+    fun serializesPushTokenRequestWithExplicitAndroidPlatform() {
+        val encoded = hubJson.encodeToString(
+            PushTokenRequest.serializer(),
+            PushTokenRequest(token = "fcm-token-abc:APA91bXYZ", deviceId = "dev-1")
+        )
+        assertTrue("Expected platform=android to always be serialized: $encoded", encoded.contains("\"platform\":\"android\""))
+        assertTrue(encoded.contains("\"token\":\"fcm-token-abc:APA91bXYZ\""))
+        assertTrue(encoded.contains("\"deviceId\":\"dev-1\""))
+    }
+
+    @Test
     fun derivesUrlsCorrectly() {
         assertEquals(
             "wss://my-vm.tail12345.ts.net:8444/ws",

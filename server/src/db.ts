@@ -19,6 +19,18 @@ import {
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
+/**
+ * Infers native push platform ("ios" | "android") when missing/blank.
+ * APNs device tokens are 64-character hex strings; FCM registration tokens are longer base64url/colon tokens.
+ */
+export function inferPushPlatform(token: string, platform?: string | null): "ios" | "android" {
+  const normalized = typeof platform === "string" ? platform.trim().toLowerCase() : "";
+  if (normalized === "ios" || normalized === "android") {
+    return normalized;
+  }
+  return /^[a-f0-9]{64}$/i.test(token.trim()) ? "ios" : "android";
+}
+
 export interface ImageAttachment {
   data: string;
   mimeType: string;
@@ -776,6 +788,16 @@ export class HubDatabase {
     `);
     this.ensureColumn("push_tokens", "device_id", "TEXT");
     this.ensureColumn("push_tokens", "push_e2e_key", "TEXT");
+    // Repair legacy push_tokens rows stored with NULL/blank platform (e.g. Android kotlinx.serialization encodeDefaults=false)
+    const missingPlatformRows = this.db
+      .prepare("SELECT token FROM push_tokens WHERE platform IS NULL OR TRIM(platform) = ''")
+      .all() as Array<{ token: string }>;
+    if (missingPlatformRows.length > 0) {
+      const repairStmt = this.db.prepare("UPDATE push_tokens SET platform = ? WHERE token = ?");
+      for (const row of missingPlatformRows) {
+        repairStmt.run(inferPushPlatform(row.token, null), row.token);
+      }
+    }
     this.ensureColumn("memories", "pinned", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("memories", "confidence", "REAL NOT NULL DEFAULT 1.0");
     this.ensureColumn("memories", "last_accessed_at", "INTEGER");
@@ -2094,17 +2116,32 @@ export class HubDatabase {
     platform?: string,
     opts?: { deviceId?: string | null; pushE2eKey?: string | null }
   ): void {
+    const normalizedExplicit =
+      typeof platform === "string" && (platform.trim().toLowerCase() === "ios" || platform.trim().toLowerCase() === "android")
+        ? platform.trim().toLowerCase()
+        : null;
+    const resolvedPlatform = normalizedExplicit ?? inferPushPlatform(token, null);
     this.db
       .prepare(
         `INSERT INTO push_tokens (token, platform, device_id, push_e2e_key, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(token) DO UPDATE SET
-           platform = COALESCE(excluded.platform, push_tokens.platform),
+           platform = CASE
+             WHEN ? IS NOT NULL THEN excluded.platform
+             ELSE COALESCE(NULLIF(TRIM(push_tokens.platform), ''), excluded.platform)
+           END,
            device_id = COALESCE(excluded.device_id, push_tokens.device_id),
            push_e2e_key = COALESCE(excluded.push_e2e_key, push_tokens.push_e2e_key),
            updated_at = excluded.updated_at`
       )
-      .run(token, platform ?? null, opts?.deviceId ?? null, opts?.pushE2eKey ?? null, Date.now());
+      .run(
+        token,
+        resolvedPlatform,
+        opts?.deviceId ?? null,
+        opts?.pushE2eKey ?? null,
+        Date.now(),
+        normalizedExplicit
+      );
   }
 
   deletePushToken(token: string): void {

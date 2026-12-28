@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "browser": {
-      "command": "playwright-mcp",
+      "command": "node",
       "args": [
+        "/app/dist/safe-browser-mcp.js",
         "--cdp-endpoint",
         "http://browser:9223"
       ]

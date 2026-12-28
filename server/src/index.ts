@@ -22,6 +22,7 @@ import {
   type CdpSessionInjectorFn,
   type CdpSignupFn,
   type FindTabFn,
+  type GpmLookupFn,
   type OpenUrlFn,
 } from "./cdp-injector.js";
 import { AcpConnectorGateway } from "./connectors/acp-gateway.js";
@@ -69,6 +70,7 @@ import {
   getOrCreateVapidKeys,
   getPushRelayUrl,
   getPushStatus,
+  inferPushPlatform,
   sendPushNotification,
   validateWebPushKeys,
   type SendPushOptions,
@@ -101,6 +103,7 @@ export interface HubServerOptions {
   vaultCheckPostLoginCdp?: CdpCheckPostLoginFn;
   vaultInjectSessionCdp?: CdpSessionInjectorFn;
   vaultGpmAutofillCdp?: CdpGpmAutofillFn;
+  vaultGpmLookup?: GpmLookupFn;
   vaultSignupCdp?: CdpSignupFn;
   vaultOpenUrl?: OpenUrlFn;
   vaultApprovalTtlMs?: number;
@@ -463,6 +466,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     checkPostLoginCdp: opts.vaultCheckPostLoginCdp,
     injectSessionCdp: opts.vaultInjectSessionCdp,
     gpmAutofillCdp: opts.vaultGpmAutofillCdp,
+    gpmLookup: opts.vaultGpmLookup,
     signupCdp: opts.vaultSignupCdp,
     openUrl: opts.vaultOpenUrl,
     approvalTtlMs: opts.vaultApprovalTtlMs,
@@ -1601,8 +1605,8 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       res.status(400).json({ error: "token required" });
       return;
     }
-    const platform =
-      body.platform === "android" || body.platform === "ios" ? body.platform : undefined;
+    const cleanToken = body.token.trim();
+    const platform = inferPushPlatform(cleanToken, body.platform);
     const incomingToken = extractTokenFromIncoming(req);
     const authDevice = incomingToken ? db.verifyDeviceToken(incomingToken) : null;
     const requestedDeviceId =
@@ -1610,11 +1614,11 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     const resolvedDeviceId = authDevice?.id ?? requestedDeviceId;
     const pushE2eKey = resolvedDeviceId ? db.getPairedDevicePushKey(resolvedDeviceId) : null;
 
-    db.upsertPushToken(body.token.trim(), platform, {
+    db.upsertPushToken(cleanToken, platform, {
       deviceId: resolvedDeviceId,
       pushE2eKey,
     });
-    res.json({ ok: true, e2ee: Boolean(pushE2eKey), deviceId: resolvedDeviceId });
+    res.json({ ok: true, platform, e2ee: Boolean(pushE2eKey), deviceId: resolvedDeviceId });
   };
 
   const handleDeletePushToken = (req: Request, res: Response) => {
@@ -2168,8 +2172,23 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   // Loopback-only internal endpoints consumed by dot-gpm-vault MCP server (zero plaintext ever returned)
-  app.get("/internal/extensions/gpm", requireLoopback, async (_req, res) => {
-    const [gpm, live] = await Promise.all([resolveLiveGpmConfig(), probeLiveChromeGpm()]);
+  app.get("/internal/extensions/gpm/lookup", requireLoopback, async (req, res) => {
+    const rawDomain = typeof req.query.domain === "string" ? req.query.domain.trim() : "";
+    if (!rawDomain) {
+      res.status(400).json({ ok: false, error: "domain required" });
+      return;
+    }
+    const lookup = await vault.lookupGpmDomain(rawDomain);
+    res.json({ ok: true, ...lookup });
+  });
+
+  app.get("/internal/extensions/gpm", requireLoopback, async (req, res) => {
+    const rawDomain = typeof req.query.domain === "string" ? req.query.domain.trim() : "";
+    const [gpm, live, domainLookup] = await Promise.all([
+      resolveLiveGpmConfig(),
+      probeLiveChromeGpm(),
+      rawDomain ? vault.lookupGpmDomain(rawDomain) : Promise.resolve(null),
+    ]);
     const googleSignedIn = Boolean(live?.signedIn ?? gpm.googleConnected);
     const passwordsSyncEnabled = Boolean(live?.passwordsSyncEnabled ?? gpm.passwordsSyncEnabled);
     const gpmAuthorized = Boolean(gpm.enabled);
@@ -2181,6 +2200,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       gpmReady,
       connectedSites: db.listConnectedSites().map((s) => s.domain),
       gpm,
+      ...(domainLookup ? { domainLookup } : {}),
       chromeSync: live
         ? {
             signedIn: live.signedIn,
@@ -2213,7 +2233,14 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.post("/internal/vault/request-credentials", requireLoopback, async (req, res) => {
-    const body = (req.body || {}) as { domain?: string; reason?: string; submit?: boolean; tryGpmFirst?: boolean };
+    const body = (req.body || {}) as {
+      domain?: string;
+      reason?: string;
+      submit?: boolean;
+      tryGpmFirst?: boolean;
+      gpmOnly?: boolean;
+      preferredUsername?: string;
+    };
     if (!body.domain || typeof body.domain !== "string") {
       res.status(400).json({ ok: false, error: "domain required" });
       return;
@@ -2223,6 +2250,8 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       reason: body.reason,
       submit: body.submit,
       tryGpmFirst: body.tryGpmFirst,
+      gpmOnly: body.gpmOnly,
+      preferredUsername: body.preferredUsername,
     });
     res.json(result);
   });
@@ -2922,6 +2951,8 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   // ---- Sovereign Diagnostics & Dogfooding API (100% local on user's VM) ----
 
   const clientDiagRateWindow = { startedAt: Date.now(), errors: 0, frictions: 0 };
+  const recentClientErrorDiag = new Map<string, number>();
+  const CLIENT_ERROR_DEDUP_MS = 30_000;
 
   app.post("/api/diagnostics/client", requireAuth, (req, res) => {
     const now = Date.now();
@@ -2947,6 +2978,40 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     };
 
     const isFriction = body.kind === "friction";
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (!message) {
+      res.status(400).json({ error: "message required" });
+      return;
+    }
+
+    const rawSource = typeof body.source === "string" ? body.source.trim().toLowerCase() : "android";
+    const source: DiagnosticSource =
+      rawSource === "ios" || rawSource === "web" || rawSource === "android" ? rawSource : "android";
+    const tag = typeof body.tag === "string" ? body.tag.trim().slice(0, 48) : "";
+    const diagName =
+      (typeof body.name === "string" && body.name.trim()) ||
+      (isFriction ? tag || "friction" : "client_error");
+
+    if (!isFriction) {
+      const dedupKey = `${source}|${diagName}|${message.slice(0, 120)}`;
+      const lastSeen = recentClientErrorDiag.get(dedupKey);
+      if (lastSeen !== undefined && now - lastSeen < CLIENT_ERROR_DEDUP_MS) {
+        res.status(200).json({ ok: true, deduplicated: true });
+        return;
+      }
+      if (recentClientErrorDiag.size >= 500) {
+        for (const [k, ts] of recentClientErrorDiag.entries()) {
+          if (now - ts >= CLIENT_ERROR_DEDUP_MS) {
+            recentClientErrorDiag.delete(k);
+          }
+        }
+        if (recentClientErrorDiag.size >= 500) {
+          recentClientErrorDiag.clear();
+        }
+      }
+      recentClientErrorDiag.set(dedupKey, now);
+    }
+
     if (isFriction) {
       if (clientDiagRateWindow.frictions >= 30) {
         res.status(429).json({ error: "Trop de signalements rapprochés, réessaie dans une minute." });
@@ -2961,16 +3026,6 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       clientDiagRateWindow.errors += 1;
     }
 
-    const message = typeof body.message === "string" ? body.message.trim() : "";
-    if (!message) {
-      res.status(400).json({ error: "message required" });
-      return;
-    }
-
-    const rawSource = typeof body.source === "string" ? body.source.trim().toLowerCase() : "android";
-    const source: DiagnosticSource =
-      rawSource === "ios" || rawSource === "web" || rawSource === "android" ? rawSource : "android";
-    const tag = typeof body.tag === "string" ? body.tag.trim().slice(0, 48) : "";
     const screen = typeof body.screen === "string" ? body.screen.trim().slice(0, 64) : "";
     const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim().slice(0, 48) : "";
     const osVersion = typeof body.osVersion === "string" ? body.osVersion.trim().slice(0, 48) : "";
@@ -2978,9 +3033,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     const record = db.recordDiagnostic({
       category: isFriction ? "friction" : "client_error",
       level: isFriction ? "warn" : "error",
-      name:
-        (typeof body.name === "string" && body.name.trim()) ||
-        (isFriction ? tag || "friction" : "client_error"),
+      name: diagName,
       statusCode: typeof body.statusCode === "number" ? body.statusCode : null,
       durationMs: typeof body.durationMs === "number" ? body.durationMs : null,
       threadId: typeof body.threadId === "string" ? body.threadId : null,

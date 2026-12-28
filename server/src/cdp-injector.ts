@@ -18,6 +18,14 @@ export interface MatchedBrowserTab {
 
 export type PostLoginStep = "done" | "2fa_code" | "2fa_push" | "captcha" | "error";
 
+export interface GpmDomainLookupResult {
+  domain: string;
+  hasEntry: boolean;
+  count: number;
+  usernames: string[];
+  maskedUsernames: string[];
+}
+
 export interface BlindInjectionResult {
   ok: boolean;
   tabUrl: string;
@@ -25,6 +33,10 @@ export interface BlindInjectionResult {
   submitted: boolean;
   hasPasswordField?: boolean;
   needsMobileAuth?: boolean;
+  twoStep?: boolean;
+  step1Submitted?: boolean;
+  gpmHasEntry?: boolean;
+  savedUsernames?: string[];
   nextStep?: PostLoginStep;
   promptHint?: string;
   note?: string;
@@ -65,8 +77,17 @@ export type CdpCheckPostLoginFn = (
 
 export type CdpGpmAutofillFn = (
   cdpTarget: string,
-  approvedDomain: string
+  approvedDomain: string,
+  opts?: {
+    preferredUsername?: string;
+    lookupMetadata?: (cdpTarget: string, domain: string) => Promise<GpmDomainLookupResult>;
+  }
 ) => Promise<BlindInjectionResult>;
+
+export type GpmLookupFn = (
+  cdpTarget: string,
+  domain: string
+) => Promise<GpmDomainLookupResult>;
 
 export type CdpSignupFn = (
   cdpTarget: string,
@@ -539,18 +560,77 @@ const PROBE_AUTOFILL_FN = `function() {
     const t = (el.type || 'text').toLowerCase();
     return t === 'email' || t === 'text' || t === 'tel';
   });
-  const target = usr || pwd;
+  const target = pwd || usr;
   const rect = target ? target.getBoundingClientRect() : null;
+  const usrRect = usr ? usr.getBoundingClientRect() : null;
+  const pwdRect = pwd ? pwd.getBoundingClientRect() : null;
   const pwdAutofilled = Boolean(pwd && (pwd.matches(':-webkit-autofill') || (pwd.value && pwd.value.length > 0)));
   const usrAutofilled = Boolean(usr && (usr.matches(':-webkit-autofill') || (usr.value && usr.value.length > 0)));
   return {
     href: window.location.href,
     hasForm: Boolean(target),
+    hasUsernameField: Boolean(usr),
+    hasPasswordField: Boolean(pwd),
     clickX: rect ? Math.round(rect.left + rect.width / 2) : 0,
     clickY: rect ? Math.round(rect.top + rect.height / 2) : 0,
+    usrClickX: usrRect ? Math.round(usrRect.left + usrRect.width / 2) : 0,
+    usrClickY: usrRect ? Math.round(usrRect.top + usrRect.height / 2) : 0,
+    pwdClickX: pwdRect ? Math.round(pwdRect.left + pwdRect.width / 2) : 0,
+    pwdClickY: pwdRect ? Math.round(pwdRect.top + pwdRect.height / 2) : 0,
     usrAutofilled,
     pwdAutofilled
   };
+}`;
+
+const FILL_USERNAME_ONLY_AND_SUBMIT_FN = `function(username) {
+  function isVisible(el) {
+    if (!el || el.disabled || el.readOnly) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  const allInputs = Array.from(document.querySelectorAll('input')).filter(isVisible);
+  const pwd = allInputs.find(el => (el.type || '').toLowerCase() === 'password');
+  const usr = allInputs.find(el => el !== pwd && ['email', 'text', 'tel'].includes((el.type || 'text').toLowerCase()));
+  if (!usr || !username) {
+    return { href: window.location.href, filled: false, submitted: false };
+  }
+  usr.focus();
+  const proto = Object.getPrototypeOf(usr);
+  const desc = Object.getOwnPropertyDescriptor(proto, 'value') || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  if (desc && typeof desc.set === 'function') {
+    desc.set.call(usr, username);
+  } else {
+    usr.value = username;
+  }
+  usr.dispatchEvent(new Event('input', { bubbles: true }));
+  usr.dispatchEvent(new Event('change', { bubbles: true }));
+
+  const form = usr.form;
+  const scope = form || document;
+  const candidates = Array.from(scope.querySelectorAll('button, input[type="submit"], [role="button"]'))
+    .filter(btn => {
+      if (!isVisible(btn)) return false;
+      const meta = ((btn.innerText || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '')).toLowerCase();
+      return !/show|hide|afficher|masquer|toggle|visibility|reveal|eye|forgot|oubli|google|apple|github|sso|passkey|cl[eé]/.test(meta);
+    });
+  const submitBtn = candidates.find(btn => {
+    const txt = ((btn.innerText || btn.value || btn.getAttribute('aria-label') || '')).trim().toLowerCase();
+    return txt.length > 0 && txt.length < 48 &&
+      /continuer|continue|suivant|next|sign in|log in|login|connex|se connecter|submit|valider/.test(txt);
+  }) || candidates.find(btn => (btn.type || '').toLowerCase() === 'submit');
+
+  let submitted = false;
+  if (submitBtn) {
+    submitBtn.click();
+    submitted = true;
+  } else if (form) {
+    if (typeof form.requestSubmit === 'function') form.requestSubmit();
+    else form.submit();
+    submitted = true;
+  }
+  return { href: window.location.href, filled: true, submitted };
 }`;
 
 const SUBMIT_EXISTING_FORM_FN = `function() {
@@ -623,9 +703,71 @@ async function verifyTabOrigin(
   throw new Error(`La page active (${lastHref || "vide"}) ne correspond pas à ${approvedDomain}`);
 }
 
+export async function lookupGpmDomainMetadata(
+  cdpTarget: string,
+  domain: string
+): Promise<GpmDomainLookupResult> {
+  const cleanDomain = toRegistrableDomain(domain) || normalizeDomain(domain);
+  const empty: GpmDomainLookupResult = {
+    domain: cleanDomain,
+    hasEntry: false,
+    count: 0,
+    usernames: [],
+    maskedUsernames: [],
+  };
+  if (!cleanDomain) return empty;
+  try {
+    const base = cdpTarget.replace(/\/+$/, "");
+    const res = await fetch(`${base}/dot-chrome-gpm-lookup?domain=${encodeURIComponent(cleanDomain)}`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return empty;
+    const data = (await res.json()) as Partial<GpmDomainLookupResult>;
+    const usernames = Array.isArray(data.usernames)
+      ? data.usernames.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      : [];
+    const maskedUsernames = Array.isArray(data.maskedUsernames)
+      ? data.maskedUsernames.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      : [];
+    return {
+      domain: typeof data.domain === "string" && data.domain ? data.domain : cleanDomain,
+      hasEntry: Boolean(data.hasEntry ?? usernames.length > 0),
+      count: typeof data.count === "number" ? data.count : usernames.length,
+      usernames,
+      maskedUsernames,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+async function dispatchAutofillGesture(cdp: SimpleCdpSession, x: number, y: number): Promise<void> {
+  if (!(x > 0 && y > 0)) return;
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+  await sleep(350);
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+  await sleep(200);
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await sleep(450);
+}
+
+async function getDocumentObjectId(cdp: SimpleCdpSession): Promise<string> {
+  const docRes = await cdp.send("Runtime.evaluate", { expression: "document", returnByValue: false });
+  const docId = (docRes.result as { objectId?: string } | undefined)?.objectId;
+  if (!docId) throw new Error("Document handle unavailable");
+  return docId;
+}
+
 export async function triggerGpmAutofillViaCdp(
   cdpTarget: string,
-  approvedDomain: string
+  approvedDomain: string,
+  opts?: {
+    preferredUsername?: string;
+    lookupMetadata?: GpmLookupFn;
+  }
 ): Promise<BlindInjectionResult> {
   const tab = await findMatchingBrowserTab(cdpTarget, approvedDomain);
   if (!tab) {
@@ -638,21 +780,34 @@ export async function triggerGpmAutofillViaCdp(
     };
   }
 
+  const lookupFn = opts?.lookupMetadata ?? lookupGpmDomainMetadata;
+  const gpmMeta = await lookupFn(cdpTarget, approvedDomain).catch(
+    (): GpmDomainLookupResult => ({
+      domain: toRegistrableDomain(approvedDomain) || normalizeDomain(approvedDomain),
+      hasEntry: false,
+      count: 0,
+      usernames: [],
+      maskedUsernames: [],
+    })
+  );
+
   const cdp = await SimpleCdpSession.connect(tab.wsUrl);
   try {
     await cdp.send("Runtime.enable");
     const currentHref = await verifyTabOrigin(cdp, approvedDomain);
 
-    const docRes = await cdp.send("Runtime.evaluate", { expression: "document", returnByValue: false });
-    const docId = (docRes.result as { objectId?: string } | undefined)?.objectId;
-    if (!docId) throw new Error("Document handle unavailable");
+    let docId = await getDocumentObjectId(cdp);
+    const probeOnce = async () => {
+      docId = await getDocumentObjectId(cdp);
+      const probeRes = await cdp.send("Runtime.callFunctionOn", {
+        objectId: docId,
+        functionDeclaration: PROBE_AUTOFILL_FN,
+        returnByValue: true,
+      });
+      return (probeRes.result as { value?: Record<string, unknown> } | undefined)?.value || {};
+    };
 
-    const probeRes = await cdp.send("Runtime.callFunctionOn", {
-      objectId: docId,
-      functionDeclaration: PROBE_AUTOFILL_FN,
-      returnByValue: true,
-    });
-    const probe = (probeRes.result as { value?: Record<string, unknown> } | undefined)?.value || {};
+    const probe = await probeOnce();
     if (!probe.hasForm) {
       return {
         ok: false,
@@ -660,26 +815,160 @@ export async function triggerGpmAutofillViaCdp(
         fieldsFilled: [],
         submitted: false,
         needsMobileAuth: true,
+        gpmHasEntry: gpmMeta.hasEntry,
+        savedUsernames: gpmMeta.usernames,
         note: "Aucun champ de connexion visible sur la page active.",
       };
     }
 
-    // Trigger trusted user gesture on the login field so Chrome's Google Password Manager autofills
-    if (!probe.pwdAutofilled && Number(probe.clickX) > 0 && Number(probe.clickY) > 0) {
-      const x = Number(probe.clickX);
-      const y = Number(probe.clickY);
-      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
-      await sleep(350);
-      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
-      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
-      await sleep(200);
-      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-      await sleep(450);
+    // ---- 2-Step Login Flow (Step 1 has email/username ONLY, no password field yet: Amazon, Google, Microsoft...) ----
+    if (probe.hasUsernameField && !probe.hasPasswordField) {
+      let step1Submitted = false;
+
+      // 1a. Try native Chrome GPM gesture on the Step-1 username field first
+      if (!probe.usrAutofilled) {
+        await dispatchAutofillGesture(cdp, Number(probe.usrClickX || probe.clickX), Number(probe.usrClickY || probe.clickY));
+      }
+
+      const afterGesture = await probeOnce();
+      if (afterGesture.usrAutofilled) {
+        await verifyTabOrigin(cdp, approvedDomain);
+        const sub1 = await cdp.send("Runtime.callFunctionOn", {
+          objectId: docId,
+          functionDeclaration: SUBMIT_EXISTING_FORM_FN,
+          returnByValue: true,
+        });
+        const sub1Val = (sub1.result as { value?: Record<string, unknown> } | undefined)?.value || {};
+        step1Submitted = Boolean(sub1Val.submitted);
+      } else {
+        // 1b. Chrome GPM didn't pop on a passwordless Step-1 screen -> use non-secret saved username from Login Data
+        const candidateUsername = (opts?.preferredUsername || gpmMeta.usernames[0] || "").trim();
+        if (candidateUsername) {
+          await verifyTabOrigin(cdp, approvedDomain);
+          const fillRes = await cdp.send("Runtime.callFunctionOn", {
+            objectId: docId,
+            functionDeclaration: FILL_USERNAME_ONLY_AND_SUBMIT_FN,
+            arguments: [{ value: candidateUsername }],
+            returnByValue: true,
+          });
+          const fillVal = (fillRes.result as { value?: Record<string, unknown> } | undefined)?.value || {};
+          step1Submitted = Boolean(fillVal.filled && fillVal.submitted);
+        }
+      }
+
+      if (!step1Submitted) {
+        return {
+          ok: false,
+          tabUrl: String(afterGesture.href || currentHref),
+          fieldsFilled: [],
+          submitted: false,
+          hasPasswordField: false,
+          needsMobileAuth: true,
+          step1Submitted: false,
+          gpmHasEntry: gpmMeta.hasEntry,
+          savedUsernames: gpmMeta.usernames,
+          note: gpmMeta.hasEntry
+            ? `Écran étape 1 (identifiant seul) non soumis automatiquement. Identifiant enregistré dans GPM : ${gpmMeta.usernames[0]}.`
+            : "Écran étape 1 (identifiant seul) sans fiche Google Password Manager détectée pour ce domaine.",
+        };
+      }
+
+      // 2. Poll up to 5.5s for Step 2 (password field) to render after Step 1 navigation
+      let step2Probe: Record<string, unknown> = {};
+      const step2Deadline = Date.now() + 5500;
+      await sleep(700);
+      while (Date.now() <= step2Deadline) {
+        try {
+          await verifyTabOrigin(cdp, approvedDomain, 1500);
+          step2Probe = await probeOnce();
+          if (step2Probe.hasPasswordField) {
+            break;
+          }
+        } catch {
+          // Page may still be navigating between Step 1 and Step 2
+        }
+        await sleep(350);
+      }
+
+      if (!step2Probe.hasPasswordField) {
+        return {
+          ok: false,
+          tabUrl: String(step2Probe.href || currentHref),
+          fieldsFilled: ["username"],
+          submitted: false,
+          hasPasswordField: false,
+          step1Submitted: true,
+          needsMobileAuth: true,
+          gpmHasEntry: gpmMeta.hasEntry,
+          savedUsernames: gpmMeta.usernames,
+          note: "Étape 1 (identifiant) soumise, mais aucun champ mot de passe n'est encore apparu (vérifie la page : Passkey, CAPTCHA ou étape intermédiaire).",
+        };
+      }
+
+      // 3. Give Chrome GPM a brief moment to auto-populate the Step-2 password field, then trigger gesture if needed
+      if (!step2Probe.pwdAutofilled) {
+        await sleep(500);
+        step2Probe = await probeOnce();
+      }
+      if (!step2Probe.pwdAutofilled) {
+        await dispatchAutofillGesture(
+          cdp,
+          Number(step2Probe.pwdClickX || step2Probe.clickX),
+          Number(step2Probe.pwdClickY || step2Probe.clickY)
+        );
+      }
+
+      await verifyTabOrigin(cdp, approvedDomain);
+      docId = await getDocumentObjectId(cdp);
+      const submit2Res = await cdp.send("Runtime.callFunctionOn", {
+        objectId: docId,
+        functionDeclaration: SUBMIT_EXISTING_FORM_FN,
+        returnByValue: true,
+      });
+      const out2 = (submit2Res.result as { value?: Record<string, unknown> } | undefined)?.value || {};
+      const filled2 = Array.isArray(out2.filled) ? (out2.filled as string[]) : [];
+      const submitted2 = Boolean(out2.submitted);
+
+      if (!filled2.includes("password")) {
+        return {
+          ok: false,
+          tabUrl: String(out2.href || step2Probe.href || currentHref),
+          fieldsFilled: ["username"],
+          submitted: false,
+          hasPasswordField: true,
+          step1Submitted: true,
+          needsMobileAuth: true,
+          gpmHasEntry: gpmMeta.hasEntry,
+          savedUsernames: gpmMeta.usernames,
+          note: "Étape 1 soumise mais Chrome Google Password Manager n'a pas pré-rempli le mot de passe sur l'étape 2.",
+        };
+      }
+
+      return {
+        ok: true,
+        tabUrl: String(out2.href || step2Probe.href || currentHref),
+        fieldsFilled: ["username", "password"],
+        submitted: submitted2,
+        hasPasswordField: true,
+        twoStep: true,
+        step1Submitted: true,
+        gpmHasEntry: true,
+        savedUsernames: gpmMeta.usernames,
+        note: "Connexion en 2 étapes complétée automatiquement via Google Password Manager (identifiant étape 1 + mot de passe étape 2 soumis sans exposition au modèle).",
+      };
+    }
+
+    // ---- 1-Step Login Flow (or already on Step 2 with visible password field) ----
+    if (!probe.pwdAutofilled) {
+      await dispatchAutofillGesture(
+        cdp,
+        Number(probe.pwdClickX || probe.clickX),
+        Number(probe.pwdClickY || probe.clickY)
+      );
     }
 
     await verifyTabOrigin(cdp, approvedDomain);
+    docId = await getDocumentObjectId(cdp);
     const submitRes = await cdp.send("Runtime.callFunctionOn", {
       objectId: docId,
       functionDeclaration: SUBMIT_EXISTING_FORM_FN,
@@ -695,7 +984,10 @@ export async function triggerGpmAutofillViaCdp(
         tabUrl: String(out.href || currentHref),
         fieldsFilled: [],
         submitted: false,
+        hasPasswordField: Boolean(probe.hasPasswordField),
         needsMobileAuth: true,
+        gpmHasEntry: gpmMeta.hasEntry,
+        savedUsernames: gpmMeta.usernames,
         note: "Aucun identifiant Google Password Manager trouvé automatiquement pour ce site. Utilise le formulaire natif du téléphone pour te connecter (Chrome proposera ensuite de l'enregistrer dans Google Password Manager).",
       };
     }
@@ -705,6 +997,9 @@ export async function triggerGpmAutofillViaCdp(
       tabUrl: String(out.href || currentHref),
       fieldsFilled: filled,
       submitted,
+      hasPasswordField: Boolean(probe.hasPasswordField),
+      gpmHasEntry: true,
+      savedUsernames: gpmMeta.usernames,
       note: "Identifiants remplis en direct par Google Password Manager dans Chrome sans exposition au modèle.",
     };
   } finally {

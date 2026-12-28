@@ -2,7 +2,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http2 from "node:http2";
 import { assertPublicHttpUrl } from "./connectors/web-fetch.js";
-import type { HubDatabase, PushTokenRecord, QuietHoursConfig, WebPushSubscriptionRecord } from "./db.js";
+import {
+  inferPushPlatform,
+  type HubDatabase,
+  type PushTokenRecord,
+  type QuietHoursConfig,
+  type WebPushSubscriptionRecord,
+} from "./db.js";
+
+export { inferPushPlatform };
 
 export type PushChannel = "sentinel" | "watchers" | "routines";
 
@@ -833,8 +841,8 @@ export async function sendPushNotification(
   }
 
   const fetchFn = opts?.fetchImpl ?? fetch;
-  const iosRecords = records.filter((r) => r.platform === "ios");
-  const androidRecords = records.filter((r) => r.platform === "android");
+  const iosRecords = records.filter((r) => inferPushPlatform(r.token, r.platform) === "ios");
+  const androidRecords = records.filter((r) => inferPushPlatform(r.token, r.platform) === "android");
   const relayUrl = opts?.relayUrlOverride !== undefined ? opts.relayUrlOverride : getPushRelayUrl();
 
   if (iosRecords.length > 0) {

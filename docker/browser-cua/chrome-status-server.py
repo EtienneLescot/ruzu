@@ -9,21 +9,27 @@
 - POST /dot-chrome-type-login  -> blind X11 keystroke typing via xdotool stdin pipe (only in clean-signin mode;
                                   secrets are NEVER logged and NEVER placed in process argv).
 
-Never reads Chrome Login Data or any stored password secret.
+Reads only non-secret domain/username metadata from Chrome Login Data for 2-step autofill;
+NEVER queries password_value or any stored password secret.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import glob
 import json
 import os
+import shutil
 import signal
+import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 PROFILE_DIR = "/config/chrome-profile"
 PREFS_PATH = os.path.join(PROFILE_DIR, "Default", "Preferences")
+LOGIN_DATA_PATH = os.path.join(PROFILE_DIR, "Default", "Login Data")
 CHROME_BIN = "/opt/google/chrome/chrome"
 DEFAULT_GOOGLE_SYNC_URL = (
     "https://accounts.google.com/signin/chrome/sync?ssp=1&hl=fr&continue=https%3A%2F%2Fwww.google.com"
@@ -52,6 +58,110 @@ def is_cdp_ready() -> bool:
             return resp.status == 200
     except Exception:
         return False
+
+
+def _registrable_domain(host: str) -> str:
+    clean = (host or "").strip().lower().rstrip(".")
+    if clean.startswith("www."):
+        clean = clean[4:]
+    parts = [p for p in clean.split(".") if p]
+    if len(parts) <= 2:
+        return ".".join(parts)
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in ("co", "com", "org", "net", "gov", "ac", "edu"):
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _extract_host(url_or_realm: str) -> str:
+    raw = (url_or_realm or "").strip()
+    if not raw or raw.startswith("android://"):
+        return ""
+    try:
+        parsed = urllib.parse.urlparse(raw if "://" in raw else f"https://{raw}")
+        return (parsed.hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def lookup_gpm_domain_metadata(raw_domain: str) -> dict:
+    """Strictly non-secret metadata lookup against Chrome Login Data.
+
+    NEVER queries or touches password_value or any secret column.
+    Returns only whether a saved entry exists for the requested registrable domain
+    and the deduplicated list of non-secret username/email values ordered by recency.
+    """
+    target_host = _extract_host(raw_domain)
+    target_root = _registrable_domain(target_host)
+    empty = {
+        "domain": target_root or target_host,
+        "hasEntry": False,
+        "count": 0,
+        "usernames": [],
+        "maskedUsernames": [],
+    }
+    if not target_root or not os.path.exists(LOGIN_DATA_PATH):
+        return empty
+
+    tmp_dir = tempfile.mkdtemp(prefix="ruzu-gpm-meta-")
+    tmp_db = os.path.join(tmp_dir, "login-data.sqlite")
+    try:
+        shutil.copy2(LOGIN_DATA_PATH, tmp_db)
+        for suffix in ("-wal", "-shm"):
+            src_extra = LOGIN_DATA_PATH + suffix
+            if os.path.exists(src_extra):
+                try:
+                    shutil.copy2(src_extra, tmp_db + suffix)
+                except OSError:
+                    pass
+
+        conn = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True, timeout=2.0)
+        try:
+            cur = conn.execute(
+                """
+                SELECT origin_url, signon_realm, username_value, date_last_used, times_used
+                FROM logins
+                WHERE COALESCE(blacklisted_by_user, 0) = 0
+                  AND username_value IS NOT NULL
+                  AND TRIM(username_value) != ''
+                ORDER BY COALESCE(date_last_used, 0) DESC, COALESCE(times_used, 0) DESC
+                """
+            )
+            seen = set()
+            usernames = []
+            for origin_url, signon_realm, username_value, _last_used, _times_used in cur.fetchall():
+                h1 = _extract_host(origin_url or "")
+                h2 = _extract_host(signon_realm or "")
+                matched = False
+                for h in (h1, h2):
+                    if not h:
+                        continue
+                    if h == target_host or h.endswith("." + target_root) or _registrable_domain(h) == target_root:
+                        matched = True
+                        break
+                if not matched:
+                    continue
+                clean_user = str(username_value or "").strip()
+                if not clean_user:
+                    continue
+                key = clean_user.lower()
+                if key not in seen:
+                    seen.add(key)
+                    usernames.append(clean_user)
+                    if len(usernames) >= 5:
+                        break
+            return {
+                "domain": target_root,
+                "hasEntry": len(usernames) > 0,
+                "count": len(usernames),
+                "usernames": usernames,
+                "maskedUsernames": [mask_email(u) for u in usernames],
+            }
+        finally:
+            conn.close()
+    except Exception:
+        return empty
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def read_chrome_status() -> dict:
@@ -432,8 +542,14 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
-        if self.path == "/dot-chrome-status":
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/dot-chrome-status":
             self._send_json(200, read_chrome_status())
+            return
+        if parsed.path == "/dot-chrome-gpm-lookup":
+            qs = urllib.parse.parse_qs(parsed.query)
+            domain = (qs.get("domain") or [""])[0]
+            self._send_json(200, lookup_gpm_domain_metadata(domain))
             return
         self._send_json(404, {"error": "Not found"})
 

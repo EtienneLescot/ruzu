@@ -57,13 +57,13 @@ const TOOLS = [
   {
     name: "vault_request_credentials",
     description:
-      "Remplit les identifiants sur la page de connexion active sans exposer aucun secret au modèle. Si tryGpmFirst=true (par défaut) et que Google Password Manager est activé et autorisé, essaie d'abord l'autofill Google Password Manager de Chrome, puis bascule sur la modale sécurisée du téléphone en repli. Si tryGpmFirst=false, ouvre directement la modale sécurisée du téléphone.",
+      "Remplit les identifiants sur la page de connexion active sans exposer aucun secret au modèle. Si tryGpmFirst=true (par défaut) et que Google Password Manager est activé et autorisé, essaie d'abord l'autofill Google Password Manager de Chrome (y compris en 2 étapes : identifiant étape 1 + mot de passe étape 2). Si gpmOnly=true, renvoie un échec rapide sans ouvrir la modale téléphone bloquante pour te laisser ajuster la navigation avant de déranger l'utilisateur. Si tryGpmFirst=false, ouvre directement la modale sécurisée du téléphone.",
     inputSchema: {
       type: "object",
       properties: {
         domain: {
           type: "string",
-          description: "Domaine exact de la page de connexion ouverte dans Chrome (ex: elevenlabs.io, github.com).",
+          description: "Domaine exact de la page de connexion ouverte dans Chrome (ex: elevenlabs.io, amazon.fr, github.com).",
         },
         reason: {
           type: "string",
@@ -76,6 +76,14 @@ const TOOLS = [
         tryGpmFirst: {
           type: "boolean",
           description: "Essayer Google Password Manager dans Chrome en priorité avant la modale téléphone (true par défaut ; false si l'utilisateur a choisi de saisir ses identifiants sur son téléphone).",
+        },
+        gpmOnly: {
+          type: "boolean",
+          description: "Si true, essaie uniquement Google Password Manager dans Chrome sans basculer automatiquement sur la modale téléphone en cas d'échec (retour immédiat avec gpmHasEntry et savedUsernames).",
+        },
+        preferredUsername: {
+          type: "string",
+          description: "Identifiant/email non-secret optionnel à utiliser pour l'étape 1 d'un login en 2 étapes lorsque plusieurs fiches existent dans Google Password Manager.",
         },
       },
       required: ["domain"],
@@ -181,10 +189,31 @@ const TOOLS = [
   {
     name: "gpm_status",
     description:
-      "Vérifie les sites déjà connectés et l'état de l'extension Google Password Manager dans Chrome VM (sans jamais exposer aucun mot de passe).",
+      "Vérifie les sites déjà connectés, l'état de Google Password Manager dans Chrome VM, et (si domain est fourni) si une fiche existe déjà pour ce domaine avec son identifiant/email non secret (sans jamais exposer aucun mot de passe).",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: {
+        domain: {
+          type: "string",
+          description: "Domaine optionnel à vérifier dans les métadonnées non-secrètes de Google Password Manager (ex: amazon.fr).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "gpm_lookup_domain",
+    description:
+      "Vérifie avant toute tentative si Google Password Manager contient une fiche enregistrée pour un domaine donné et retourne uniquement les métadonnées non-secrètes (hasEntry, count, usernames/emails enregistrés — jamais de mot de passe). Utile pour les connexions en 2 étapes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        domain: {
+          type: "string",
+          description: "Domaine du site à vérifier (ex: amazon.fr, github.com).",
+        },
+      },
+      required: ["domain"],
       additionalProperties: false,
     },
   },
@@ -267,6 +296,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
         reason: typeof args.reason === "string" ? args.reason : undefined,
         submit: typeof args.submit === "boolean" ? args.submit : undefined,
         tryGpmFirst: typeof args.tryGpmFirst === "boolean" ? args.tryGpmFirst : undefined,
+        gpmOnly: typeof args.gpmOnly === "boolean" ? args.gpmOnly : undefined,
+        preferredUsername: typeof args.preferredUsername === "string" ? args.preferredUsername : undefined,
       }),
     });
     const json = (await res.json()) as { ok?: boolean };
@@ -330,7 +361,16 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   }
 
   if (name === "gpm_status") {
-    const res = await fetch(`${HUB_BASE}/internal/extensions/gpm`);
+    const domain = typeof args.domain === "string" ? args.domain.trim() : "";
+    const qs = domain ? `?domain=${encodeURIComponent(domain)}` : "";
+    const res = await fetch(`${HUB_BASE}/internal/extensions/gpm${qs}`);
+    const json = await res.json();
+    return { ok: res.ok, payload: json };
+  }
+
+  if (name === "gpm_lookup_domain") {
+    const domain = typeof args.domain === "string" ? args.domain.trim() : "";
+    const res = await fetch(`${HUB_BASE}/internal/extensions/gpm/lookup?domain=${encodeURIComponent(domain)}`);
     const json = await res.json();
     return { ok: res.ok, payload: json };
   }
