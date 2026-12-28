@@ -47,8 +47,7 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && agy acp --help >/dev/null \
     && curl -fsSL https://cua.ai/driver/install.sh | bash -s -- \
        --no-modify-path \
-       --no-connect \
-       --no-test \
+       --no-permissions \
     && cua-driver --help >/dev/null
 
 WORKDIR /app

@@ -31,6 +31,7 @@ import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.MessagesResponse
 import com.agydots.dot.data.PairingUriParser
 import com.agydots.dot.data.PatchThreadRequest
+import com.agydots.dot.data.QueuedMessageItem
 import com.agydots.dot.data.QuietHoursConfig
 import com.agydots.dot.data.RichBlock
 import com.agydots.dot.data.RoutinePreset
