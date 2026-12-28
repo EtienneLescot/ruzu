@@ -254,27 +254,38 @@ async function main() {
 
   // 3. Optionally promote existing versionCode to Closed Testing (alpha)
   if (PROMOTE_CLOSED_VERSION && Number.isFinite(PROMOTE_CLOSED_VERSION)) {
+    let versionName = "1.7.2";
+    try {
+      const gradle = fs.readFileSync(
+        path.resolve(__dirname, "..", "..", "android", "app", "build.gradle.kts"),
+        "utf8"
+      );
+      const m = gradle.match(/versionName\s*=\s*"([^"]+)"/);
+      if (m?.[1]) versionName = m[1];
+    } catch {
+      // Fallback to default versionName
+    }
     await apiJson(token, "PUT", `${base}/edits/${editId}/tracks/alpha`, {
       track: "alpha",
       releases: [
         {
-          name: `1.7.1 (${PROMOTE_CLOSED_VERSION})`,
+          name: `${versionName} (${PROMOTE_CLOSED_VERSION})`,
           versionCodes: [String(PROMOTE_CLOSED_VERSION)],
           status: "completed",
           releaseNotes: [
             {
               language: "fr-FR",
-              text: "Ruzu — Ton gardien IA : interface bilingue Français / Anglais automatique selon la langue du téléphone.",
+              text: "Messagerie continue sans blocage (file d'attente, réorientation en cours de réponse, priorisation en 1 tap), autofill Google Password Manager en 2 étapes et correctif notifications push Android.",
             },
             {
               language: "en-US",
-              text: "Ruzu — Your AI Keeper: full English & French localization adapting automatically to your phone language.",
+              text: "Continuous non-blocking messaging (live steering, smart queue, 1-tap prioritize), 2-step Google Password Manager autofill, and Android push notification delivery fix.",
             },
           ],
         },
       ],
     });
-    console.log(`Assigned versionCode ${PROMOTE_CLOSED_VERSION} to alpha track`);
+    console.log(`Assigned ${versionName} (${PROMOTE_CLOSED_VERSION}) to alpha track`);
   }
 
   // 4. Commit edit
