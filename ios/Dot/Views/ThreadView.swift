@@ -950,36 +950,21 @@ struct ThreadView: View {
 
                 let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                     !viewModel.pendingImages.isEmpty
-                if viewModel.isSending {
-                    Button {
-                        Task { await viewModel.cancelCurrentRun() }
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.caption.weight(.bold))
-                            .padding(9)
-                            .background(canSend ? Color.red.opacity(0.18) : Color.red)
-                            .foregroundStyle(canSend ? Color.red : Color.white)
-                            .clipShape(Circle())
-                    }
-                    .accessibilityLabel(tr("Arrêter", "Stop"))
+                Button {
+                    let toSend = draft
+                    draft = ""
+                    speech.stop()
+                    Task { await viewModel.sendMessage(toSend) }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .fontWeight(.semibold)
+                        .padding(10)
+                        .background(canSend ? RuzuTheme.textHi : surfaceVariant)
+                        .foregroundStyle(canSend ? RuzuTheme.shell : RuzuTheme.textMuted)
+                        .clipShape(Circle())
                 }
-                if !viewModel.isSending || canSend {
-                    Button {
-                        let toSend = draft
-                        draft = ""
-                        speech.stop()
-                        Task { await viewModel.sendMessage(toSend) }
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .fontWeight(.semibold)
-                            .padding(10)
-                            .background(canSend ? RuzuTheme.textHi : surfaceVariant)
-                            .foregroundStyle(canSend ? RuzuTheme.shell : RuzuTheme.textMuted)
-                            .clipShape(Circle())
-                    }
-                    .disabled(!canSend)
-                    .accessibilityLabel(tr("Envoyer", "Send"))
-                }
+                .disabled(!canSend)
+                .accessibilityLabel(tr("Envoyer", "Send"))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

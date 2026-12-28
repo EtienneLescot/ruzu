@@ -64,7 +64,6 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AssistChip
@@ -1791,33 +1790,18 @@ private fun ComposerBar(
                 }
 
                 val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
-                if (isSending) {
-                    FilledIconButton(
-                        onClick = onCancelRun,
-                        modifier = Modifier.size(36.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = DotError.copy(alpha = if (canSend) 0.18f else 1f),
-                            contentColor = if (canSend) DotError else Color.White
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = tr("Arrêter", "Stop"), modifier = Modifier.size(17.dp))
-                    }
-                }
-                if (!isSending || canSend) {
-                    if (isSending) Spacer(Modifier.width(4.dp))
-                    FilledIconButton(
-                        onClick = onSend,
-                        enabled = canSend,
-                        modifier = Modifier.size(38.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = RuzuTextHi,
-                            contentColor = RuzuOnInk,
-                            disabledContainerColor = Color.Transparent,
-                            disabledContentColor = DotTextMuted.copy(alpha = 0.45f)
-                        )
-                    ) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = tr("Envoyer", "Send"), modifier = Modifier.size(19.dp))
-                    }
+                FilledIconButton(
+                    onClick = onSend,
+                    enabled = canSend,
+                    modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = RuzuTextHi,
+                        contentColor = RuzuOnInk,
+                        disabledContainerColor = Color.Transparent,
+                        disabledContentColor = DotTextMuted.copy(alpha = 0.45f)
+                    )
+                ) {
+                    Icon(Icons.Rounded.ArrowUpward, contentDescription = tr("Envoyer", "Send"), modifier = Modifier.size(19.dp))
                 }
             }
         }

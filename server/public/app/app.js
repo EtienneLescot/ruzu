@@ -2912,15 +2912,11 @@ function updateStreamingCardDom(changed = "all") {
 }
 
 function syncComposerState() {
-  const isSending = state.streamingByThread.has(state.activeThreadId);
   const input = $("composer-input");
   const sendBtn = $("btn-send-msg");
-  const stopBtn = $("btn-stop-msg");
   const hasContent = Boolean(input.value.trim() || state.pendingImages.length > 0);
 
-  // Composer stays always open & sendable even while Ruzu is running; Stop appears discretely alongside
-  stopBtn.classList.toggle("hidden", !isSending);
-  sendBtn.classList.toggle("hidden", isSending && !hasContent);
+  // Continuous messaging: composer stays always open and sendable while Ruzu is running
   sendBtn.disabled = !hasContent;
 }
 
@@ -3026,19 +3022,6 @@ async function cancelQueuedMessage(queueId) {
   try {
     await apiFetch(`/api/messages/queue/${encodeURIComponent(queueId)}`, { method: "DELETE" });
     showToast("Message retiré de la file.");
-  } catch (err) {
-    showToast(err.message, "err");
-  }
-}
-
-async function cancelGeneration() {
-  try {
-    await apiFetch("/api/cancel", { method: "POST", body: { threadId: state.activeThreadId } });
-    state.streamingByThread.delete(state.activeThreadId);
-    stopBrowserPreviewPolling();
-    renderChat();
-    syncComposerState();
-    showToast("Génération interrompue.");
   } catch (err) {
     showToast(err.message, "err");
   }
@@ -5612,7 +5595,6 @@ function bindEvents() {
   });
 
   $("btn-send-msg").addEventListener("click", () => void sendMessage());
-  $("btn-stop-msg").addEventListener("click", () => void cancelGeneration());
   $("btn-attach-image").addEventListener("click", () => $("image-file-input").click());
   $("image-file-input").addEventListener("change", (e) => {
     addImageFiles(e.target.files);
