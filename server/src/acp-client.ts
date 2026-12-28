@@ -210,6 +210,8 @@ export class AcpClient {
   private activeThreadId = "main";
   private activeBrowserUrl: string | null = null;
   private activeText = "";
+  private activeConcurrentPrompts: Array<Promise<{ stopReason?: string } | null>> = [];
+  private sawSubTurnBoundaryAfterText = false;
   private stderrTail = "";
   private pendingToolsRefresh = false;
   private closed = false;
@@ -360,6 +362,8 @@ export class AcpClient {
     this.sessionsNeedingSystemPrompt.clear();
     this.activeSessionId = null;
     this.activePriorityKind = null;
+    this.activeConcurrentPrompts = [];
+    this.sawSubTurnBoundaryAfterText = false;
     this.rl?.close();
     this.rl = null;
     this.proc = null;
@@ -421,8 +425,17 @@ export class AcpClient {
       const kind = String(update.sessionUpdate || "");
 
       if (kind === "agent_message_chunk") {
-        const delta = extractText(update.content);
+        let delta = extractText(update.content);
         if (delta) {
+          if (
+            this.sawSubTurnBoundaryAfterText &&
+            this.activeText.length > 0 &&
+            !this.activeText.endsWith("\n") &&
+            !/^\s*\n/.test(delta)
+          ) {
+            delta = `\n\n${delta}`;
+          }
+          this.sawSubTurnBoundaryAfterText = false;
           this.activeText += delta;
           this.activeCallbacks?.onDelta?.(delta);
         }
@@ -432,6 +445,9 @@ export class AcpClient {
       if (kind === "agent_thought_chunk") {
         const delta = extractText(update.content);
         if (delta) {
+          if (this.activeText.trim().length > 0) {
+            this.sawSubTurnBoundaryAfterText = true;
+          }
           this.activeCallbacks?.onThought?.(delta);
         }
         return;
@@ -501,6 +517,9 @@ export class AcpClient {
       }
 
       if (kind === "usage_update") {
+        if (this.activeText.trim().length > 0) {
+          this.sawSubTurnBoundaryAfterText = true;
+        }
         this.activeCallbacks?.onUsage?.(update);
       }
     }
@@ -775,6 +794,10 @@ export class AcpClient {
         },
         this.opts.requestTimeoutMs
       );
+      // Track handed-off concurrent prompt before waiting on the ack window:
+      // `agy acp` resolves the previous `session/prompt` immediately (~25ms) and streams
+      // all remaining / follow-up updates under this newer request ID until it settles.
+      this.activeConcurrentPrompts.push(reqPromise.catch(() => null));
 
       let settledEarly = false;
       const guarded = reqPromise.then(
@@ -942,12 +965,26 @@ export class AcpClient {
       this.activeThreadId = threadId;
       this.activeBrowserUrl = null;
       this.activeText = "";
+      this.activeConcurrentPrompts = [];
+      this.sawSubTurnBoundaryAfterText = false;
 
       try {
-        const res = await this.sendRequest<{ stopReason?: string }>("session/prompt", {
+        let res = await this.sendRequest<{ stopReason?: string }>("session/prompt", {
           sessionId,
           prompt: contentBlocks,
         });
+
+        // If one or more concurrent `session/prompt` steer requests were dispatched while this
+        // turn was active (e.g. `agy acp` handoff where the older request resolves immediately
+        // and transfers streaming ownership to the newer request), stay attached until ALL
+        // handed-off prompts have completed so no streamed output is ever dropped.
+        while (this.activeConcurrentPrompts.length > 0) {
+          const nextSteer = this.activeConcurrentPrompts.shift()!;
+          const steerFinal = await nextSteer;
+          if (steerFinal?.stopReason) {
+            res = steerFinal;
+          }
+        }
 
         const text = this.activeText.trim();
         const urlInText = extractUrl(text);
@@ -968,6 +1005,8 @@ export class AcpClient {
         this.activeCallbacks = null;
         this.activeSessionId = null;
         this.activePriorityKind = null;
+        this.activeConcurrentPrompts = [];
+        this.sawSubTurnBoundaryAfterText = false;
         if (this.pendingToolsRefresh && !this.closed && this.proc && !this.proc.killed) {
           this.pendingToolsRefresh = false;
           const prevProc = this.proc;

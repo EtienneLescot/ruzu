@@ -13,7 +13,7 @@ import { createHubServer, type HubServerHandle } from "../src/index.js";
  */
 function writeMockAcpScript(
   dir: string,
-  mode: "meta_steering" | "concurrent_prompt" | "none",
+  mode: "meta_steering" | "concurrent_prompt" | "concurrent_prompt_handoff" | "none",
   opts?: { turnDelayMs?: number; rejectSteerCode?: number; logFile?: string }
 ): string {
   const scriptPath = path.join(dir, `mock-acp-${mode}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mjs`);
@@ -112,7 +112,7 @@ rl.on("line", (line) => {
     const promptText = msg.params?.prompt?.[0]?.text || "";
 
     if (activeTurn && activeTurn.sid === sid) {
-      if (MODE === "concurrent_prompt") {
+      if (MODE === "concurrent_prompt" || MODE === "concurrent_prompt_handoff") {
         if (REJECT_STEER_CODE) {
           send({
             jsonrpc: "2.0",
@@ -122,7 +122,17 @@ rl.on("line", (line) => {
           return;
         }
         activeTurn.steered.push(promptText);
-        // Ack once active turn finishes (like agy acp)
+        if (MODE === "concurrent_prompt_handoff") {
+          // Exact agy acp 1.6.4 wire behavior: immediately resolve the previous session/prompt ID
+          // (~15ms) and transfer live stream & final completion ownership to the newer request ID!
+          const previousId = activeTurn.id;
+          activeTurn.id = msg.id;
+          setTimeout(() => {
+            send({ jsonrpc: "2.0", id: previousId, result: { stopReason: "end_turn" } });
+          }, 15);
+          return;
+        }
+        // Ack once active turn finishes
         activeTurn.concurrentIds.push(msg.id);
         return;
       }
@@ -136,19 +146,67 @@ rl.on("line", (line) => {
 
     const turn = { id: msg.id, sid, text: promptText, steered: [], concurrentIds: [], timer: null };
     activeTurn = turn;
-    send({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId: sid,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Début: " } },
-      },
-    });
+    if (MODE === "concurrent_prompt_handoff") {
+      // Emit only a tool call before steering arrives (zero text yet -> would produce '(Aucune réponse texte)' if handoff breaks)
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "t-amz-1",
+            title: "browser_navigate",
+            status: "running",
+          },
+        },
+      });
+    } else {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Début: " } },
+        },
+      });
+    }
 
     turn.timer = setTimeout(() => {
       if (activeTurn !== turn) return;
       activeTurn = null;
       const steeredSuffix = turn.steered.length ? " | STEERED=" + turn.steered.join(" + ") : "";
+      if (MODE === "concurrent_prompt_handoff") {
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Partie 1 (" + turn.text.slice(-120) + ")." },
+            },
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: sid, update: { sessionUpdate: "usage_update" } },
+        });
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Suite" + steeredSuffix },
+            },
+          },
+        });
+        send({ jsonrpc: "2.0", id: turn.id, result: { stopReason: "end_turn" } });
+        return;
+      }
       send({
         jsonrpc: "2.0",
         method: "session/update",
@@ -220,7 +278,7 @@ describe("Continuous non-blocking messaging & capability-aware ACP steering", ()
   });
 
   async function bootHub(
-    mode: "meta_steering" | "concurrent_prompt" | "none",
+    mode: "meta_steering" | "concurrent_prompt" | "concurrent_prompt_handoff" | "none",
     opts?: { turnDelayMs?: number; rejectSteerCode?: number; idleDebounceMs?: number; steerAckWindowMs?: number }
   ) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-cont-"));
@@ -419,6 +477,47 @@ describe("Continuous non-blocking messaging & capability-aware ACP steering", ()
     expect(blockedBody.delivery).toBe("held_approval");
     expect(blockedBody.queueId).toBeTruthy();
     blockedCtx.ws.close();
+  });
+
+  it("keeps streaming attached across chained agy acp concurrent session/prompt handoffs without empty reply", async () => {
+    const ctx = await bootHub("concurrent_prompt_handoff", { turnDelayMs: 450, steerAckWindowMs: 60 });
+
+    const r1 = await fetch(`${ctx.base}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Cherche 2 hubs USB-C HDMI", clientMessageId: "h-1", async: true }),
+    });
+    expect(r1.status).toBe(202);
+    await waitForWsEvent(ctx.wsEvents, (e) => e.type === "chat:tool");
+
+    // 2nd message triggers immediate early resolution of prompt #1 (15ms) while stream transfers to prompt #2
+    const r2 = await fetch(`${ctx.base}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Ajoute aussi clavier et souris", clientMessageId: "h-2", async: true }),
+    });
+    const b2 = (await r2.json()) as { delivery: string };
+    expect(b2.delivery).toBe("steered");
+
+    // 3rd chained message triggers immediate early resolution of prompt #2 -> stream transfers to prompt #3
+    const r3 = await fetch(`${ctx.base}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Avec switchs Everglide Oreo", clientMessageId: "h-3", async: true }),
+    });
+    const b3 = (await r3.json()) as { delivery: string };
+    expect(b3.delivery).toBe("steered");
+
+    const done = await waitForWsEvent(ctx.wsEvents, (e) => e.type === "chat:done", 6000);
+    const doneMsg = done.message as { text: string };
+    expect(doneMsg.text).not.toContain("(Aucune réponse texte)");
+    expect(doneMsg.text).toContain("Partie 1");
+    expect(doneMsg.text).toContain("\n\nSuite | STEERED=Ajoute aussi clavier et souris + Avec switchs Everglide Oreo");
+
+    // Confirm only 1 final assistant message was persisted (no premature empty assistant bubble!)
+    const assistantMessages = ctx.hub.db.listMessages("main", 20).filter((m) => m.role === "assistant");
+    expect(assistantMessages).toHaveLength(1);
+    ctx.ws.close();
   });
 
   it("uses non-destructive collect queue on non-steering adapters (and on images), coalescing burst messages without session/cancel", async () => {
