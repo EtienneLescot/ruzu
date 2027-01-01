@@ -654,7 +654,7 @@ fun ThreadScreen(
                             }
                         }
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = showScrollToBottom,
                             enter = fadeIn(RuzuMotion.effectsFast(reduceMotion)) +
                                 scaleIn(initialScale = 0.84f, animationSpec = RuzuMotion.spatialFast(reduceMotion)),
