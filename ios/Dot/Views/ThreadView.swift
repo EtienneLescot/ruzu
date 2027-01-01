@@ -20,6 +20,7 @@ struct ThreadView: View {
     @State private var headerMascotState: RuzuMascotState = .idle
     @State private var happyTask: Task<Void, Never>?
     @State private var isAtBottom = true
+    @State private var pendingAfterSettingsDismiss: (@MainActor () -> Void)?
 
     // Native iOS 17 .sensoryFeedback triggers
     @State private var sendFeedbackTrigger = 0
@@ -93,8 +94,15 @@ struct ThreadView: View {
             .sheet(isPresented: $viewModel.isRoutinesOpen) {
                 RoutinesSheet(viewModel: viewModel)
             }
-            .sheet(isPresented: $viewModel.isSettingsOpen) {
-                SettingsSheet(viewModel: viewModel)
+            .sheet(isPresented: $viewModel.isSettingsOpen, onDismiss: {
+                if let next = pendingAfterSettingsDismiss {
+                    pendingAfterSettingsDismiss = nil
+                    next()
+                }
+            }) {
+                SettingsSheet(viewModel: viewModel) { action in
+                    pendingAfterSettingsDismiss = action
+                }
             }
             .sheet(isPresented: $viewModel.isPermissionsOpen) {
                 PermissionsSheet(viewModel: viewModel)
@@ -356,6 +364,7 @@ struct ThreadView: View {
                 }
                 .buttonStyle(RuzuSpringButtonStyle())
                 .accessibilityLabel(tr("Fils de discussion Ruzu", "Ruzu threads"))
+                .accessibilityIdentifier("ruzu.thread.threadsButton")
 
                 Spacer()
 
@@ -371,6 +380,7 @@ struct ThreadView: View {
                 }
                 .buttonStyle(RuzuSpringButtonStyle())
                 .accessibilityLabel(tr("Réglages", "Settings"))
+                .accessibilityIdentifier("ruzu.thread.settingsButton")
             }
             .padding(.horizontal, 14)
             .padding(.top, 6)
@@ -396,6 +406,7 @@ struct ThreadView: View {
                 }
                 .buttonStyle(RuzuSpringButtonStyle())
                 .padding(.horizontal, 14)
+                .accessibilityIdentifier("ruzu.thread.demoBanner")
             }
 
             if !viewModel.sentinelSessions.isEmpty {
@@ -1197,6 +1208,7 @@ struct ThreadView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 8)
                     .foregroundStyle(RuzuTheme.textHi)
+                    .accessibilityIdentifier("ruzu.composer.input")
 
                 let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                     !viewModel.pendingImages.isEmpty
@@ -1225,6 +1237,7 @@ struct ThreadView: View {
                 .buttonStyle(RuzuSpringButtonStyle(pressedScale: 0.90))
                 .disabled(!canSend)
                 .accessibilityLabel(tr("Envoyer", "Send"))
+                .accessibilityIdentifier("ruzu.composer.send")
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)

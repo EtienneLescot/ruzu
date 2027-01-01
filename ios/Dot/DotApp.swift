@@ -5,7 +5,15 @@ import SwiftUI
 struct DotApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @State private var viewModel = DotViewModel()
+    @State private var viewModel: DotViewModel
+
+    @MainActor
+    init() {
+        if ProcessInfo.processInfo.arguments.contains("--uitesting-reset") {
+            KeychainStore().clearToOnboarding()
+        }
+        _viewModel = State(initialValue: DotViewModel())
+    }
 
     var body: some Scene {
         WindowGroup {

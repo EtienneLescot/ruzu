@@ -295,6 +295,7 @@ struct VaultApprovalSheet: View {
                             Task { await viewModel.rejectVaultRequest(approval) }
                         }
                         .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("ruzu.vault.cancelButton")
                     }
                 }
                 .listRowBackground(RuzuTheme.card.opacity(0.86))
@@ -356,6 +357,7 @@ struct VaultApprovalSheet: View {
         }
         .listRowBackground(highlighted ? RuzuTheme.jadeTint : RuzuTheme.card.opacity(0.86))
         .disabled(viewModel.isFulfillingApproval)
+        .accessibilityIdentifier("ruzu.vault.choice.\(option.id)")
     }
 
     @MainActor

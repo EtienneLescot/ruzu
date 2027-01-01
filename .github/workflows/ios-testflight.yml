@@ -30,21 +30,41 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build and run iOS Simulator unit tests & visual snapshots
+      - name: Build and run iOS Simulator unit, E2E UI & visual snapshot tests
         run: |
-          mkdir -p /tmp/ruzu-ios-snapshots
+          rm -rf "$RUNNER_TEMP/E2E.xcresult" /tmp/ruzu-ios-snapshots
+          mkdir -p /tmp/ruzu-ios-snapshots/e2e
           SIM_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((dev["udid"] for rt,devs in sorted(d.items(), reverse=True) if "iOS" in rt for dev in devs if dev.get("isAvailable") and "iPhone" in dev.get("name","")), ""))')
           if [ -n "$SIM_ID" ]; then
-            echo "Testing on simulator UDID=$SIM_ID"
+            echo "Testing DotTests + DotUITests on simulator UDID=$SIM_ID"
             xcrun simctl boot "$SIM_ID" || true
             xcrun simctl bootstatus "$SIM_ID" -b
+
+            TEST_EXIT=0
             xcodebuild test \
               -project Ruzu.xcodeproj \
               -scheme Dot \
               -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -resultBundlePath "$RUNNER_TEMP/E2E.xcresult" \
               -destination "platform=iOS Simulator,id=$SIM_ID" \
               -skip-testing:DotTests/VisualSnapshotTests/testRecordAnimatedShowcase \
-              CODE_SIGNING_ALLOWED=NO
+              CODE_SIGN_IDENTITY="-" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=YES \
+              DEVELOPMENT_TEAM="" || TEST_EXIT=$?
+
+            if [ -d "$RUNNER_TEMP/E2E.xcresult" ]; then
+              xcrun xcresulttool export attachments \
+                --path "$RUNNER_TEMP/E2E.xcresult" \
+                --output-path /tmp/ruzu-ios-snapshots/e2e || true
+              xcrun xcresulttool get test-results summary \
+                --path "$RUNNER_TEMP/E2E.xcresult" > /tmp/ruzu-ios-snapshots/e2e/summary.json || true
+            fi
+
+            if [ "$TEST_EXIT" -ne 0 ]; then
+              ls -la /tmp/ruzu-ios-snapshots/ /tmp/ruzu-ios-snapshots/e2e/ || true
+              exit "$TEST_EXIT"
+            fi
 
             echo "Recording live 60fps animated showcase video on simulator UDID=$SIM_ID"
             xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force /tmp/ruzu-ios-snapshots/ios_ruzu_animations.mp4 &
@@ -58,11 +78,14 @@ jobs:
               -derivedDataPath "$RUNNER_TEMP/DerivedData" \
               -destination "platform=iOS Simulator,id=$SIM_ID" \
               -only-testing:DotTests/VisualSnapshotTests/testRecordAnimatedShowcase \
-              CODE_SIGNING_ALLOWED=NO || SHOWCASE_EXIT=$?
+              CODE_SIGN_IDENTITY="-" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=YES \
+              DEVELOPMENT_TEAM="" || SHOWCASE_EXIT=$?
 
             kill -INT "$REC_PID" || true
             wait "$REC_PID" || true
-            ls -lh /tmp/ruzu-ios-snapshots/ || true
+            ls -lh /tmp/ruzu-ios-snapshots/ /tmp/ruzu-ios-snapshots/e2e/ || true
             exit "$SHOWCASE_EXIT"
           else
             echo "No iOS Simulator runtime preinstalled; compiling for generic iOS Simulator"
@@ -70,15 +93,18 @@ jobs:
               -project Ruzu.xcodeproj \
               -scheme Dot \
               -destination 'generic/platform=iOS Simulator' \
-              CODE_SIGNING_ALLOWED=NO
+              CODE_SIGN_IDENTITY="-" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=YES \
+              DEVELOPMENT_TEAM=""
           fi
 
-      - name: Upload iOS visual snapshots & animation video
+      - name: Upload iOS visual snapshots, E2E screenshots & animation video
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ruzu-ios-visual-snapshots
-          path: /tmp/ruzu-ios-snapshots/*
+          path: /tmp/ruzu-ios-snapshots
           if-no-files-found: ignore
 
   deploy-testflight:

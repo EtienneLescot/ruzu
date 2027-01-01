@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsSheet: View {
     @Bindable var viewModel: DotViewModel
+    var onScheduleAfterDismiss: ((@escaping @MainActor () -> Void) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -16,7 +17,7 @@ struct SettingsSheet: View {
 
     private var appVersionString: String {
         let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.2"
-        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
+        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "20"
         return "v\(shortVer) (\(buildVer))"
     }
 
@@ -38,33 +39,38 @@ struct SettingsSheet: View {
                 Section(tr("Comptes & Coffre", "Accounts & Vault")) {
                     Button {
                         selectionTrigger += 1
-                        dismiss()
-                        viewModel.isExtensionsOpen = true
+                        dismissAndPerform {
+                            viewModel.isExtensionsOpen = true
+                        }
                     } label: {
                         Label(tr("Comptes, Connecteurs & Coffre", "Accounts, Connectors & Vault"), systemImage: "lock.shield")
                     }
+                    .accessibilityIdentifier("ruzu.settings.accountsVaultButton")
                 }
 
                 Section(tr("Contrôle & Transparence", "Control & Transparency")) {
                     Button {
                         selectionTrigger += 1
-                        dismiss()
-                        viewModel.memoryActivityInitialTab = 0
-                        viewModel.isMemoryActivityOpen = true
+                        dismissAndPerform {
+                            viewModel.memoryActivityInitialTab = 0
+                            viewModel.isMemoryActivityOpen = true
+                        }
                     } label: {
                         Label(tr("Mémoire, Activité & Fichiers", "Memory, Activity & Files"), systemImage: "brain.head.profile")
                     }
                     Button {
                         selectionTrigger += 1
-                        dismiss()
-                        viewModel.isRoutinesOpen = true
+                        dismissAndPerform {
+                            viewModel.isRoutinesOpen = true
+                        }
                     } label: {
                         Label(tr("Veilles & Routines", "Watchers & Routines"), systemImage: "clock")
                     }
                     Button {
                         selectionTrigger += 1
-                        dismiss()
-                        viewModel.isLiveBrowserOpen = true
+                        dismissAndPerform {
+                            viewModel.isLiveBrowserOpen = true
+                        }
                     } label: {
                         Label(tr("Navigateur en direct", "Live Browser"), systemImage: "globe")
                     }
@@ -215,14 +221,17 @@ struct SettingsSheet: View {
                 Section {
                     Button(tr("Synchronisation Chrome (avancé)", "Chrome sync (advanced)")) {
                         selectionTrigger += 1
-                        dismiss()
-                        Task { await viewModel.openGoogleSignInInLiveBrowser() }
+                        dismissAndPerform {
+                            Task { await viewModel.openGoogleSignInInLiveBrowser() }
+                        }
                     }
                     Button(tr("Changer de serveur (écran d'accueil)", "Switch server (welcome screen)")) {
                         selectionTrigger += 1
-                        dismiss()
-                        viewModel.exitToOnboarding()
+                        dismissAndPerform {
+                            viewModel.exitToOnboarding()
+                        }
                     }
+                    .accessibilityIdentifier("ruzu.settings.switchServerButton")
                     Button(tr("Nouveau fil (effacer l'historique)", "New thread (clear history)"), role: .destructive) {
                         warningTrigger += 1
                         Task { await viewModel.resetThread() }
@@ -255,10 +264,25 @@ struct SettingsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("Fermer", "Close")) { dismiss() }
+                        .accessibilityIdentifier("ruzu.settings.closeButton")
                 }
             }
         }
         .ruzuGlassSheet()
+    }
+
+    @MainActor
+    private func dismissAndPerform(_ action: @escaping @MainActor () -> Void) {
+        if let onScheduleAfterDismiss {
+            onScheduleAfterDismiss(action)
+            dismiss()
+        } else {
+            dismiss()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(420))
+                action()
+            }
+        }
     }
 
     @ViewBuilder

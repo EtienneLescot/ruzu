@@ -615,6 +615,7 @@ struct ExtensionsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("Fermer", "Close")) { dismiss() }
+                        .accessibilityIdentifier("ruzu.extensions.closeButton")
                 }
             }
         }

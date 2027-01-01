@@ -44,6 +44,7 @@ struct OnboardingView: View {
                             .font(.title2.weight(.semibold))
                             .foregroundStyle(RuzuTheme.textHi)
                             .padding(.top, 2)
+                            .accessibilityIdentifier("ruzu.onboarding.title")
 
                         Text(tr(
                             "Ton gardien IA dans ta maison numérique privée.\nScanne le QR code affiché à la fin de ton installation.",
@@ -97,6 +98,7 @@ struct OnboardingView: View {
                                         .strokeBorder(RuzuTheme.line, lineWidth: 0.8)
                                 )
                                 .foregroundStyle(RuzuTheme.textHi)
+                                .accessibilityIdentifier("ruzu.onboarding.urlField")
 
                             if !urlInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("ruzu://")
                                 && PairingUriParser.parse(urlInput) == nil {
@@ -161,6 +163,7 @@ struct OnboardingView: View {
                         }
                         .buttonStyle(RuzuSpringButtonStyle())
                         .disabled(viewModel.isPairing)
+                        .accessibilityIdentifier("ruzu.onboarding.scanQrButton")
 
                         Button {
                             secondaryTapTrigger += 1
@@ -177,6 +180,7 @@ struct OnboardingView: View {
                         }
                         .buttonStyle(RuzuSpringButtonStyle())
                         .disabled(viewModel.isPairing)
+                        .accessibilityIdentifier("ruzu.onboarding.manualButton")
 
                         Button {
                             secondaryTapTrigger += 1
@@ -190,6 +194,7 @@ struct OnboardingView: View {
                         }
                         .buttonStyle(RuzuSpringButtonStyle())
                         .disabled(viewModel.isPairing)
+                        .accessibilityIdentifier("ruzu.onboarding.demoButton")
                     }
                     .padding(.top, 8)
                     .opacity(hasAppeared ? 1 : 0)
