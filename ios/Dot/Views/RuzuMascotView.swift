@@ -82,10 +82,14 @@ struct RuzuMascot: View {
         interactive && size >= 48 && state != .shield && state != .launch
     }
 
+    private static let lightCoralBody = Color(red: 0xD8 / 255.0, green: 0x4E / 255.0, blue: 0x36 / 255.0)
+    private static let lightForestFace = Color(red: 0x16 / 255.0, green: 0x44 / 255.0, blue: 0x2A / 255.0)
+
     var body: some View {
-        let isDark = colorScheme == .dark
-        let bodyColor = (showSealBackground || isDark) ? RuzuTheme.mascotPaper : RuzuTheme.seal
-        let faceColor = (showSealBackground || isDark) ? RuzuTheme.seal : RuzuTheme.mascotPaper
+        let isDarkOrSeal = showSealBackground || colorScheme == .dark
+        let bodyColor = isDarkOrSeal ? RuzuTheme.mascotPaper : Self.lightCoralBody
+        let faceColor = isDarkOrSeal ? RuzuTheme.seal : Self.lightForestFace
+        let catchlightColor = isDarkOrSeal ? RuzuTheme.mascotPaper : Color.white
 
         Group {
             if needsActiveTimeline {
@@ -106,6 +110,7 @@ struct RuzuMascot: View {
                         RuzuMascotFaceCanvas(
                             bodyColor: bodyColor,
                             faceColor: faceColor,
+                            catchlightColor: catchlightColor,
                             showSealBackground: showSealBackground,
                             eyeScaleY: eyeScaleY,
                             gazeX: gazeX,
@@ -131,6 +136,7 @@ struct RuzuMascot: View {
                     RuzuMascotFaceCanvas(
                         bodyColor: bodyColor,
                         faceColor: faceColor,
+                        catchlightColor: catchlightColor,
                         showSealBackground: showSealBackground,
                         eyeScaleY: eyeScaleY,
                         gazeX: gazeX,
@@ -746,6 +752,7 @@ private struct RuzuOptionalTapModifier: ViewModifier {
 private struct RuzuMascotFaceCanvas: View, Animatable {
     let bodyColor: Color
     let faceColor: Color
+    let catchlightColor: Color
     let showSealBackground: Bool
 
     var eyeScaleY: CGFloat
@@ -844,8 +851,8 @@ private struct RuzuMascotFaceCanvas: View, Animatable {
                         width: 23.0 * s,
                         height: 23.0 * s
                     )
-                    ctx.fill(Path(ellipseIn: leftHl), with: .color(bodyColor.opacity(hlAlpha)))
-                    ctx.fill(Path(ellipseIn: rightHl), with: .color(bodyColor.opacity(hlAlpha)))
+                    ctx.fill(Path(ellipseIn: leftHl), with: .color(catchlightColor.opacity(hlAlpha)))
+                    ctx.fill(Path(ellipseIn: rightHl), with: .color(catchlightColor.opacity(hlAlpha)))
                 }
             }
 

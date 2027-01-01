@@ -53,6 +53,8 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 private val MascotPaper = Color(0xFFF5F2E9)
+private val MascotCoralLight = Color(0xFFD84E36)
+private val MascotForestLight = Color(0xFF16442A)
 
 /**
  * Unified 8-state expressive rig for the Ruzu house-keeper mascot.
@@ -87,8 +89,10 @@ fun RuzuMascot(
     val palette = LocalRuzuColors.current
     val haptics = rememberRuzuHaptics()
 
-    val bodyColor = if (showSealBackground || palette.isDark) MascotPaper else RuzuSeal
-    val faceColor = if (showSealBackground || palette.isDark) RuzuSeal else MascotPaper
+    val useDarkOrSealPolarity = showSealBackground || palette.isDark
+    val bodyColor = if (useDarkOrSealPolarity) MascotPaper else MascotCoralLight
+    val faceColor = if (useDarkOrSealPolarity) RuzuSeal else MascotForestLight
+    val catchlightColor = if (useDarkOrSealPolarity) MascotPaper else Color.White
     val positiveColor = palette.positive
     val accentColor = palette.accent
 
@@ -810,14 +814,14 @@ fun RuzuMascot(
                 val catchPy = (gy * 1.15f).coerceIn(-16f, 16f)
                 if (eyeScaleY.value * leftEyeWink.value > 0.5f) {
                     drawCircle(
-                        color = bodyColor,
+                        color = catchlightColor,
                         radius = 11.5f * scale,
                         center = Offset(sx(371f + catchPx), sy(458f + catchPy))
                     )
                 }
                 if (eyeScaleY.value > 0.5f) {
                     drawCircle(
-                        color = bodyColor,
+                        color = catchlightColor,
                         radius = 11.5f * scale,
                         center = Offset(sx(613f + catchPx), sy(458f + catchPy))
                     )

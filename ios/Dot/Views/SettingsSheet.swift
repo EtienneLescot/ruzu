@@ -15,8 +15,8 @@ struct SettingsSheet: View {
     @State private var warningTrigger = 0
 
     private var appVersionString: String {
-        let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.1"
-        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "18"
+        let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.2"
+        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(shortVer) (\(buildVer))"
     }
 
