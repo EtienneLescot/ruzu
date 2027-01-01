@@ -1,5 +1,11 @@
 package com.agydots.dot.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -18,18 +24,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,7 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +60,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.agydots.dot.ui.components.DomainAutofillWebView
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMascot
+import com.agydots.dot.ui.components.RuzuMascotState
+import com.agydots.dot.ui.components.RuzuSentinelPulse
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
@@ -69,12 +75,13 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccent
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuJade
-import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeOnBadge
 import com.agydots.dot.ui.theme.RuzuJadeTint
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.vault.VaultApprovalRequest
@@ -107,6 +114,8 @@ fun VaultApprovalDialog(
     var password by remember(approval.id, approval.domain) { mutableStateOf("") }
     var otpCode by rememberSaveable(approval.id, step) { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     LaunchedEffect(approval.id, isChoice) {
         if (isChoice || showGpmPrimary) {
             keyboardController?.hide()
@@ -125,21 +134,10 @@ fun VaultApprovalDialog(
         titleContentColor = DotText,
         textContentColor = DotText,
         icon = {
-            Icon(
-                when {
-                    isSentinel -> Icons.Rounded.Security
-                    isChoice -> Icons.Rounded.TouchApp
-                    isSignup -> Icons.Rounded.PersonAdd
-                    step == "2fa_code" || step == "2fa_push" -> Icons.Rounded.Security
-                    else -> Icons.Rounded.Lock
-                },
-                contentDescription = null,
-                tint = when {
-                    isSentinel -> RuzuAccent
-                    isChoice -> DotPrimary
-                    else -> DotEmerald
-                },
-                modifier = Modifier.size(30.dp)
+            RuzuMascot(
+                size = 46.dp,
+                state = RuzuMascotState.Shield,
+                showSealBackground = isSentinel
             )
         },
         title = {
@@ -221,13 +219,24 @@ fun VaultApprovalDialog(
                                         description = opt.description,
                                         highlighted = idx == 0,
                                         isSubmitting = isSubmitting,
-                                        onClick = { onSelectChoice(opt.id) }
+                                        onClick = {
+                                            haptics.confirm()
+                                            onSelectChoice(opt.id)
+                                        }
                                     )
                                 }
 
                                 if (secondaryOptions.isNotEmpty()) {
+                                    val secChevron by animateFloatAsState(
+                                        targetValue = if (showSecondary) 180f else 0f,
+                                        animationSpec = RuzuMotion.spatialFast(reduceMotion),
+                                        label = "vaultSecondaryChevron"
+                                    )
                                     TextButton(
-                                        onClick = { showSecondary = !showSecondary },
+                                        onClick = {
+                                            haptics.tick()
+                                            showSecondary = !showSecondary
+                                        },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -238,13 +247,19 @@ fun VaultApprovalDialog(
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Icon(
-                                            if (showSecondary) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            Icons.Rounded.ExpandMore,
                                             contentDescription = null,
                                             tint = DotTextMuted,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .rotate(secChevron)
                                         )
                                     }
-                                    if (showSecondary) {
+                                    AnimatedVisibility(
+                                        visible = showSecondary,
+                                        enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                                        exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                                    ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             secondaryOptions.forEach { opt ->
                                                 ChoiceOptionCard(
@@ -252,7 +267,10 @@ fun VaultApprovalDialog(
                                                     description = opt.description,
                                                     highlighted = false,
                                                     isSubmitting = isSubmitting,
-                                                    onClick = { onSelectChoice(opt.id) }
+                                                    onClick = {
+                                                        haptics.confirm()
+                                                        onSelectChoice(opt.id)
+                                                    }
                                                 )
                                             }
                                         }
@@ -345,10 +363,10 @@ fun VaultApprovalDialog(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = DotEmerald
+                                RuzuSentinelPulse(
+                                    size = 26.dp,
+                                    color = DotEmerald,
+                                    accentColor = RuzuAccent
                                 )
                                 Text(
                                     tr(
@@ -412,6 +430,7 @@ fun VaultApprovalDialog(
                 isSignup -> {
                     Button(
                         onClick = {
+                            haptics.confirm()
                             if (useManualCredentials && password.isNotBlank()) {
                                 onApproveWithNativeAuthBiometrics(username, password)
                             } else {
@@ -419,10 +438,15 @@ fun VaultApprovalDialog(
                             }
                         },
                         enabled = !isSubmitting && username.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurfaceVariant,
+                            disabledContentColor = DotTextMuted
+                        )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                            RuzuInlineSpinner(size = 16.dp)
                         } else {
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -433,12 +457,20 @@ fun VaultApprovalDialog(
 
                 step == "2fa_code" -> {
                     Button(
-                        onClick = { onSubmit2faCode(otpCode.trim()) },
+                        onClick = {
+                            haptics.confirm()
+                            onSubmit2faCode(otpCode.trim())
+                        },
                         enabled = !isSubmitting && otpCode.trim().isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurfaceVariant,
+                            disabledContentColor = DotTextMuted
+                        )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                            RuzuInlineSpinner(size = 16.dp)
                         } else {
                             Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -449,12 +481,20 @@ fun VaultApprovalDialog(
 
                 step == "2fa_push" -> {
                     Button(
-                        onClick = onConfirmPush,
+                        onClick = {
+                            haptics.confirm()
+                            onConfirmPush()
+                        },
                         enabled = !isSubmitting,
-                        colors = ButtonDefaults.buttonColors(containerColor = DotEmerald, contentColor = Color.Black)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurfaceVariant,
+                            disabledContentColor = DotTextMuted
+                        )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                            RuzuInlineSpinner(size = 16.dp)
                         } else {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -465,7 +505,10 @@ fun VaultApprovalDialog(
 
                 step == "captcha" -> {
                     Button(
-                        onClick = onOpenBrowserFallback,
+                        onClick = {
+                            haptics.tap()
+                            onOpenBrowserFallback()
+                        },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RuzuTextHi,
                             contentColor = RuzuOnInk
@@ -477,7 +520,10 @@ fun VaultApprovalDialog(
 
                 approval.gpmEnabled && !useManualCredentials -> {
                     Button(
-                        onClick = { onApproveWithGpmBiometrics(null) },
+                        onClick = {
+                            haptics.confirm()
+                            onApproveWithGpmBiometrics(null)
+                        },
                         enabled = !isSubmitting,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = DotEmerald,
@@ -487,7 +533,7 @@ fun VaultApprovalDialog(
                         )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = RuzuOnInk)
+                            RuzuInlineSpinner(size = 16.dp)
                         } else {
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -498,7 +544,10 @@ fun VaultApprovalDialog(
 
                 else -> {
                     Button(
-                        onClick = { onApproveWithNativeAuthBiometrics(username, password) },
+                        onClick = {
+                            haptics.confirm()
+                            onApproveWithNativeAuthBiometrics(username, password)
+                        },
                         enabled = !isSubmitting && username.isNotBlank() && password.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RuzuTextHi,
@@ -508,7 +557,7 @@ fun VaultApprovalDialog(
                         )
                     ) {
                         if (isSubmitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = RuzuOnInk)
+                            RuzuInlineSpinner(size = 16.dp)
                         } else {
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
@@ -521,7 +570,10 @@ fun VaultApprovalDialog(
         dismissButton = {
             if (!isChoice || approval.allowCancel) {
                 OutlinedButton(
-                    onClick = onReject,
+                    onClick = {
+                        haptics.reject()
+                        onReject()
+                    },
                     enabled = !isSubmitting,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
                     border = BorderStroke(1.dp, DotBorder)
@@ -638,9 +690,8 @@ private fun ChoiceOptionCard(
             }
             Spacer(Modifier.width(8.dp))
             if (isSubmitting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
+                RuzuInlineSpinner(
+                    size = 16.dp,
                     color = DotPrimary
                 )
             } else {

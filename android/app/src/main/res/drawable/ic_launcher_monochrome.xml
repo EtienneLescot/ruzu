@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1000"
+    android:viewportHeight="1000">
+    <!-- Android 13+ Material You monochrome themed launcher icon with cutout face -->
+    <group
+        android:pivotX="500"
+        android:pivotY="500"
+        android:scaleX="0.76"
+        android:scaleY="0.76">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M474,250 C492,234 508,234 526,250 C580,292 688,374 742,434 C765,460 776,485 776,518 C776,628 672,738 500,738 C328,738 224,628 224,518 C224,485 235,460 258,434 C312,374 420,292 474,250 Z M379,437 A36,40 0 1,0 379,517 A36,40 0 1,0 379,437 Z M371,446.5 A11.5,11.5 0 1,0 371,469.5 A11.5,11.5 0 1,0 371,446.5 Z M621,437 A36,40 0 1,0 621,517 A36,40 0 1,0 621,437 Z M613,446.5 A11.5,11.5 0 1,0 613,469.5 A11.5,11.5 0 1,0 613,446.5 Z M461,515 C477,537 523,537 539,515 A10,10 0 0,1 553,529 C533,557 467,557 447,529 A10,10 0 0,1 461,515 Z" />
+    </group>
+</vector>

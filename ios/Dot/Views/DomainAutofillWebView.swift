@@ -15,9 +15,11 @@ struct DomainAutofillWebView: View {
     var passwordPlaceholder: String = "••••••••"
     var initialUsername: String = ""
     var clearPasswordSignal: Int = 0
+    var isDarkMode: Bool = true
     var onCredentialsChanged: (String, String) -> Void
     var onSubmit: (String, String) -> Void = { _, _ in }
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var useExactSubdomain = false
     @State private var latestUsername = ""
 
@@ -46,6 +48,7 @@ struct DomainAutofillWebView: View {
                 passwordPlaceholder: passwordPlaceholder,
                 initialUsername: latestUsername.isEmpty ? initialUsername : latestUsername,
                 clearPasswordSignal: clearPasswordSignal,
+                isDarkMode: colorScheme == .dark,
                 onCredentialsChanged: { u, p in
                     latestUsername = u
                     onCredentialsChanged(u, p)
@@ -115,6 +118,7 @@ private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
     var passwordPlaceholder: String = "••••••••"
     var initialUsername: String = ""
     var clearPasswordSignal: Int = 0
+    var isDarkMode: Bool = true
     var onCredentialsChanged: (String, String) -> Void
     var onSubmit: (String, String) -> Void = { _, _ in }
 
@@ -148,6 +152,7 @@ private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.backgroundColor = .clear
+        webView.overrideUserInterfaceStyle = isDarkMode ? .dark : .light
 
         loadForm(into: webView, coordinator: context.coordinator)
         return webView
@@ -155,9 +160,14 @@ private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
+        webView.overrideUserInterfaceStyle = isDarkMode ? .dark : .light
         let targetKey = "\(Self.normalizeDomain(domain))\(loginPath)"
         if context.coordinator.lastLoadedKey != targetKey {
             loadForm(into: webView, coordinator: context.coordinator)
+        } else if context.coordinator.lastIsDarkMode != isDarkMode {
+            context.coordinator.lastIsDarkMode = isDarkMode
+            let mode = isDarkMode ? "dark" : "light"
+            webView.evaluateJavaScript("document.documentElement.setAttribute('data-theme','\(mode)');")
         }
         if context.coordinator.lastClearSignal != clearPasswordSignal {
             context.coordinator.lastClearSignal = clearPasswordSignal
@@ -177,31 +187,48 @@ private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
         let targetUrlStr = "https://\(safeHost)\(safePath)"
         coordinator.lastLoadedKey = "\(safeHost)\(safePath)"
         coordinator.lastClearSignal = clearPasswordSignal
+        coordinator.lastIsDarkMode = isDarkMode
 
+        let themeAttr = isDarkMode ? "dark" : "light"
         let html = """
         <!DOCTYPE html>
-        <html lang="\(L10n.isFr ? "fr" : "en")">
+        <html lang="\(L10n.isFr ? "fr" : "en")" data-theme="\(themeAttr)">
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <style>
+          :root {
+            --ruzu-text: #181816;
+            --ruzu-muted: #5D5B54;
+            --ruzu-input-bg: #F0EFEA;
+            --ruzu-border: rgba(27, 26, 24, 0.16);
+            --ruzu-focus: #1F7446;
+            color-scheme: light dark;
+          }
+          :root[data-theme="dark"] {
+            --ruzu-text: #EEF0E6;
+            --ruzu-muted: #ACB5A6;
+            --ruzu-input-bg: #202E23;
+            --ruzu-border: rgba(236, 240, 228, 0.16);
+            --ruzu-focus: #A8C69C;
+          }
           * { box-sizing: border-box; }
           html, body {
             margin: 0; padding: 0; background: transparent;
-            color: #F3F4F6;
+            color: var(--ruzu-text);
             font-family: -apple-system, BlinkMacSystemFont, sans-serif;
             overflow: hidden;
           }
           form { display: flex; flex-direction: column; gap: 10px; padding: 2px 0; }
           .field { display: flex; flex-direction: column; gap: 4px; }
-          label { font-size: 12px; font-weight: 500; color: #9CA3AF; }
+          label { font-size: 12px; font-weight: 500; color: var(--ruzu-muted); }
           input {
             width: 100%; height: 44px; padding: 0 12px;
-            border-radius: 10px; border: 1px solid #38383A;
-            background: #1C1C1E; color: #FFFFFF; font-size: 16px;
+            border-radius: 10px; border: 1px solid var(--ruzu-border);
+            background: var(--ruzu-input-bg); color: var(--ruzu-text); font-size: 16px;
             outline: none;
           }
-          input:focus { border-color: #6366F1; }
+          input:focus { border-color: var(--ruzu-focus); }
         </style>
         </head>
         <body>
@@ -253,6 +280,7 @@ private struct DomainAutofillWebViewRepresentable: UIViewRepresentable {
         var parent: DomainAutofillWebViewRepresentable
         var lastLoadedKey: String = ""
         var lastClearSignal: Int = 0
+        var lastIsDarkMode: Bool = true
 
         init(_ parent: DomainAutofillWebViewRepresentable) {
             self.parent = parent

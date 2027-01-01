@@ -5,26 +5,32 @@ struct PermissionsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var selectionTrigger = 0
+    @State private var pushTrigger = 0
+
     private var permissions: PermissionsManager { viewModel.permissions }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    summaryCard
-                    capabilitiesSection
-                    pushTestSection
-                    universalLinksSection
-                    systemSettingsButton
+            ZStack {
+                RuzuAmbientCanvas()
+
+                ScrollView {
+                    VStack(spacing: 16) {
+                        summaryCard
+                        capabilitiesSection
+                        pushTestSection
+                        universalLinksSection
+                        systemSettingsButton
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
             }
-            .background(RuzuTheme.bg.ignoresSafeArea())
             .navigationTitle(tr("Autorisations & Liens", "Permissions & Links"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(RuzuTheme.card, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+            .sensoryFeedback(.selection, trigger: selectionTrigger)
+            .sensoryFeedback(.impact(weight: .medium, intensity: 0.7), trigger: pushTrigger)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("Fermer", "Close")) { dismiss() }
@@ -39,17 +45,19 @@ struct PermissionsSheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 
     private var summaryCard: some View {
         HStack(spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(RuzuTheme.positiveTint)
                     .frame(width: 48, height: 48)
                 Image(systemName: "checkmark.shield.fill")
                     .font(.title2)
                     .foregroundStyle(RuzuTheme.jade)
+                    .ruzuBounce(value: selectionTrigger)
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -73,10 +81,8 @@ struct PermissionsSheet: View {
                     .foregroundStyle(RuzuTheme.textMuted)
             }
         }
-        .padding(14)
-        .background(RuzuTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+        .padding(15)
+        .ruzuGlassCard(.card, cornerRadius: 20)
     }
 
     private var capabilitiesSection: some View {
@@ -94,6 +100,7 @@ struct PermissionsSheet: View {
                     state: permissions.notifications,
                     actionTitle: tr("Activer", "Enable")
                 ) {
+                    selectionTrigger += 1
                     Task { _ = await permissions.requestNotifications() }
                 }
 
@@ -104,6 +111,7 @@ struct PermissionsSheet: View {
                     state: permissions.microphone,
                     actionTitle: tr("Autoriser", "Allow")
                 ) {
+                    selectionTrigger += 1
                     Task { _ = await permissions.requestMicrophone() }
                 }
 
@@ -114,6 +122,7 @@ struct PermissionsSheet: View {
                     state: permissions.speechRecognition,
                     actionTitle: tr("Autoriser", "Allow")
                 ) {
+                    selectionTrigger += 1
                     Task { _ = await permissions.requestSpeechRecognition() }
                 }
 
@@ -124,6 +133,7 @@ struct PermissionsSheet: View {
                     state: permissions.camera,
                     actionTitle: tr("Autoriser", "Allow")
                 ) {
+                    selectionTrigger += 1
                     Task { _ = await permissions.requestCamera() }
                 }
 
@@ -174,6 +184,7 @@ struct PermissionsSheet: View {
                 .tint(RuzuTheme.jade)
             } else if state == .denied {
                 Button {
+                    selectionTrigger += 1
                     permissions.openSystemSettings()
                 } label: {
                     Label(tr("Réactiver dans Réglages iOS", "Re-enable in iOS Settings"), systemImage: "arrow.up.forward.app")
@@ -186,9 +197,7 @@ struct PermissionsSheet: View {
             }
         }
         .padding(14)
-        .background(RuzuTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(RuzuTheme.line, lineWidth: 1))
+        .ruzuGlassCard(.card, cornerRadius: 18)
     }
 
     private var biometryRow: some View {
@@ -219,9 +228,7 @@ struct PermissionsSheet: View {
             }
         }
         .padding(14)
-        .background(RuzuTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(RuzuTheme.line, lineWidth: 1))
+        .ruzuGlassCard(.card, cornerRadius: 18)
     }
 
     private var pushTestSection: some View {
@@ -236,6 +243,7 @@ struct PermissionsSheet: View {
                     Image(systemName: "paperplane.circle.fill")
                         .font(.title3)
                         .foregroundStyle(RuzuTheme.jade)
+                        .ruzuBounce(value: pushTrigger)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("Vérifier la réception push", "Verify push delivery"))
                             .font(.subheadline.weight(.semibold))
@@ -261,18 +269,17 @@ struct PermissionsSheet: View {
                         .foregroundStyle(isErr ? RuzuTheme.accent : RuzuTheme.jade)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RuzuTheme.elevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .background(RuzuTheme.elevated.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 Button {
+                    pushTrigger += 1
                     Task { await viewModel.sendTestPush() }
                 } label: {
                     if viewModel.isTestingPush {
-                        ProgressView()
-                            .tint(RuzuTheme.onInk)
+                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 6)
                     } else {
                         Label(tr("Tester une notification", "Send test notification"), systemImage: "bell.and.waves.left.and.right")
                             .font(.subheadline.weight(.semibold))
@@ -286,9 +293,7 @@ struct PermissionsSheet: View {
                 .disabled(viewModel.isTestingPush)
             }
             .padding(14)
-            .background(RuzuTheme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+            .ruzuGlassCard(.card, cornerRadius: 18)
         }
     }
 
@@ -324,26 +329,23 @@ struct PermissionsSheet: View {
                     .foregroundStyle(RuzuTheme.textMuted)
             }
             .padding(14)
-            .background(RuzuTheme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(RuzuTheme.line, lineWidth: 1))
+            .ruzuGlassCard(.card, cornerRadius: 18)
         }
     }
 
     private var systemSettingsButton: some View {
         Button {
+            selectionTrigger += 1
             permissions.openSystemSettings()
         } label: {
             Label(tr("Ouvrir les réglages iOS", "Open iOS Settings"), systemImage: "gearshape.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(RuzuTheme.textHi)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(RuzuTheme.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                .padding(.vertical, 13)
+                .ruzuGlassCard(.floatingBar, cornerRadius: 16, interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RuzuSpringButtonStyle())
         .padding(.bottom, 12)
     }
 

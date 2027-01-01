@@ -14,6 +14,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
@@ -147,7 +149,13 @@ private val RuzuMatsuDarkScheme = darkColorScheme(
     onSurface = MatsuDarkPalette.text,
     surfaceVariant = MatsuDarkPalette.surfaceVariant,
     onSurfaceVariant = MatsuDarkPalette.textMuted,
+    surfaceContainerLowest = Color(0xFF0A120C),
+    surfaceContainerLow = Color(0xFF131E15),
+    surfaceContainer = MatsuDarkPalette.surface,
+    surfaceContainerHigh = MatsuDarkPalette.surfaceVariant,
+    surfaceContainerHighest = Color(0xFF27382B),
     outline = MatsuDarkPalette.lineStrong,
+    outlineVariant = MatsuDarkPalette.line,
     error = MatsuDarkPalette.error,
     onError = Color.White
 )
@@ -167,9 +175,40 @@ private val RuzuPaperLightScheme = lightColorScheme(
     onSurface = PaperLightPalette.text,
     surfaceVariant = PaperLightPalette.surfaceVariant,
     onSurfaceVariant = PaperLightPalette.textMuted,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF7F6F2),
+    surfaceContainer = PaperLightPalette.shell,
+    surfaceContainerHigh = PaperLightPalette.surfaceVariant,
+    surfaceContainerHighest = Color(0xFFE7E4DC),
     outline = PaperLightPalette.lineStrong,
+    outlineVariant = PaperLightPalette.line,
     error = PaperLightPalette.error,
     onError = Color.White
+)
+
+private val BaseTypography = Typography()
+private val RuzuTypography = Typography(
+    headlineMedium = BaseTypography.headlineMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.5).sp
+    ),
+    titleLarge = BaseTypography.titleLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.25).sp
+    ),
+    titleMedium = BaseTypography.titleMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.1).sp
+    ),
+    titleSmall = BaseTypography.titleSmall.copy(
+        fontWeight = FontWeight.SemiBold
+    ),
+    bodyMedium = BaseTypography.bodyMedium.copy(
+        lineHeight = 22.sp
+    ),
+    labelMedium = BaseTypography.labelMedium.copy(
+        letterSpacing = 0.15.sp
+    )
 )
 
 @Composable
@@ -178,6 +217,7 @@ fun RuzuTheme(
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) MatsuDarkPalette else PaperLightPalette
+    val reduceMotion = rememberSystemReduceMotion()
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -187,10 +227,13 @@ fun RuzuTheme(
             controller.isAppearanceLightNavigationBars = !darkTheme
         }
     }
-    CompositionLocalProvider(LocalRuzuColors provides palette) {
+    CompositionLocalProvider(
+        LocalRuzuColors provides palette,
+        LocalRuzuReduceMotion provides reduceMotion
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) RuzuMatsuDarkScheme else RuzuPaperLightScheme,
-            typography = Typography(),
+            typography = RuzuTypography,
             content = content
         )
     }

@@ -3,6 +3,7 @@ package com.agydots.dot.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.BuildConfig
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
@@ -53,6 +58,7 @@ import com.agydots.dot.ui.theme.KeepDarkSystemBars
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuTextHi
+import com.agydots.dot.ui.theme.ruzuPressScale
 
 private val FRICTION_TAGS = listOf(
     "Lent",
@@ -75,6 +81,8 @@ fun FrictionReportSheet(
     onSubmit: (tag: String, note: String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberRuzuHaptics()
+    val submitInteraction = remember { MutableInteractionSource() }
     var selectedTag by remember(initialTag) {
         mutableStateOf(if (initialTag in FRICTION_TAGS) initialTag else "UX")
     }
@@ -83,6 +91,8 @@ fun FrictionReportSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -97,13 +107,13 @@ fun FrictionReportSheet(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    Icons.Rounded.BugReport,
-                    contentDescription = null,
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.BugReport,
                     tint = DotAmber,
-                    modifier = Modifier.size(22.dp)
+                    containerColor = RuzuAccentSoft,
+                    borderColor = DotAmber.copy(alpha = 0.3f)
                 )
                 Text(
                     tr("Signaler une friction", "Report feedback"),
@@ -142,7 +152,10 @@ fun FrictionReportSheet(
                         color = if (active) RuzuAccentSoft else DotSurfaceVariant,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, if (active) DotAmber else DotBorder),
-                        modifier = Modifier.clickable { selectedTag = tag }
+                        modifier = Modifier.clickable {
+                            haptics.tick()
+                            selectedTag = tag
+                        }
                     ) {
                         Text(
                             text = displayLabel,
@@ -210,8 +223,12 @@ fun FrictionReportSheet(
             }
 
             Button(
-                onClick = { onSubmit(selectedTag, note.trim()) },
+                onClick = {
+                    haptics.confirm()
+                    onSubmit(selectedTag, note.trim())
+                },
                 enabled = !isSubmitting && note.trim().isNotEmpty(),
+                interactionSource = submitInteraction,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = RuzuTextHi,
@@ -222,13 +239,10 @@ fun FrictionReportSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
+                    .ruzuPressScale(submitInteraction, pressedScale = 0.97f)
             ) {
                 if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = RuzuOnInk
-                    )
+                    RuzuInlineSpinner(size = 16.dp)
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(tr("Enregistrer sur mon serveur", "Save to my server"), fontWeight = FontWeight.SemiBold)

@@ -41,6 +41,34 @@ jobs:
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest assembleDebug --no-watch-fs --stacktrace
 
+      - name: Capture Android UI visual snapshots and animation video
+        run: |
+          mkdir -p /tmp/ruzu-android-snapshots
+          ./gradlew testDebugUnitTest \
+            --tests "com.agydots.dot.ui.VisualSnapshotTest" \
+            -PruzuVisualCapture=true \
+            -PruzuVisualOutputDir=/tmp/ruzu-android-snapshots \
+            --rerun-tasks --no-watch-fs --stacktrace
+          if [ -d /tmp/ruzu-android-snapshots/frames ]; then
+            command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+            ffmpeg -y -framerate 24 \
+              -i /tmp/ruzu-android-snapshots/frames/frame_%04d.jpg \
+              -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p \
+              -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" \
+              -movflags +faststart \
+              /tmp/ruzu-android-snapshots/android_ruzu_animations.mp4
+            rm -rf /tmp/ruzu-android-snapshots/frames
+          fi
+          ls -lh /tmp/ruzu-android-snapshots
+
+      - name: Upload Android UI visual snapshots and animation video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruzu-android-visual-snapshots
+          path: /tmp/ruzu-android-snapshots/*
+          if-no-files-found: ignore
+
       - name: Upload Dot Android APK
         uses: actions/upload-artifact@v4
         with:

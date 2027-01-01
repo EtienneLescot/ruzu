@@ -1,6 +1,10 @@
 package com.agydots.dot.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -40,7 +44,6 @@ import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -77,6 +80,12 @@ import com.agydots.dot.data.RoutinePreset
 import com.agydots.dot.data.RoutineRecord
 import com.agydots.dot.data.RoutineRunsResponse
 import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMorphingLoader
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
@@ -88,8 +97,10 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
@@ -294,6 +305,8 @@ fun RoutinesSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uiLocale = currentUiLocale()
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     val currentSchedulePresets = remember(uiLocale) { schedulePresets(uiLocale) }
     var showCreateForm by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf("recurring") }
@@ -322,6 +335,8 @@ fun RoutinesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -336,11 +351,11 @@ fun RoutinesSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.Schedule,
-                    contentDescription = null,
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.Schedule,
                     tint = DotEmerald,
-                    modifier = Modifier.size(22.dp)
+                    containerColor = RuzuPositiveTint,
+                    borderColor = DotEmerald.copy(alpha = 0.3f)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -466,7 +481,10 @@ fun RoutinesSheet(
                                     }
                                 } else {
                                     Button(
-                                        onClick = { onActivatePreset(preset) },
+                                        onClick = {
+                                            haptics.confirm()
+                                            onActivatePreset(preset)
+                                        },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = RuzuTextHi,
                                             contentColor = RuzuOnInk
@@ -572,7 +590,10 @@ fun RoutinesSheet(
                                     }
                                     Switch(
                                         checked = item.enabled,
-                                        onCheckedChange = { onToggle(item.id, it) },
+                                        onCheckedChange = {
+                                            haptics.tick()
+                                            onToggle(item.id, it)
+                                        },
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = RuzuOnInk,
                                             checkedTrackColor = DotEmerald,
@@ -750,7 +771,10 @@ fun RoutinesSheet(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { onDelete(item.id) },
+                                            onClick = {
+                                                haptics.reject()
+                                                onDelete(item.id)
+                                            },
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(
@@ -807,7 +831,11 @@ fun RoutinesSheet(
                                         )
                                     }
 
-                                    AnimatedVisibility(visible = isHistoryOpen) {
+                                    AnimatedVisibility(
+                                        visible = isHistoryOpen,
+                                        enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                                        exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                                    ) {
                                         Surface(
                                             color = DotSurface,
                                             shape = RoundedCornerShape(10.dp),
@@ -823,9 +851,8 @@ fun RoutinesSheet(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(14.dp),
-                                                            strokeWidth = 2.dp,
+                                                        RuzuMorphingLoader(
+                                                            size = 16.dp,
                                                             color = DotEmerald
                                                         )
                                                         Text(
@@ -905,7 +932,10 @@ fun RoutinesSheet(
             }
 
             OutlinedButton(
-                onClick = { showCreateForm = !showCreateForm },
+                onClick = {
+                    haptics.tick()
+                    showCreateForm = !showCreateForm
+                },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -926,7 +956,11 @@ fun RoutinesSheet(
                 )
             }
 
-            AnimatedVisibility(visible = showCreateForm) {
+            AnimatedVisibility(
+                visible = showCreateForm,
+                enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+            ) {
                 Surface(
                     color = DotSurfaceVariant,
                     shape = RoundedCornerShape(16.dp),
@@ -1095,6 +1129,7 @@ fun RoutinesSheet(
                         Button(
                             onClick = {
                                 if (canSubmit) {
+                                    haptics.confirm()
                                     onCreate(
                                         name.trim(),
                                         if (kind == "once") "" else cron.trim(),
@@ -1152,6 +1187,8 @@ private fun QuietHoursDigestCard(
     ) -> Unit
 ) {
     val uiLocale = currentUiLocale()
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var enabled by remember(config) { mutableStateOf(config.enabled) }
     var startHour by remember(config) { mutableIntStateOf(config.startHour) }
@@ -1180,11 +1217,13 @@ private fun QuietHoursDigestCard(
                     .clickable { expanded = !expanded }
                     .padding(vertical = 2.dp)
             ) {
-                Icon(
-                    Icons.Rounded.Bedtime,
-                    contentDescription = null,
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.Bedtime,
                     tint = if (enabled) DotEmerald else DotTextMuted,
-                    modifier = Modifier.size(20.dp)
+                    containerColor = if (enabled) RuzuPositiveTint else DotSurface,
+                    borderColor = if (enabled) DotEmerald.copy(alpha = 0.3f) else DotBorder,
+                    size = 34.dp,
+                    iconSize = 18.dp
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1234,7 +1273,11 @@ private fun QuietHoursDigestCard(
                 )
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1374,21 +1417,20 @@ private fun QuietHoursDigestCard(
 
                     Button(
                         onClick = {
+                            haptics.confirm()
                             onSave(enabled, startHour, startMinute, endHour, endMinute, allowSentinelUrgent)
                         },
                         enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RuzuTextHi,
-                            contentColor = RuzuOnInk
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurface,
+                            disabledContentColor = DotTextMuted
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = RuzuOnInk
-                            )
+                            RuzuInlineSpinner(size = 15.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(tr("Enregistrement…", "Saving…"), fontWeight = FontWeight.SemiBold)
                         } else {

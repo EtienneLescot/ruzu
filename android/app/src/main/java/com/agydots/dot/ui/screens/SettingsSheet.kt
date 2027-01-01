@@ -1,8 +1,13 @@
 package com.agydots.dot.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,7 +44,6 @@ import androidx.compose.material.icons.rounded.Shield
 import com.agydots.dot.BuildConfig
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +71,12 @@ import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubConfig
 import com.agydots.dot.permissions.PermissionsSnapshot
 import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMorphingLoader
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
@@ -78,11 +88,13 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccentSoft
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
-import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
+import com.agydots.dot.ui.theme.ruzuPressScale
 
 private fun fallbackEngines(locale: java.util.Locale): List<AcpEngineInfo> = listOf(
     AcpEngineInfo(
@@ -163,6 +175,7 @@ fun SettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uiLocale = currentUiLocale()
+    val haptics = rememberRuzuHaptics()
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab.coerceIn(0, 1)) }
     var serverUrl by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var authToken by remember(config.authToken) { mutableStateOf(config.authToken) }
@@ -171,6 +184,8 @@ fun SettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -234,7 +249,10 @@ fun SettingsSheet(
                             border = BorderStroke(1.dp, if (active) RuzuTextHi else DotBorder),
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { selectedTab = idx }
+                                .clickable {
+                                    haptics.tick()
+                                    selectedTab = idx
+                                }
                         ) {
                             Text(
                                 text = label,
@@ -290,7 +308,10 @@ fun SettingsSheet(
                                 border = BorderStroke(1.dp, if (selected) RuzuTextHi else DotBorder),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { onSelectThemeMode(mode) }
+                                    .clickable {
+                                        haptics.tick()
+                                        onSelectThemeMode(mode)
+                                    }
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -322,7 +343,13 @@ fun SettingsSheet(
             val activePerms = permissionsSnapshot?.activeCount ?: 0
             val totalPerms = permissionsSnapshot?.totalTracked ?: 5
             val allPermsActive = permissionsSnapshot != null && activePerms >= totalPerms
+            val permsInteraction = remember { MutableInteractionSource() }
             Surface(
+                onClick = {
+                    haptics.tick()
+                    onOpenPermissions()
+                },
+                interactionSource = permsInteraction,
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(
@@ -331,7 +358,7 @@ fun SettingsSheet(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenPermissions)
+                    .ruzuPressScale(permsInteraction, pressedScale = 0.98f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -339,11 +366,13 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Shield,
-                        contentDescription = null,
+                    RuzuTonalIconBadge(
+                        icon = Icons.Rounded.Shield,
                         tint = if (allPermsActive) DotEmerald else DotAmber,
-                        modifier = Modifier.size(20.dp)
+                        containerColor = if (allPermsActive) RuzuPositiveTint else RuzuAccentSoft,
+                        borderColor = (if (allPermsActive) DotEmerald else DotAmber).copy(alpha = 0.3f),
+                        size = 34.dp,
+                        iconSize = 18.dp
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(
@@ -391,13 +420,19 @@ fun SettingsSheet(
             }
 
             // ---- Discreet Routines & Background Watchers Control Card ----
+            val routinesInteraction = remember { MutableInteractionSource() }
             Surface(
+                onClick = {
+                    haptics.tick()
+                    onOpenRoutines()
+                },
+                interactionSource = routinesInteraction,
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenRoutines)
+                    .ruzuPressScale(routinesInteraction, pressedScale = 0.98f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -405,11 +440,13 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Schedule,
-                        contentDescription = null,
+                    RuzuTonalIconBadge(
+                        icon = Icons.Rounded.Schedule,
                         tint = if (activeRoutinesCount > 0) DotEmerald else DotTextMuted,
-                        modifier = Modifier.size(20.dp)
+                        containerColor = if (activeRoutinesCount > 0) RuzuPositiveTint else DotSurface,
+                        borderColor = if (activeRoutinesCount > 0) DotEmerald.copy(alpha = 0.3f) else DotBorder,
+                        size = 34.dp,
+                        iconSize = 18.dp
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(
@@ -462,13 +499,19 @@ fun SettingsSheet(
             }
 
             // ---- Discreet Memory, Activity & Files Audit Card ----
+            val memoryInteraction = remember { MutableInteractionSource() }
             Surface(
+                onClick = {
+                    haptics.tick()
+                    onOpenMemoryActivity()
+                },
+                interactionSource = memoryInteraction,
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenMemoryActivity)
+                    .ruzuPressScale(memoryInteraction, pressedScale = 0.98f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -476,11 +519,13 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Psychology,
-                        contentDescription = null,
+                    RuzuTonalIconBadge(
+                        icon = Icons.Rounded.Psychology,
                         tint = DotEmerald,
-                        modifier = Modifier.size(20.dp)
+                        containerColor = RuzuPositiveTint,
+                        borderColor = DotEmerald.copy(alpha = 0.3f),
+                        size = 34.dp,
+                        iconSize = 18.dp
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(
@@ -530,13 +575,19 @@ fun SettingsSheet(
             }
 
             // ---- Discreet Live Browser Fallback Entry ----
+            val browserInteraction = remember { MutableInteractionSource() }
             Surface(
+                onClick = {
+                    haptics.tick()
+                    onOpenLiveBrowser()
+                },
+                interactionSource = browserInteraction,
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenLiveBrowser)
+                    .ruzuPressScale(browserInteraction, pressedScale = 0.98f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -544,11 +595,13 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Language,
-                        contentDescription = null,
+                    RuzuTonalIconBadge(
+                        icon = Icons.Rounded.Language,
                         tint = DotTextMuted,
-                        modifier = Modifier.size(20.dp)
+                        containerColor = DotSurface,
+                        borderColor = DotBorder,
+                        size = 34.dp,
+                        iconSize = 18.dp
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(
@@ -582,13 +635,19 @@ fun SettingsSheet(
             }
 
             // ---- Dogfooding Friction Reporter Card (100% local to user's VM) ----
+            val frictionInteraction = remember { MutableInteractionSource() }
             Surface(
+                onClick = {
+                    haptics.tick()
+                    onOpenFrictionReport()
+                },
+                interactionSource = frictionInteraction,
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenFrictionReport)
+                    .ruzuPressScale(frictionInteraction, pressedScale = 0.98f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -596,11 +655,13 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.BugReport,
-                        contentDescription = null,
+                    RuzuTonalIconBadge(
+                        icon = Icons.Rounded.BugReport,
                         tint = DotAmber,
-                        modifier = Modifier.size(20.dp)
+                        containerColor = RuzuAccentSoft,
+                        borderColor = DotAmber.copy(alpha = 0.3f),
+                        size = 34.dp,
+                        iconSize = 18.dp
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(
@@ -653,9 +714,8 @@ fun SettingsSheet(
                         modifier = Modifier.weight(1f)
                     )
                     if (isSwitchingEngine || isSavingEngineCredentials) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
+                        RuzuMorphingLoader(
+                            size = 18.dp,
                             color = DotEmerald
                         )
                     }
@@ -705,10 +765,13 @@ fun SettingsSheet(
             )
 
             Button(
-                onClick = onScanQr,
+                onClick = {
+                    haptics.tap()
+                    onScanQr()
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = RuzuTextHi,
-                    contentColor = RuzuShell
+                    contentColor = RuzuOnInk
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -796,11 +859,14 @@ fun SettingsSheet(
                     Text(tr("Tester", "Test"))
                 }
                 Button(
-                    onClick = { onSave(serverUrl, authToken) },
+                    onClick = {
+                        haptics.confirm()
+                        onSave(serverUrl, authToken)
+                    },
                     enabled = serverUrl.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
-                        contentColor = RuzuShell,
+                        contentColor = RuzuOnInk,
                         disabledContainerColor = DotSurfaceVariant,
                         disabledContentColor = DotTextMuted
                     ),
@@ -829,7 +895,10 @@ fun SettingsSheet(
             }
 
             OutlinedButton(
-                onClick = onResetThread,
+                onClick = {
+                    haptics.reject()
+                    onResetThread()
+                },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = DotError),
                 border = BorderStroke(1.dp, DotError.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
@@ -856,6 +925,8 @@ private fun EngineOptionCard(
     onSaveCredentials: (String) -> Unit,
     onDeleteCredentials: () -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var showApiKeyForm by remember(engine.id) { mutableStateOf(false) }
     var apiKeyInput by remember(engine.id) { mutableStateOf("") }
 
@@ -872,7 +943,10 @@ private fun EngineOptionCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = canTap, onClick = onSelect)
+            .clickable(enabled = canTap) {
+                haptics.confirm()
+                onSelect()
+            }
     ) {
         Column(
             modifier = Modifier
@@ -963,9 +1037,8 @@ private fun EngineOptionCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 1.8.dp,
+                                RuzuInlineSpinner(
+                                    size = 12.dp,
                                     color = DotAmber
                                 )
                                 Spacer(Modifier.width(5.dp))
@@ -1018,7 +1091,10 @@ private fun EngineOptionCard(
                 ) {
                     if (showInstallButton) {
                         Button(
-                            onClick = onInstall,
+                            onClick = {
+                                haptics.confirm()
+                                onInstall()
+                            },
                             enabled = !isAnyInstalling && !isInstalling,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = DotEmerald,
@@ -1030,11 +1106,7 @@ private fun EngineOptionCard(
                             modifier = Modifier.weight(1f)
                         ) {
                             if (isInstalling) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = DotTextMuted
-                                )
+                                RuzuInlineSpinner(size = 14.dp)
                                 Spacer(Modifier.width(6.dp))
                                 Text(tr("Installation…", "Installing…"), style = MaterialTheme.typography.labelMedium)
                             } else {
@@ -1078,7 +1150,11 @@ private fun EngineOptionCard(
                 }
             }
 
-            AnimatedVisibility(visible = showApiKeyForm) {
+            AnimatedVisibility(
+                visible = showApiKeyForm,
+                enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+            ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1105,6 +1181,7 @@ private fun EngineOptionCard(
                         Button(
                             onClick = {
                                 if (apiKeyInput.isNotBlank()) {
+                                    haptics.confirm()
                                     onSaveCredentials(apiKeyInput.trim())
                                     apiKeyInput = ""
                                     showApiKeyForm = false
@@ -1125,6 +1202,7 @@ private fun EngineOptionCard(
                         if (engine.hasCredentials) {
                             TextButton(
                                 onClick = {
+                                    haptics.reject()
                                     onDeleteCredentials()
                                     showApiKeyForm = false
                                 },

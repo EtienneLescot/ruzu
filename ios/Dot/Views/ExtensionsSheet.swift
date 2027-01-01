@@ -38,6 +38,11 @@ struct ExtensionsSheet: View {
     @State private var webhookForwardWatchers = true
     @State private var webhookForwardSentinel = true
     @State private var copiedLabel: String?
+    @State private var selectionTrigger = 0
+    @State private var successTrigger = 0
+    @State private var warningTrigger = 0
+    @State private var refreshTrigger = 0
+    @State private var copyTrigger = 0
 
     private var nativeConnectors: [ConnectorView] {
         viewModel.connectors.filter { $0.kind != "remote_mcp" }
@@ -87,9 +92,13 @@ struct ExtensionsSheet: View {
                 // MARK: - Agent-Agnostic Native API Connectors
                 Section {
                     if nativeConnectors.isEmpty {
-                        Text(tr("Chargement des connecteurs de ton serveur privé…", "Loading connectors from your private server…"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            RuzuSealSpinner(size: 18, tint: RuzuTheme.jade)
+                            Text(tr("Chargement des connecteurs de ton serveur privé…", "Loading connectors from your private server…"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     } else {
                         ForEach(nativeConnectors) { connector in
                             switch connector.id {
@@ -151,8 +160,13 @@ struct ExtensionsSheet: View {
                             }
                             .pickerStyle(.segmented)
 
+                            let isMcpFormInvalid = viewModel.isBusyConnector ||
+                                remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                !isValidRemoteMcpUrl(remoteMcpUrl)
+
                             if selectedMcpPreset?.supportsOAuth != false {
                                 Button {
+                                    selectionTrigger += 1
                                     let nameToSave = remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines)
                                     let urlToSave = remoteMcpUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                                     let presetId = selectedMcpPresetId
@@ -169,19 +183,16 @@ struct ExtensionsSheet: View {
                                 } label: {
                                     Text(tr("Connexion rapide en 1 clic", "1-click quick sign-in"))
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .foregroundStyle(isMcpFormInvalid ? RuzuTheme.textMuted : RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(RuzuTheme.textHi)
-                                .disabled(
-                                    viewModel.isBusyConnector ||
-                                    remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                    !isValidRemoteMcpUrl(remoteMcpUrl)
-                                )
+                                .disabled(isMcpFormInvalid)
                             }
 
                             Button {
+                                selectionTrigger += 1
                                 let nameToSave = remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines)
                                 let urlToSave = remoteMcpUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                                 let tokenToSave = remoteMcpToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,27 +205,26 @@ struct ExtensionsSheet: View {
                                         autonomy: autonomyToSave
                                     )
                                     if ok {
+                                        successTrigger += 1
                                         remoteMcpToken = ""
                                         showRemoteMcpForm = false
                                     }
                                 }
                             } label: {
                                 if viewModel.isBusyConnector {
-                                    ProgressView().frame(maxWidth: .infinity)
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
                                 } else {
                                     Text(tr("Connecter avec jeton", "Connect with token"))
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .foregroundStyle(isMcpFormInvalid ? RuzuTheme.textMuted : RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
                                 }
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(RuzuTheme.jade)
-                            .disabled(
-                                viewModel.isBusyConnector ||
-                                remoteMcpName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                !isValidRemoteMcpUrl(remoteMcpUrl)
-                            )
+                            .disabled(isMcpFormInvalid)
                         }
                         .padding(.top, 6)
                     }
@@ -337,9 +347,16 @@ struct ExtensionsSheet: View {
                             Button {
                                 UIPasteboard.general.string = signingSecret
                                 copiedLabel = tr("Secret copié", "Secret copied")
+                                copyTrigger += 1
+                                successTrigger += 1
                             } label: {
-                                Label(tr("Copier le secret", "Copy secret"), systemImage: "doc.on.doc")
-                                    .font(.caption.weight(.semibold))
+                                Label {
+                                    Text(tr("Copier le secret", "Copy secret"))
+                                } icon: {
+                                    Image(systemName: "doc.on.doc")
+                                        .ruzuBounce(value: copyTrigger)
+                                }
+                                .font(.caption.weight(.semibold))
                             }
                             .buttonStyle(.bordered)
                             .tint(RuzuTheme.jade)
@@ -381,7 +398,10 @@ struct ExtensionsSheet: View {
                             Toggle(tr("Relayer les validations Sentinel", "Forward Sentinel approvals"), isOn: $telegramForwardSentinel)
                                 .font(.caption)
 
+                            let isTelegramDisabled = viewModel.isBusyChannel ||
+                                telegramBotToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             Button {
+                                selectionTrigger += 1
                                 let tokenToSave = telegramBotToken
                                 let nameToSave = telegramDisplayName
                                 let fwdWatch = telegramForwardWatchers
@@ -394,6 +414,7 @@ struct ExtensionsSheet: View {
                                         forwardSentinel: fwdSent
                                     )
                                     if ok {
+                                        successTrigger += 1
                                         telegramBotToken = ""
                                         telegramDisplayName = ""
                                         showTelegramForm = false
@@ -401,20 +422,19 @@ struct ExtensionsSheet: View {
                                 }
                             } label: {
                                 if viewModel.isBusyChannel {
-                                    ProgressView().frame(maxWidth: .infinity)
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
                                 } else {
                                     Text(tr("Connecter Telegram & Générer code", "Connect Telegram & Generate code"))
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .foregroundStyle(isTelegramDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
                                 }
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(RuzuTheme.jade)
-                            .disabled(
-                                viewModel.isBusyChannel ||
-                                    telegramBotToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            )
+                            .disabled(isTelegramDisabled)
                         }
                         .padding(.top, 6)
                     }
@@ -443,7 +463,11 @@ struct ExtensionsSheet: View {
                             Toggle(tr("Relayer les validations Sentinel", "Forward Sentinel approvals"), isOn: $webhookForwardSentinel)
                                 .font(.caption)
 
+                            let isWebhookDisabled = viewModel.isBusyChannel ||
+                                webhookDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                !isValidRemoteMcpUrl(webhookUrl)
                             Button {
+                                selectionTrigger += 1
                                 let nameToSave = webhookDisplayName
                                 let urlToSave = webhookUrl
                                 let secretToSave = webhookSecret
@@ -458,6 +482,7 @@ struct ExtensionsSheet: View {
                                         forwardSentinel: fwdSent
                                     )
                                     if ok {
+                                        successTrigger += 1
                                         webhookDisplayName = ""
                                         webhookUrl = "https://"
                                         webhookSecret = ""
@@ -466,21 +491,19 @@ struct ExtensionsSheet: View {
                                 }
                             } label: {
                                 if viewModel.isBusyChannel {
-                                    ProgressView().frame(maxWidth: .infinity)
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
                                 } else {
                                     Text(tr("Connecter le Webhook", "Connect Webhook"))
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(RuzuTheme.onInk)
+                                        .foregroundStyle(isWebhookDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                                         .frame(maxWidth: .infinity)
                                 }
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(RuzuTheme.jade)
-                            .disabled(
-                                viewModel.isBusyChannel ||
-                                    webhookDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                    !isValidRemoteMcpUrl(webhookUrl)
-                            )
+                            .disabled(isWebhookDisabled)
                         }
                         .padding(.top, 6)
                     }
@@ -527,10 +550,13 @@ struct ExtensionsSheet: View {
                             .foregroundStyle(.secondary)
 
                             Button {
+                                selectionTrigger += 1
                                 Task { await viewModel.activateGooglePasswordManager() }
                             } label: {
                                 if viewModel.isConnectingGoogle {
-                                    ProgressView().frame(maxWidth: .infinity)
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
                                 } else {
                                     Text(tr("Activer Google Password Manager", "Enable Google Password Manager"))
                                         .fontWeight(.semibold)
@@ -564,6 +590,7 @@ struct ExtensionsSheet: View {
                                 Text(site.domain)
                                 Spacer()
                                 Button(role: .destructive) {
+                                    warningTrigger += 1
                                     Task { await viewModel.disconnectSite(domain: site.domain) }
                                 } label: {
                                     Image(systemName: "xmark")
@@ -574,7 +601,11 @@ struct ExtensionsSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(tr("Comptes & Coffre", "Accounts & Vault"))
+            .sensoryFeedback(.selection, trigger: selectionTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
+            .sensoryFeedback(.warning, trigger: warningTrigger)
             .task {
                 await viewModel.refreshConnectors()
                 await viewModel.refreshChannels()
@@ -587,6 +618,7 @@ struct ExtensionsSheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 
     @ViewBuilder
@@ -660,18 +692,28 @@ struct ExtensionsSheet: View {
                         Button {
                             UIPasteboard.general.string = "/pair \(code)"
                             copiedLabel = tr("Commande /pair \(code) copiée", "Copied /pair \(code)")
+                            copyTrigger += 1
+                            successTrigger += 1
                         } label: {
-                            Label(tr("Copier", "Copy"), systemImage: "doc.on.doc")
-                                .font(.caption2.weight(.semibold))
+                            Label {
+                                Text(tr("Copier", "Copy"))
+                            } icon: {
+                                Image(systemName: "doc.on.doc")
+                                    .ruzuBounce(value: copyTrigger)
+                            }
+                            .font(.caption2.weight(.semibold))
                         }
                         .buttonStyle(.bordered)
                         .tint(RuzuTheme.jade)
 
                         Button {
+                            refreshTrigger += 1
+                            selectionTrigger += 1
                             Task { await viewModel.regenerateTelegramPairingCode() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.caption2.weight(.semibold))
+                                .ruzuRotateOrBounce(value: refreshTrigger)
                         }
                         .buttonStyle(.bordered)
                         .disabled(viewModel.isBusyChannel)
@@ -769,10 +811,13 @@ struct ExtensionsSheet: View {
                 .font(.caption)
             } else {
                 Button {
+                    selectionTrigger += 1
                     Task { await viewModel.startGoogleConnector() }
                 } label: {
                     if viewModel.isBusyConnector {
-                        ProgressView().frame(maxWidth: .infinity)
+                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
                     } else {
                         Text(tr("Connecter Google Workspace", "Connect Google Workspace"))
                             .fontWeight(.semibold)
@@ -876,7 +921,9 @@ struct ExtensionsSheet: View {
                                 .keyboardType(.numberPad)
                         }
 
+                        let isEmailDisabled = viewModel.isBusyConnector || !emailAddress.contains("@") || emailPassword.isEmpty
                         Button {
+                            selectionTrigger += 1
                             let req = EmailImapConfigRequest(
                                 preset: selectedPresetId == "custom" ? nil : selectedPresetId,
                                 email: emailAddress.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -889,17 +936,19 @@ struct ExtensionsSheet: View {
                             Task { await viewModel.configureEmailImap(req) }
                         } label: {
                             if viewModel.isBusyConnector {
-                                ProgressView().frame(maxWidth: .infinity)
+                                RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
                             } else {
                                 Text(tr("Vérifier & Connecter", "Verify & Connect"))
                                     .fontWeight(.semibold)
-                                    .foregroundStyle(RuzuTheme.onInk)
+                                    .foregroundStyle(isEmailDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                                     .frame(maxWidth: .infinity)
                             }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(RuzuTheme.jade)
-                        .disabled(viewModel.isBusyConnector || !emailAddress.contains("@") || emailPassword.isEmpty)
+                        .disabled(isEmailDisabled)
                     }
                     .padding(.top, 4)
                 }
@@ -946,9 +995,16 @@ struct ExtensionsSheet: View {
 
             HStack {
                 Button {
+                    refreshTrigger += 1
+                    selectionTrigger += 1
                     Task { await viewModel.refreshRemoteMcpConnector(id: connector.id) }
                 } label: {
-                    Label(tr("Actualiser outils", "Refresh tools"), systemImage: "arrow.clockwise")
+                    Label {
+                        Text(tr("Actualiser outils", "Refresh tools"))
+                    } icon: {
+                        Image(systemName: "arrow.clockwise")
+                            .ruzuRotateOrBounce(value: refreshTrigger)
+                    }
                 }
                 .buttonStyle(.bordered)
                 .disabled(viewModel.isBusyConnector)
@@ -956,6 +1012,7 @@ struct ExtensionsSheet: View {
                 Spacer()
 
                 Button(tr("Déconnecter", "Disconnect"), role: .destructive) {
+                    warningTrigger += 1
                     Task { await viewModel.disconnectConnector(id: connector.id) }
                 }
                 .buttonStyle(.borderless)

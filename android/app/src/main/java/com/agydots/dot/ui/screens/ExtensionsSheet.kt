@@ -1,6 +1,10 @@
 package com.agydots.dot.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -38,7 +42,6 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Webhook
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,7 +64,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -73,6 +75,12 @@ import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.ExternalChannelView
 import com.agydots.dot.data.HubApiClient
 import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMorphingLoader
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
@@ -84,8 +92,10 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccent
 import com.agydots.dot.ui.theme.RuzuAccentSoft
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
@@ -213,6 +223,8 @@ fun ExtensionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -227,11 +239,11 @@ fun ExtensionsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = DotPrimary,
-                    modifier = Modifier.size(22.dp)
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.Shield,
+                    tint = DotEmerald,
+                    containerColor = RuzuPositiveTint,
+                    borderColor = DotEmerald.copy(alpha = 0.3f)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -392,11 +404,18 @@ fun ConnectorsAndVaultContent(
             }
 
             if (nativeConnectors.isEmpty()) {
-                Text(
-                    tr("Chargement des services de ton serveur…", "Loading services from your server…"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DotTextMuted
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                ) {
+                    RuzuMorphingLoader(size = 18.dp, color = DotEmerald)
+                    Text(
+                        tr("Chargement des services de ton serveur…", "Loading services from your server…"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotTextMuted
+                    )
+                }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     nativeConnectors.forEach { connector ->
@@ -563,11 +582,7 @@ fun ConnectorsAndVaultContent(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (isActivatingGpm) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = RuzuOnInk
-                                )
+                                RuzuInlineSpinner(size = 16.dp)
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(
@@ -655,6 +670,8 @@ private fun GoogleWorkspaceConnectorCard(
     onSelectAutonomy: (String) -> Unit,
     onDisconnect: () -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var showByoFields by rememberSaveable { mutableStateOf(false) }
     var byoClientId by rememberSaveable { mutableStateOf("") }
     var byoClientSecret by remember { mutableStateOf("") }
@@ -730,7 +747,10 @@ private fun GoogleWorkspaceConnectorCard(
                 }
             } else {
                 Button(
-                    onClick = { onStartOAuth(null, null) },
+                    onClick = {
+                        haptics.confirm()
+                        onStartOAuth(null, null)
+                    },
                     enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
@@ -741,18 +761,17 @@ private fun GoogleWorkspaceConnectorCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (isBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = RuzuOnInk
-                        )
+                        RuzuInlineSpinner(size = 16.dp)
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(tr("Connecter Google Workspace", "Connect Google Workspace"), fontWeight = FontWeight.SemiBold)
                 }
 
                 TextButton(
-                    onClick = { showByoFields = !showByoFields },
+                    onClick = {
+                        haptics.tick()
+                        showByoFields = !showByoFields
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -769,7 +788,11 @@ private fun GoogleWorkspaceConnectorCard(
                     )
                 }
 
-                if (showByoFields) {
+                AnimatedVisibility(
+                    visible = showByoFields,
+                    enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                    exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             tr(
@@ -838,6 +861,8 @@ private fun EmailImapConnectorCard(
     onSelectAutonomy: (String) -> Unit,
     onDisconnect: () -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var showForm by rememberSaveable { mutableStateOf(false) }
     var selectedPresetId by rememberSaveable { mutableStateOf(presets.firstOrNull()?.id ?: "gmail") }
     var email by rememberSaveable { mutableStateOf("") }
@@ -926,7 +951,10 @@ private fun EmailImapConnectorCard(
                 }
             } else {
                 OutlinedButton(
-                    onClick = { showForm = !showForm },
+                    onClick = {
+                        haptics.tick()
+                        showForm = !showForm
+                    },
                     enabled = !isBusy,
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = RuzuTextHi,
@@ -945,7 +973,11 @@ private fun EmailImapConnectorCard(
                     )
                 }
 
-                if (showForm) {
+                AnimatedVisibility(
+                    visible = showForm,
+                    enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                    exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1060,6 +1092,7 @@ private fun EmailImapConnectorCard(
 
                         Button(
                             onClick = {
+                                haptics.confirm()
                                 onConfigure(
                                     EmailImapConfigRequest(
                                         preset = selectedPresetId.takeIf { it != "custom" },
@@ -1082,11 +1115,7 @@ private fun EmailImapConnectorCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = RuzuOnInk
-                                )
+                                RuzuInlineSpinner(size = 16.dp)
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(tr("Vérifier & Connecter", "Verify & Connect"), fontWeight = FontWeight.SemiBold)
@@ -1197,6 +1226,8 @@ private fun RemoteMcpSection(
     onSelectAutonomy: (id: String, autonomy: String) -> Unit,
     onDisconnect: (id: String) -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var showAddForm by rememberSaveable { mutableStateOf(false) }
     var selectedPresetId by rememberSaveable { mutableStateOf(presets.firstOrNull()?.id ?: "notion") }
     var serverName by rememberSaveable { mutableStateOf(presets.firstOrNull()?.name ?: "Notion") }
@@ -1343,7 +1374,10 @@ private fun RemoteMcpSection(
         }
 
         OutlinedButton(
-            onClick = { showAddForm = !showAddForm },
+            onClick = {
+                haptics.tick()
+                showAddForm = !showAddForm
+            },
             enabled = !isBusy,
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = RuzuTextHi,
@@ -1364,7 +1398,11 @@ private fun RemoteMcpSection(
             )
         }
 
-        AnimatedVisibility(visible = showAddForm) {
+        AnimatedVisibility(
+            visible = showAddForm,
+            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+        ) {
             Surface(
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(16.dp),
@@ -1482,6 +1520,7 @@ private fun RemoteMcpSection(
                     OutlinedButton(
                         onClick = {
                             if (canSubmit) {
+                                haptics.confirm()
                                 onAddRemoteMcp(
                                     RemoteMcpConfigRequest(
                                         name = serverName.trim(),
@@ -1503,11 +1542,7 @@ private fun RemoteMcpSection(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = RuzuTextHi
-                            )
+                            RuzuInlineSpinner(size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(
@@ -1745,6 +1780,8 @@ private fun ExternalChannelsSection(
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var showTelegramForm by rememberSaveable { mutableStateOf(false) }
     var telegramToken by remember { mutableStateOf("") }
     var telegramName by rememberSaveable { mutableStateOf("") }
@@ -1810,6 +1847,7 @@ private fun ExternalChannelsSection(
                     }
                     TextButton(
                         onClick = {
+                            haptics.confirm()
                             clipboard.setText(AnnotatedString(lastCreatedWebhookSecret))
                             copiedTag = "secret"
                         }
@@ -1840,23 +1878,48 @@ private fun ExternalChannelsSection(
                             isBusy = isBusy,
                             copied = copiedTag == channel.id,
                             onCopyCode = { code ->
+                                haptics.confirm()
                                 clipboard.setText(AnnotatedString("/pair $code"))
                                 copiedTag = channel.id
                             },
                             onRegenerateCode = onRegenerateTelegramPairingCode,
-                            onToggleEnabled = { onUpdateChannel(channel.id, it, null, null) },
-                            onToggleWatchers = { onUpdateChannel(channel.id, null, it, null) },
-                            onToggleSentinel = { onUpdateChannel(channel.id, null, null, it) },
-                            onDisconnect = { onDeleteChannel(channel.id) }
+                            onToggleEnabled = {
+                                haptics.tick()
+                                onUpdateChannel(channel.id, it, null, null)
+                            },
+                            onToggleWatchers = {
+                                haptics.tick()
+                                onUpdateChannel(channel.id, null, it, null)
+                            },
+                            onToggleSentinel = {
+                                haptics.tick()
+                                onUpdateChannel(channel.id, null, null, it)
+                            },
+                            onDisconnect = {
+                                haptics.reject()
+                                onDeleteChannel(channel.id)
+                            }
                         )
                     } else {
                         WebhookChannelCard(
                             channel = channel,
                             isBusy = isBusy,
-                            onToggleEnabled = { onUpdateChannel(channel.id, it, null, null) },
-                            onToggleWatchers = { onUpdateChannel(channel.id, null, it, null) },
-                            onToggleSentinel = { onUpdateChannel(channel.id, null, null, it) },
-                            onDisconnect = { onDeleteChannel(channel.id) }
+                            onToggleEnabled = {
+                                haptics.tick()
+                                onUpdateChannel(channel.id, it, null, null)
+                            },
+                            onToggleWatchers = {
+                                haptics.tick()
+                                onUpdateChannel(channel.id, null, it, null)
+                            },
+                            onToggleSentinel = {
+                                haptics.tick()
+                                onUpdateChannel(channel.id, null, null, it)
+                            },
+                            onDisconnect = {
+                                haptics.reject()
+                                onDeleteChannel(channel.id)
+                            }
                         )
                     }
                 }
@@ -1920,7 +1983,11 @@ private fun ExternalChannelsSection(
             }
         }
 
-        AnimatedVisibility(visible = showTelegramForm) {
+        AnimatedVisibility(
+            visible = showTelegramForm,
+            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+        ) {
             Surface(
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(16.dp),
@@ -1970,6 +2037,7 @@ private fun ExternalChannelsSection(
                     Button(
                         onClick = {
                             if (telegramToken.isNotBlank()) {
+                                haptics.confirm()
                                 onSetupTelegram(
                                     telegramToken.trim(),
                                     telegramName.trim().ifEmpty { null },
@@ -1990,11 +2058,7 @@ private fun ExternalChannelsSection(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = RuzuOnInk
-                            )
+                            RuzuInlineSpinner(size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(tr("Connecter Telegram", "Connect Telegram"), fontWeight = FontWeight.SemiBold)
@@ -2003,7 +2067,11 @@ private fun ExternalChannelsSection(
             }
         }
 
-        AnimatedVisibility(visible = showWebhookForm) {
+        AnimatedVisibility(
+            visible = showWebhookForm,
+            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+        ) {
             Surface(
                 color = DotSurfaceVariant,
                 shape = RoundedCornerShape(16.dp),
@@ -2065,6 +2133,7 @@ private fun ExternalChannelsSection(
                     Button(
                         onClick = {
                             if (canSubmitWebhook) {
+                                haptics.confirm()
                                 onSetupWebhook(
                                     webhookName.trim(),
                                     webhookUrl.trim(),
@@ -2087,11 +2156,7 @@ private fun ExternalChannelsSection(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = RuzuOnInk
-                            )
+                            RuzuInlineSpinner(size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(tr("Ajouter le pont Webhook", "Add Webhook bridge"), fontWeight = FontWeight.SemiBold)

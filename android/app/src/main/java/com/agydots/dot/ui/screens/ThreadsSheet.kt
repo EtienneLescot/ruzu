@@ -1,6 +1,10 @@
 package com.agydots.dot.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +34,6 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,11 @@ import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.CrossThreadSearchHit
 import com.agydots.dot.data.ThreadRecord
 import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.components.RuzuMorphingLoader
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
@@ -68,8 +76,10 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
@@ -92,6 +102,8 @@ fun ThreadsSheet(
     onDeleteThread: (id: String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var showCreateForm by rememberSaveable { mutableStateOf(initialOpenCreateGoal) }
     var newKind by rememberSaveable { mutableStateOf(if (initialOpenCreateGoal) "goal" else "chat") }
     var newTitle by rememberSaveable { mutableStateOf("") }
@@ -125,6 +137,8 @@ fun ThreadsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -142,11 +156,11 @@ fun ThreadsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    Icons.Rounded.Forum,
-                    contentDescription = null,
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.Forum,
                     tint = DotEmerald,
-                    modifier = Modifier.size(22.dp)
+                    containerColor = RuzuPositiveTint,
+                    borderColor = DotEmerald.copy(alpha = 0.3f)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -196,9 +210,8 @@ fun ThreadsSheet(
                 },
                 trailingIcon = {
                     when {
-                        isSearching -> CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
+                        isSearching -> RuzuMorphingLoader(
+                            size = 18.dp,
                             color = DotEmerald
                         )
                         searchQuery.isNotEmpty() -> IconButton(
@@ -403,6 +416,7 @@ fun ThreadsSheet(
                                     }
                                     IconButton(
                                         onClick = {
+                                            haptics.reject()
                                             if (isRenaming) renamingThreadId = null
                                             onDeleteThread(thread.id)
                                         },
@@ -441,6 +455,7 @@ fun ThreadsSheet(
                                         onClick = {
                                             val clean = renameDraft.trim()
                                             if (clean.isNotEmpty()) {
+                                                haptics.confirm()
                                                 onRenameThread(thread.id, clean)
                                                 renamingThreadId = null
                                             }
@@ -480,7 +495,10 @@ fun ThreadsSheet(
             }
 
             OutlinedButton(
-                onClick = { showCreateForm = !showCreateForm },
+                onClick = {
+                    haptics.tick()
+                    showCreateForm = !showCreateForm
+                },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -501,7 +519,11 @@ fun ThreadsSheet(
                 )
             }
 
-            AnimatedVisibility(visible = showCreateForm) {
+            AnimatedVisibility(
+                visible = showCreateForm,
+                enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+            ) {
                 Surface(
                     color = DotSurfaceVariant,
                     shape = RoundedCornerShape(16.dp),
@@ -521,7 +543,10 @@ fun ThreadsSheet(
                                 selected = newKind == "chat",
                                 accent = DotEmerald,
                                 tint = RuzuPositiveTint,
-                                onClick = { newKind = "chat" },
+                                onClick = {
+                                    haptics.tick()
+                                    newKind = "chat"
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                             ThreadKindPill(
@@ -529,7 +554,10 @@ fun ThreadsSheet(
                                 selected = newKind == "goal",
                                 accent = DotAmber,
                                 tint = RuzuAccentSoft,
-                                onClick = { newKind = "goal" },
+                                onClick = {
+                                    haptics.tick()
+                                    newKind = "goal"
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -585,6 +613,7 @@ fun ThreadsSheet(
                         Button(
                             onClick = {
                                 if (newTitle.isNotBlank()) {
+                                    haptics.confirm()
                                     onCreateThread(
                                         newTitle.trim(),
                                         newKind,

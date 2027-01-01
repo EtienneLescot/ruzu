@@ -4,8 +4,9 @@
         <item name="android:windowBackground">@color/dot_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
-    <color name="dot_bg">#101A12</color>
+    <color name="dot_bg">#FBFBFA</color>
+    <color name="ruzu_seal">#B83A24</color>
 </resources>

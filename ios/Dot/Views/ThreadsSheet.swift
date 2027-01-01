@@ -9,6 +9,9 @@ struct ThreadsSheet: View {
     @State private var newGoalSummary = ""
     @State private var searchQuery = ""
     @State private var searchTask: Task<Void, Never>?
+    @State private var selectionTrigger = 0
+    @State private var successTrigger = 0
+    @State private var warningTrigger = 0
 
     private var displayedThreads: [ThreadRecord] {
         let base = viewModel.threads.isEmpty
@@ -53,9 +56,8 @@ struct ThreadsSheet: View {
 
                     if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if viewModel.isSearchingThreads {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                    .controlSize(.small)
+                            HStack(spacing: 10) {
+                                RuzuSealSpinner(size: 16, tint: RuzuTheme.jade)
                                 Text(tr("Recherche en cours…", "Searching…"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -67,6 +69,7 @@ struct ThreadsSheet: View {
                         } else {
                             ForEach(viewModel.crossThreadSearchResults) { hit in
                                 Button {
+                                    selectionTrigger += 1
                                     Task {
                                         await viewModel.selectThread(id: hit.threadId)
                                         dismiss()
@@ -111,6 +114,7 @@ struct ThreadsSheet: View {
                     ForEach(displayedThreads) { thread in
                         let isActive = thread.id == viewModel.activeThreadId
                         Button {
+                            selectionTrigger += 1
                             Task {
                                 await viewModel.selectThread(id: thread.id)
                                 dismiss()
@@ -188,6 +192,7 @@ struct ThreadsSheet: View {
                         .swipeActions(edge: .leading) {
                             if thread.id != "main" {
                                 Button {
+                                    selectionTrigger += 1
                                     Task { await viewModel.togglePinThread(id: thread.id) }
                                 } label: {
                                     Label(
@@ -200,6 +205,7 @@ struct ThreadsSheet: View {
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
+                                warningTrigger += 1
                                 Task { await viewModel.deleteThread(id: thread.id) }
                             } label: {
                                 Label(
@@ -234,10 +240,12 @@ struct ThreadsSheet: View {
                         .lineLimit(2 ... 4)
                     }
 
+                    let isCreateDisabled = newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button {
                         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         let summary = newGoalSummary.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !title.isEmpty else { return }
+                        successTrigger += 1
                         newTitle = ""
                         newGoalSummary = ""
                         Task {
@@ -254,12 +262,12 @@ struct ThreadsSheet: View {
                             systemImage: newKind == "goal" ? "target" : "plus.bubble.fill"
                         )
                         .fontWeight(.semibold)
+                        .foregroundStyle(isCreateDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(RuzuTheme.jade)
-                    .foregroundStyle(RuzuTheme.onInk)
-                    .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isCreateDisabled)
                 } header: {
                     Text(tr("Nouveau fil ou objectif", "New thread or goal"))
                 } footer: {
@@ -269,8 +277,12 @@ struct ThreadsSheet: View {
                     ))
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(tr("Fils & Objectifs", "Threads & Goals"))
             .navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.selection, trigger: selectionTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
+            .sensoryFeedback(.warning, trigger: warningTrigger)
             .task {
                 await viewModel.refreshThreads()
             }
@@ -283,6 +295,7 @@ struct ThreadsSheet: View {
                 searchTask?.cancel()
             }
         }
+        .ruzuGlassSheet()
     }
 
     private func triggerCrossThreadSearch(immediate: Bool) {

@@ -3,29 +3,41 @@ import SwiftUI
 struct SettingsSheet: View {
     @Bindable var viewModel: DotViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var serverUrl = ""
     @State private var authToken = ""
     @State private var showPermissionsSheet = false
     @State private var expandedCredentialEngineId: String?
     @State private var apiKeyDraftByEngine: [String: String] = [:]
+    @State private var selectionTrigger = 0
+    @State private var successTrigger = 0
+    @State private var warningTrigger = 0
+
+    private var appVersionString: String {
+        let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.0"
+        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "17"
+        return "v\(shortVer) (\(buildVer))"
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section(tr("Version", "Version")) {
-                    let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
-                    let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "13"
-                    HStack {
+                    HStack(spacing: 10) {
+                        RuzuSealBadge(size: 24)
                         Text(tr("Application Ruzu", "Ruzu App"))
+                            .foregroundStyle(RuzuTheme.textHi)
                         Spacer()
-                        Text("v\(shortVer) (\(buildVer))")
+                        Text(appVersionString)
+                            .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 Section(tr("Comptes & Coffre", "Accounts & Vault")) {
                     Button {
+                        selectionTrigger += 1
                         dismiss()
                         viewModel.isExtensionsOpen = true
                     } label: {
@@ -35,6 +47,7 @@ struct SettingsSheet: View {
 
                 Section(tr("Contrôle & Transparence", "Control & Transparency")) {
                     Button {
+                        selectionTrigger += 1
                         dismiss()
                         viewModel.memoryActivityInitialTab = 0
                         viewModel.isMemoryActivityOpen = true
@@ -42,12 +55,14 @@ struct SettingsSheet: View {
                         Label(tr("Mémoire, Activité & Fichiers", "Memory, Activity & Files"), systemImage: "brain.head.profile")
                     }
                     Button {
+                        selectionTrigger += 1
                         dismiss()
                         viewModel.isRoutinesOpen = true
                     } label: {
                         Label(tr("Veilles & Routines", "Watchers & Routines"), systemImage: "clock")
                     }
                     Button {
+                        selectionTrigger += 1
                         dismiss()
                         viewModel.isLiveBrowserOpen = true
                     } label: {
@@ -58,12 +73,14 @@ struct SettingsSheet: View {
                 // MARK: - Native Permissions & Universal Links Card
                 Section(tr("Autorisations & Liens natifs", "Permissions & Native Links")) {
                     Button {
+                        selectionTrigger += 1
                         showPermissionsSheet = true
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "checkmark.shield.fill")
                                 .font(.title3)
                                 .foregroundStyle(RuzuTheme.jade)
+                                .ruzuBounce(value: selectionTrigger)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tr("Autorisations & Liens natifs", "Permissions & Native Links"))
                                     .font(.subheadline.weight(.semibold))
@@ -91,6 +108,7 @@ struct SettingsSheet: View {
 
                 Section(tr("Appairage rapide", "Quick Pairing")) {
                     Button {
+                        selectionTrigger += 1
                         viewModel.isQrScannerOpen = true
                     } label: {
                         Label(tr("Scanner un QR code d'appairage", "Scan a pairing QR code"), systemImage: "qrcode.viewfinder")
@@ -102,23 +120,28 @@ struct SettingsSheet: View {
                 // MARK: - Multi-AI Engine Selector, Installer & API Keys
                 Section {
                     if viewModel.engines.isEmpty {
-                        Text(tr("Chargement des IA disponibles sur ton serveur privé…", "Loading available AIs on your private server…"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            RuzuSealSpinner(size: 18, tint: RuzuTheme.jade)
+                            Text(tr("Chargement des IA disponibles sur ton serveur privé…", "Loading available AIs on your private server…"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     } else {
                         ForEach(viewModel.engines) { engine in
                             engineCard(engine)
                         }
 
                         if viewModel.isBusyEngine {
-                            HStack(spacing: 8) {
-                                ProgressView()
+                            HStack(spacing: 10) {
+                                RuzuSealSpinner(size: 18, tint: RuzuTheme.jade)
                                 Text(viewModel.installingEngineId != nil
                                     ? tr("Installation de l'IA sur ton serveur privé…", "Installing AI on your private server…")
                                     : tr("Mise à jour de l'IA sur ton serveur privé…", "Updating AI on your private server…"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            .padding(.vertical, 2)
                         }
                     }
                 } header: {
@@ -179,9 +202,11 @@ struct SettingsSheet: View {
 
                 Section {
                     Button(tr("Tester la connexion", "Test connection")) {
+                        selectionTrigger += 1
                         Task { await viewModel.testConnection(serverUrl: serverUrl, authToken: authToken) }
                     }
                     Button(tr("Enregistrer", "Save")) {
+                        successTrigger += 1
                         viewModel.saveSettings(serverUrl: serverUrl, authToken: authToken)
                     }
                     .fontWeight(.semibold)
@@ -189,21 +214,28 @@ struct SettingsSheet: View {
 
                 Section {
                     Button(tr("Synchronisation Chrome (avancé)", "Chrome sync (advanced)")) {
+                        selectionTrigger += 1
                         dismiss()
                         Task { await viewModel.openGoogleSignInInLiveBrowser() }
                     }
                     Button(tr("Changer de serveur (écran d'accueil)", "Switch server (welcome screen)")) {
+                        selectionTrigger += 1
                         dismiss()
                         viewModel.exitToOnboarding()
                     }
                     Button(tr("Nouveau fil (effacer l'historique)", "New thread (clear history)"), role: .destructive) {
+                        warningTrigger += 1
                         Task { await viewModel.resetThread() }
                     }
                 } footer: {
-                    Text("Ruzu iOS v1.7.0 (13)")
+                    Text("Ruzu iOS \(appVersionString)")
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(tr("Réglages Ruzu", "Ruzu Settings"))
+            .sensoryFeedback(.selection, trigger: selectionTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
+            .sensoryFeedback(.warning, trigger: warningTrigger)
             .onAppear {
                 serverUrl = viewModel.config.serverUrl
                 authToken = viewModel.config.authToken
@@ -226,6 +258,7 @@ struct SettingsSheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 
     @ViewBuilder
@@ -237,6 +270,7 @@ struct SettingsSheet: View {
 
         VStack(alignment: .leading, spacing: 10) {
             Button {
+                selectionTrigger += 1
                 Task { await viewModel.setActiveEngine(id: engine.id) }
             } label: {
                 HStack(alignment: .center, spacing: 10) {
@@ -265,8 +299,8 @@ struct SettingsSheet: View {
                             .foregroundStyle(RuzuTheme.jade)
                             .clipShape(Capsule())
                     } else if isInstalling {
-                        HStack(spacing: 4) {
-                            ProgressView().controlSize(.mini)
+                        HStack(spacing: 5) {
+                            RuzuInlineDots(tint: RuzuTheme.amber, dotSize: 3.5)
                             Text(tr("Installation", "Installing"))
                                 .font(.caption2.weight(.semibold))
                         }
@@ -295,25 +329,29 @@ struct SettingsSheet: View {
 
             HStack(spacing: 8) {
                 if !engine.installed && engine.installable {
+                    let isInstallDisabled = viewModel.isBusyEngine || isInstalling
                     Button {
+                        selectionTrigger += 1
                         Task { await viewModel.installEngine(id: engine.id) }
                     } label: {
                         if isInstalling {
-                            ProgressView().controlSize(.small)
+                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                                .padding(.horizontal, 6)
                         } else {
                             Label(tr("Installer", "Install"), systemImage: "arrow.down.circle.fill")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(RuzuTheme.onInk)
+                                .foregroundStyle(isInstallDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(RuzuTheme.jade)
-                    .disabled(viewModel.isBusyEngine || isInstalling)
+                    .disabled(isInstallDisabled)
                 }
 
                 if let envKey = engine.envKeyName, !envKey.isEmpty {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        selectionTrigger += 1
+                        withAnimation(RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion)) {
                             expandedCredentialEngineId = isCredentialsExpanded ? nil : engine.id
                         }
                     } label: {
@@ -338,6 +376,8 @@ struct SettingsSheet: View {
                     get: { apiKeyDraftByEngine[engine.id] ?? "" },
                     set: { apiKeyDraftByEngine[engine.id] = $0 }
                 )
+                let isSaveKeyDisabled = viewModel.isBusyEngine ||
+                    (apiKeyDraftByEngine[engine.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 VStack(alignment: .leading, spacing: 8) {
                     Text(tr("Variable d'environnement : \(envKey)", "Environment variable: \(envKey)"))
                         .font(.system(.caption2, design: .monospaced))
@@ -348,7 +388,7 @@ struct SettingsSheet: View {
                         .autocorrectionDisabled()
                         .padding(10)
                         .background(RuzuTheme.elevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     HStack(spacing: 10) {
                         Button {
@@ -356,6 +396,7 @@ struct SettingsSheet: View {
                             Task {
                                 let ok = await viewModel.saveEngineCredentials(id: engine.id, apiKey: keyToSave)
                                 if ok {
+                                    successTrigger += 1
                                     apiKeyDraftByEngine[engine.id] = ""
                                     expandedCredentialEngineId = nil
                                 }
@@ -363,17 +404,15 @@ struct SettingsSheet: View {
                         } label: {
                             Text(tr("Enregistrer la clé", "Save key"))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(RuzuTheme.onInk)
+                                .foregroundStyle(isSaveKeyDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(RuzuTheme.jade)
-                        .disabled(
-                            viewModel.isBusyEngine ||
-                                (apiKeyDraftByEngine[engine.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        )
+                        .disabled(isSaveKeyDisabled)
 
                         if engine.hasCredentials {
                             Button(tr("Supprimer", "Delete"), role: .destructive) {
+                                warningTrigger += 1
                                 Task {
                                     await viewModel.deleteEngineCredentials(id: engine.id)
                                     expandedCredentialEngineId = nil
@@ -385,10 +424,9 @@ struct SettingsSheet: View {
                         }
                     }
                 }
-                .padding(10)
-                .background(RuzuTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                .padding(12)
+                .ruzuGlassCard(.card, cornerRadius: 14)
+                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
         .padding(.vertical, 4)

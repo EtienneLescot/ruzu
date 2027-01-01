@@ -30,16 +30,40 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build and run iOS Simulator unit tests
+      - name: Build and run iOS Simulator unit tests & visual snapshots
         run: |
+          mkdir -p /tmp/ruzu-ios-snapshots
           SIM_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((dev["udid"] for rt,devs in sorted(d.items(), reverse=True) if "iOS" in rt for dev in devs if dev.get("isAvailable") and "iPhone" in dev.get("name","")), ""))')
           if [ -n "$SIM_ID" ]; then
             echo "Testing on simulator UDID=$SIM_ID"
+            xcrun simctl boot "$SIM_ID" || true
+            xcrun simctl bootstatus "$SIM_ID" -b
             xcodebuild test \
               -project Ruzu.xcodeproj \
               -scheme Dot \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
               -destination "platform=iOS Simulator,id=$SIM_ID" \
+              -skip-testing:DotTests/VisualSnapshotTests/testRecordAnimatedShowcase \
               CODE_SIGNING_ALLOWED=NO
+
+            echo "Recording live 60fps animated showcase video on simulator UDID=$SIM_ID"
+            xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force /tmp/ruzu-ios-snapshots/ios_ruzu_animations.mp4 &
+            REC_PID=$!
+            sleep 1
+
+            SHOWCASE_EXIT=0
+            xcodebuild test-without-building \
+              -project Ruzu.xcodeproj \
+              -scheme Dot \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              -only-testing:DotTests/VisualSnapshotTests/testRecordAnimatedShowcase \
+              CODE_SIGNING_ALLOWED=NO || SHOWCASE_EXIT=$?
+
+            kill -INT "$REC_PID" || true
+            wait "$REC_PID" || true
+            ls -lh /tmp/ruzu-ios-snapshots/ || true
+            exit "$SHOWCASE_EXIT"
           else
             echo "No iOS Simulator runtime preinstalled; compiling for generic iOS Simulator"
             xcodebuild build \
@@ -48,6 +72,14 @@ jobs:
               -destination 'generic/platform=iOS Simulator' \
               CODE_SIGNING_ALLOWED=NO
           fi
+
+      - name: Upload iOS visual snapshots & animation video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruzu-ios-visual-snapshots
+          path: /tmp/ruzu-ios-snapshots/*
+          if-no-files-found: ignore
 
   deploy-testflight:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_testflight == true

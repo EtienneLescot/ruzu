@@ -24,13 +24,21 @@ struct MobileWebLoginSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text(localWarning ?? viewModel.approvalFeedbackMessage ?? tr("Connecte-toi et valide la 2FA ici, puis appuie sur « Connecté ».", "Sign in and complete 2FA here, then tap \"Connected\"."))
-                    .font(.caption2)
-                    .foregroundStyle((localWarning != nil || viewModel.approvalFeedbackMessage != nil) ? .orange : .secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(white: 0.12))
+                HStack(spacing: 8) {
+                    Image(systemName: (localWarning != nil || viewModel.approvalFeedbackMessage != nil) ? "exclamationmark.triangle.fill" : "lock.shield.fill")
+                        .font(.caption)
+                        .foregroundStyle((localWarning != nil || viewModel.approvalFeedbackMessage != nil) ? RuzuTheme.accent : RuzuTheme.jade)
+                    Text(localWarning ?? viewModel.approvalFeedbackMessage ?? tr("Connecte-toi et valide la 2FA ici, puis appuie sur « Connecté ».", "Sign in and complete 2FA here, then tap \"Connected\"."))
+                        .font(.caption2)
+                        .foregroundStyle((localWarning != nil || viewModel.approvalFeedbackMessage != nil) ? RuzuTheme.accent : RuzuTheme.textMuted)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.thinMaterial)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(RuzuTheme.line).frame(height: 0.5)
+                }
 
                 MobileLoginWebViewRepresentable(
                     initialUrl: initialUrl,
@@ -58,18 +66,22 @@ struct MobileWebLoginSheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    let isBusy = viewModel.isFulfillingApproval || isCapturing
                     Button {
                         Task { await captureAndTransfer() }
                     } label: {
-                        if viewModel.isFulfillingApproval || isCapturing {
-                            ProgressView()
+                        if isBusy {
+                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                .padding(.horizontal, 6)
                         } else {
-                            Text(tr("Connecté", "Connected")).bold()
+                            Text(tr("Connecté", "Connected"))
+                                .bold()
+                                .foregroundStyle(RuzuTheme.onInk)
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                    .disabled(viewModel.isFulfillingApproval || isCapturing)
+                    .tint(RuzuTheme.jade)
+                    .disabled(isBusy)
                 }
             }
             .onAppear {

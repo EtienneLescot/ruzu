@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -332,11 +331,9 @@ private fun RichImageCard(
                         )
                     }
                     isLoading -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(28.dp)
-                                .size(24.dp),
-                            strokeWidth = 2.dp,
+                        RuzuMorphingLoader(
+                            modifier = Modifier.padding(28.dp),
+                            size = 28.dp,
                             color = DotEmerald
                         )
                     }

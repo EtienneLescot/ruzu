@@ -26,8 +26,8 @@ android {
         applicationId = "me.ruzu.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.7.3"
+        versionCode = 17
+        versionName = "1.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -81,6 +81,25 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "2048m"
+                it.systemProperty(
+                    "ruzu.visual.capture",
+                    project.findProperty("ruzuVisualCapture")?.toString() ?: "false"
+                )
+                it.systemProperty(
+                    "ruzu.visual.outputDir",
+                    project.findProperty("ruzuVisualOutputDir")?.toString()
+                        ?: layout.buildDirectory.dir("outputs/ruzu-visual-snapshots").get().asFile.absolutePath
+                )
+            }
+        }
+    }
 }
 
 dependencies {
@@ -99,6 +118,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
@@ -108,4 +128,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
 }

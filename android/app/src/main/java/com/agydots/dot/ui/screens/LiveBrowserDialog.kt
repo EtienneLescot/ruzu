@@ -23,7 +23,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,14 +41,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.agydots.dot.data.BrowserTab
+import com.agydots.dot.ui.components.RuzuWavyProgressBar
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotEmerald
-import com.agydots.dot.ui.theme.DotPrimary
 import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.RuzuOnInk
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -64,11 +65,13 @@ fun LiveBrowserDialog(
 ) {
     var loadProgress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val haptics = rememberRuzuHaptics()
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        KeepDarkSystemBars()
         Surface(color = DotBg, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                 Surface(color = DotSurface, modifier = Modifier.fillMaxWidth()) {
@@ -112,10 +115,13 @@ fun LiveBrowserDialog(
                         }
                         Spacer(Modifier.width(4.dp))
                         Button(
-                            onClick = onTakeoverDone,
+                            onClick = {
+                                haptics.confirm()
+                                onTakeoverDone()
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = DotEmerald,
-                                contentColor = Color.Black
+                                contentColor = RuzuOnInk
                             )
                         ) {
                             Icon(
@@ -150,10 +156,9 @@ fun LiveBrowserDialog(
                 }
 
                 if (loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = DotPrimary,
+                    RuzuWavyProgressBar(
+                        progress = loadProgress / 100f,
+                        color = DotEmerald,
                         trackColor = DotSurfaceVariant
                     )
                 }

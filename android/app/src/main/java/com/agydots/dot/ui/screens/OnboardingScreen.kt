@@ -3,8 +3,13 @@ package com.agydots.dot.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,27 +51,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agydots.dot.BuildConfig
-import com.agydots.dot.ui.components.RuzuOrb
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMascot
+import com.agydots.dot.ui.components.RuzuMascotState
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.tr
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuBg
 import com.agydots.dot.ui.theme.RuzuCard
 import com.agydots.dot.ui.theme.RuzuCeladon
 import com.agydots.dot.ui.theme.RuzuElevated
 import com.agydots.dot.ui.theme.RuzuError
 import com.agydots.dot.ui.theme.RuzuJade
-import com.agydots.dot.ui.theme.RuzuJadeOnBadge
 import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
-import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuText
 import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.ui.theme.RuzuTextMuted
+import com.agydots.dot.ui.theme.ruzuPressScale
 
 @Composable
 fun OnboardingScreen(
     initialServerUrl: String,
     isPairing: Boolean,
     statusMessage: String?,
+    isLaunchBeat: Boolean = false,
     onScanQr: () -> Unit,
     onConnectManual: (urlOrPairUri: String, authToken: String) -> Unit,
     onStartDemo: () -> Unit
@@ -75,6 +85,15 @@ fun OnboardingScreen(
     var urlInput by rememberSaveable { mutableStateOf(initialServerUrl) }
     var tokenInput by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
+    val qrInteraction = remember { MutableInteractionSource() }
+
+    val heroMascotState = when {
+        isPairing -> RuzuMascotState.Thinking
+        isLaunchBeat -> RuzuMascotState.Launch
+        else -> RuzuMascotState.Idle
+    }
 
     Surface(
         color = RuzuBg,
@@ -97,7 +116,12 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                RuzuOrb(size = 76.dp, thinking = isPairing)
+                RuzuMascot(
+                    size = 84.dp,
+                    state = heroMascotState,
+                    showSealBackground = true,
+                    interactiveTapWiggle = true
+                )
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = "ruzu",
@@ -133,12 +157,17 @@ fun OnboardingScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (!statusMessage.isNullOrBlank()) {
-                    val isProgress = statusMessage.startsWith("Couplage") ||
-                        statusMessage.startsWith("Vérification") ||
-                        statusMessage.startsWith("Pairing") ||
-                        statusMessage.startsWith("Securely pairing") ||
-                        statusMessage.startsWith("Checking")
+                AnimatedVisibility(
+                    visible = !statusMessage.isNullOrBlank(),
+                    enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                    exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                ) {
+                    val safeMsg = statusMessage.orEmpty()
+                    val isProgress = safeMsg.startsWith("Couplage") ||
+                        safeMsg.startsWith("Vérification") ||
+                        safeMsg.startsWith("Pairing") ||
+                        safeMsg.startsWith("Securely pairing") ||
+                        safeMsg.startsWith("Checking")
                     val isErr = !isProgress
                     Surface(
                         color = RuzuCard,
@@ -147,7 +176,7 @@ fun OnboardingScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = statusMessage,
+                            text = safeMsg,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isErr) RuzuError else RuzuCeladon,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -155,7 +184,11 @@ fun OnboardingScreen(
                     }
                 }
 
-                AnimatedVisibility(visible = showManualForm) {
+                AnimatedVisibility(
+                    visible = showManualForm,
+                    enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                    exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                ) {
                     Surface(
                         color = RuzuCard,
                         shape = RoundedCornerShape(18.dp),
@@ -213,7 +246,10 @@ fun OnboardingScreen(
                                 )
                             }
                             Button(
-                                onClick = { onConnectManual(urlInput, tokenInput) },
+                                onClick = {
+                                    haptics.confirm()
+                                    onConnectManual(urlInput, tokenInput)
+                                },
                                 enabled = !isPairing && urlInput.isNotBlank(),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -227,11 +263,7 @@ fun OnboardingScreen(
                                     .height(48.dp)
                             ) {
                                 if (isPairing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = RuzuOnInk
-                                    )
+                                    RuzuInlineSpinner(size = 18.dp)
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Text(tr("Connecter mon serveur", "Connect my server"), fontWeight = FontWeight.SemiBold)
@@ -241,23 +273,26 @@ fun OnboardingScreen(
                 }
 
                 Button(
-                    onClick = onScanQr,
+                    onClick = {
+                        haptics.confirm()
+                        onScanQr()
+                    },
                     enabled = !isPairing,
+                    interactionSource = qrInteraction,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RuzuTextHi,
-                        contentColor = RuzuOnInk
+                        contentColor = RuzuOnInk,
+                        disabledContainerColor = RuzuElevated,
+                        disabledContentColor = RuzuTextMuted
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .ruzuPressScale(qrInteraction, pressedScale = 0.97f)
                 ) {
                     if (isPairing && !showManualForm) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = RuzuOnInk
-                        )
+                        RuzuInlineSpinner(size = 18.dp)
                     } else {
                         Icon(
                             Icons.Rounded.QrCodeScanner,
@@ -278,7 +313,10 @@ fun OnboardingScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { showManualForm = !showManualForm },
+                    onClick = {
+                        haptics.tick()
+                        showManualForm = !showManualForm
+                    },
                     enabled = !isPairing,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, RuzuLineStrong),
@@ -298,7 +336,10 @@ fun OnboardingScreen(
                 }
 
                 TextButton(
-                    onClick = onStartDemo,
+                    onClick = {
+                        haptics.tap()
+                        onStartDemo()
+                    },
                     enabled = !isPairing
                 ) {
                     Text(

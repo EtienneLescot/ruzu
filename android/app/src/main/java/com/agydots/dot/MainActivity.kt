@@ -1,18 +1,28 @@
 package com.agydots.dot
 
 import android.Manifest
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -23,11 +33,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.animation.doOnEnd
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -41,6 +53,7 @@ import com.agydots.dot.permissions.PermissionsManager
 import com.agydots.dot.ui.DotViewModel
 import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.VoiceSpeaker
+import com.agydots.dot.ui.components.RuzuLaunchReveal
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.screens.ConnectorsAndVaultContent
 import com.agydots.dot.ui.screens.ExtensionsSheet
@@ -60,6 +73,8 @@ import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.ui.theme.RuzuTheme
@@ -76,6 +91,24 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashView ->
+                if (!ValueAnimator.areAnimatorsEnabled()) {
+                    splashView.remove()
+                } else {
+                    val scaleX = ObjectAnimator.ofFloat(splashView, View.SCALE_X, 1f, 1.08f)
+                    val scaleY = ObjectAnimator.ofFloat(splashView, View.SCALE_Y, 1f, 1.08f)
+                    val alpha = ObjectAnimator.ofFloat(splashView, View.ALPHA, 1f, 0f)
+                    AnimatorSet().apply {
+                        playTogether(scaleX, scaleY, alpha)
+                        duration = 240L
+                        interpolator = AccelerateDecelerateInterpolator()
+                        doOnEnd { splashView.remove() }
+                        start()
+                    }
+                }
+            }
+        }
         voiceSpeaker = VoiceSpeaker(applicationContext)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
@@ -99,6 +132,24 @@ class MainActivity : FragmentActivity() {
                 var showNotificationRationale by remember { mutableStateOf(false) }
                 var showMicRationale by remember { mutableStateOf(false) }
                 var launchVoiceAfterMicGrant by remember { mutableStateOf(false) }
+                var pendingVaultApprovalOutcome by remember { mutableStateOf(false) }
+                var vaultApprovedNonce by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(
+                    state.activeVaultApproval,
+                    state.mobileWebLoginApproval,
+                    state.approvalFeedbackMessage
+                ) {
+                    val modalOpen = state.activeVaultApproval != null || state.mobileWebLoginApproval != null
+                    if (!modalOpen && pendingVaultApprovalOutcome) {
+                        pendingVaultApprovalOutcome = false
+                        if (state.errorMessage == null && state.approvalFeedbackMessage.isNullOrBlank()) {
+                            vaultApprovedNonce += 1
+                        }
+                    } else if (!state.approvalFeedbackMessage.isNullOrBlank()) {
+                        pendingVaultApprovalOutcome = false
+                    }
+                }
 
                 fun refreshPermissionsSnapshot() {
                     permissionsSnapshot = PermissionsManager.inspect(this@MainActivity, this@MainActivity)
@@ -258,77 +309,102 @@ class MainActivity : FragmentActivity() {
                 }
 
                 val showOnboarding = !state.config.isConfigured && !state.config.isDemoMode
+                val reduceMotion = LocalRuzuReduceMotion.current
 
-                if (showOnboarding) {
-                    OnboardingScreen(
-                        initialServerUrl = state.config.serverUrl,
-                        isPairing = state.isPairing,
-                        statusMessage = state.onboardingStatus,
-                        onScanQr = ::launchNativeQrScanner,
-                        onConnectManual = viewModel::connectManualVm,
-                        onStartDemo = viewModel::enterDemoMode
-                    )
-                } else {
-                    LaunchedEffect(state.config.serverUrl, state.config.isDemoMode) {
+                LaunchedEffect(showOnboarding, state.config.serverUrl, state.config.isDemoMode) {
+                    if (!showOnboarding) {
                         viewModel.refreshAll()
                     }
+                }
 
-                    ThreadScreen(
-                        state = state,
-                        draftText = draftText,
-                        speakingMessageId = speakingMessageId,
-                        onDraftChange = { draftText = it },
-                        onSend = { text ->
-                            draftText = ""
-                            viewModel.sendMessage(text)
-                        },
-                        onCancelRun = viewModel::cancelCurrentRun,
-                        onPrioritizeQueued = viewModel::prioritizeQueuedMessage,
-                        onCancelQueued = viewModel::cancelQueuedMessage,
-                        onPickImage = {
-                            imagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onVoiceInput = {
-                            refreshPermissionsSnapshot()
-                            if (PermissionsManager.isMicrophoneGranted(this@MainActivity)) {
-                                startVoiceRecognition()
+                RuzuLaunchReveal { isLaunchBeat ->
+                    AnimatedContent(
+                        targetState = showOnboarding,
+                        transitionSpec = {
+                            val enter = if (reduceMotion) {
+                                fadeIn(RuzuMotion.effectsDefault(true))
                             } else {
-                                showMicRationale = true
+                                fadeIn(RuzuMotion.effectsDefault(false)) + scaleIn(
+                                    initialScale = 0.975f,
+                                    animationSpec = RuzuMotion.spatialDefault(reduceMotion = false)
+                                )
                             }
+                            val exit = fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                            enter togetherWith exit
                         },
-                        onToggleAutoRead = {
-                            if (state.autoReadAloud) {
-                                voiceSpeaker.stop()
-                            }
-                            viewModel.toggleAutoReadAloud()
-                        },
-                        onToggleSpeakMessage = { msg ->
-                            voiceSpeaker.toggleSpeak(msg.id, msg.text)
-                        },
-                        onStopSpeaking = { voiceSpeaker.stop() },
-                        onOpenArtifact = viewModel::downloadAndShareArtifact,
-                        onRemovePendingImage = viewModel::removePendingImage,
-                        onOpenThreads = { viewModel.setThreadsOpen(true) },
-                        onOpenLiveBrowser = { viewModel.setLiveBrowserOpen(true) },
-                        onOpenExtensions = { viewModel.setExtensionsOpen(true) },
-                        onOpenMemoryActivity = { viewModel.setMemoryActivityOpen(true) },
-                        onOpenRoutines = { viewModel.setRoutinesOpen(true) },
-                        onOpenSettings = {
-                            refreshPermissionsSnapshot()
-                            viewModel.setSettingsOpen(true)
-                        },
-                        onRevokeSentinelSession = viewModel::revokeSentinelSession,
-                        onFetchBrowserScreenshot = viewModel::fetchLiveBrowserScreenshotBytes,
-                        onFetchRichImageBytes = viewModel::fetchRichImageBytes,
-                        onLoadOlderMessages = viewModel::loadOlderMessages,
-                        onExitDemoToConnect = viewModel::exitToOnboarding,
-                        onReportError = { errMsg ->
-                            viewModel.openFrictionReport(tag = "Erreur", prefillNote = errMsg)
-                        },
-                        onClearError = viewModel::clearError
-                    )
+                        label = "rootScreenTransition"
+                    ) { onboarding ->
+                        if (onboarding) {
+                            OnboardingScreen(
+                                initialServerUrl = state.config.serverUrl,
+                                isPairing = state.isPairing,
+                                statusMessage = state.onboardingStatus,
+                                isLaunchBeat = isLaunchBeat,
+                                onScanQr = ::launchNativeQrScanner,
+                                onConnectManual = viewModel::connectManualVm,
+                                onStartDemo = viewModel::enterDemoMode
+                            )
+                        } else {
+                            ThreadScreen(
+                                state = state,
+                                draftText = draftText,
+                                speakingMessageId = speakingMessageId,
+                                isLaunchBeat = isLaunchBeat,
+                                vaultApprovedNonce = vaultApprovedNonce,
+                                onDraftChange = { draftText = it },
+                                onSend = { text ->
+                                    draftText = ""
+                                    viewModel.sendMessage(text)
+                                },
+                                onCancelRun = viewModel::cancelCurrentRun,
+                                onPrioritizeQueued = viewModel::prioritizeQueuedMessage,
+                                onCancelQueued = viewModel::cancelQueuedMessage,
+                                onPickImage = {
+                                    imagePicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onVoiceInput = {
+                                    refreshPermissionsSnapshot()
+                                    if (PermissionsManager.isMicrophoneGranted(this@MainActivity)) {
+                                        startVoiceRecognition()
+                                    } else {
+                                        showMicRationale = true
+                                    }
+                                },
+                                onToggleAutoRead = {
+                                    if (state.autoReadAloud) {
+                                        voiceSpeaker.stop()
+                                    }
+                                    viewModel.toggleAutoReadAloud()
+                                },
+                                onToggleSpeakMessage = { msg ->
+                                    voiceSpeaker.toggleSpeak(msg.id, msg.text)
+                                },
+                                onStopSpeaking = { voiceSpeaker.stop() },
+                                onOpenArtifact = viewModel::downloadAndShareArtifact,
+                                onRemovePendingImage = viewModel::removePendingImage,
+                                onOpenThreads = { viewModel.setThreadsOpen(true) },
+                                onOpenLiveBrowser = { viewModel.setLiveBrowserOpen(true) },
+                                onOpenExtensions = { viewModel.setExtensionsOpen(true) },
+                                onOpenMemoryActivity = { viewModel.setMemoryActivityOpen(true) },
+                                onOpenRoutines = { viewModel.setRoutinesOpen(true) },
+                                onOpenSettings = {
+                                    refreshPermissionsSnapshot()
+                                    viewModel.setSettingsOpen(true)
+                                },
+                                onRevokeSentinelSession = viewModel::revokeSentinelSession,
+                                onFetchBrowserScreenshot = viewModel::fetchLiveBrowserScreenshotBytes,
+                                onFetchRichImageBytes = viewModel::fetchRichImageBytes,
+                                onLoadOlderMessages = viewModel::loadOlderMessages,
+                                onExitDemoToConnect = viewModel::exitToOnboarding,
+                                onReportError = { errMsg ->
+                                    viewModel.openFrictionReport(tag = "Erreur", prefillNote = errMsg)
+                                },
+                                onClearError = viewModel::clearError
+                            )
+                        }
+                    }
                 }
 
                 if (showNotificationRationale) {
@@ -542,7 +618,10 @@ class MainActivity : FragmentActivity() {
                         approval = approval,
                         feedbackMessage = state.approvalFeedbackMessage,
                         isSubmitting = state.isFulfillingApproval,
-                        onCancel = { viewModel.rejectVaultRequest(approval) },
+                        onCancel = {
+                            pendingVaultApprovalOutcome = false
+                            viewModel.rejectVaultRequest(approval)
+                        },
                         onSessionCaptured = { captured ->
                             scope.launch {
                                 val auth = BiometricHelper.authenticate(
@@ -551,6 +630,7 @@ class MainActivity : FragmentActivity() {
                                     subtitle = L10n.tr("Confirme avec ton empreinte", "Confirm with biometrics")
                                 )
                                 auth.onSuccess {
+                                    pendingVaultApprovalOutcome = true
                                     viewModel.fulfillApprovalWithMobileSession(approval, captured)
                                 }
                             }
@@ -565,7 +645,10 @@ class MainActivity : FragmentActivity() {
                         promptHint = state.approvalPromptHint,
                         feedbackMessage = state.approvalFeedbackMessage,
                         isSubmitting = state.isFulfillingApproval,
-                        onReject = { viewModel.rejectVaultRequest(approval) },
+                        onReject = {
+                            pendingVaultApprovalOutcome = false
+                            viewModel.rejectVaultRequest(approval)
+                        },
                         onApproveWithGpmBiometrics = { email ->
                             scope.launch {
                                 val auth = BiometricHelper.authenticate(
@@ -578,6 +661,7 @@ class MainActivity : FragmentActivity() {
                                     subtitle = L10n.tr("Confirme avec ton empreinte", "Confirm with biometrics")
                                 )
                                 auth.onSuccess {
+                                    pendingVaultApprovalOutcome = true
                                     viewModel.approveVaultWithGpm(approval, email)
                                 }
                             }
@@ -590,20 +674,25 @@ class MainActivity : FragmentActivity() {
                                     subtitle = L10n.tr("Confirme avec ton empreinte", "Confirm with biometrics")
                                 )
                                 auth.onSuccess {
+                                    pendingVaultApprovalOutcome = true
                                     viewModel.fulfillApprovalWithNativeAuth(approval, user, pass)
                                 }
                             }
                         },
                         onSubmit2faCode = { code ->
+                            pendingVaultApprovalOutcome = true
                             viewModel.submit2faCode(approval, code)
                         },
                         onConfirmPush = {
+                            pendingVaultApprovalOutcome = true
                             viewModel.confirmPushApproval(approval)
                         },
                         onSelectChoice = { choiceId ->
+                            pendingVaultApprovalOutcome = true
                             viewModel.submitChoice(approval, choiceId)
                         },
                         onOpenBrowserFallback = {
+                            pendingVaultApprovalOutcome = false
                             viewModel.openBrowserFallbackForApproval(approval)
                         }
                     )

@@ -3,10 +3,14 @@ import SwiftUI
 struct VaultApprovalSheet: View {
     let approval: VaultApprovalRequest
     @Bindable var viewModel: DotViewModel
+    var onApproved: () -> Void = {}
 
     @State private var username = ""
     @State private var password = ""
     @State private var otpCode = ""
+    @State private var approveFeedbackTrigger = 0
+    @State private var rejectFeedbackTrigger = 0
+    @State private var submittingChoiceId: String?
 
     private var isSignup: Bool { approval.kind == "signup" }
     private var isChoice: Bool { approval.kind == "choice" || step == "choice" }
@@ -16,12 +20,28 @@ struct VaultApprovalSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        RuzuMascot(size: 42, state: .shield, showSealBackground: true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(tr("Gardien Sentinel", "Sentinel Keeper"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.accent)
+                            Text(subtitle)
+                                .font(.footnote)
+                                .foregroundStyle(RuzuTheme.textMuted)
+                        }
+                    }
+                    .padding(.vertical, 4)
 
                     if let fb = viewModel.approvalFeedbackMessage {
-                        Text(fb).font(.footnote).foregroundStyle(.orange)
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(RuzuTheme.accent)
+                            Text(fb)
+                                .font(.footnote)
+                                .foregroundStyle(RuzuTheme.accent)
+                        }
                     }
                 }
 
@@ -34,20 +54,24 @@ struct VaultApprovalSheet: View {
 
                     if !previewFields.isEmpty {
                         Section {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(tr("Vérification Sentinel", "Sentinel Verification"))
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(RuzuTheme.accent.opacity(0.16))
-                                    .foregroundStyle(RuzuTheme.accent)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "lock.shield.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .ruzuBreatheOrPulse(isActive: true)
+                                    Text(tr("Vérification Sentinel", "Sentinel Verification"))
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(RuzuTheme.accent.opacity(0.16), in: Capsule())
+                                .foregroundStyle(RuzuTheme.accent)
 
                                 ForEach(previewFields, id: \.self) { field in
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(field.label.uppercased())
                                             .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(RuzuTheme.textMuted)
                                         Text(field.value)
                                             .font(.subheadline)
                                             .foregroundStyle(RuzuTheme.textHi)
@@ -55,7 +79,11 @@ struct VaultApprovalSheet: View {
                                     }
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .ruzuGlassCard(.sentinelAccent, cornerRadius: 14)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                            .listRowBackground(Color.clear)
                         }
                     }
 
@@ -89,22 +117,45 @@ struct VaultApprovalSheet: View {
                     }
                 } else if step == "2fa_push" {
                     Section {
-                        if let match = approval.matchCode, !match.isEmpty {
-                            VStack(spacing: 4) {
-                                Text(tr("Nombre à sélectionner", "Number to select"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(match)
-                                    .font(.system(.largeTitle, design: .monospaced).bold())
-                                    .foregroundStyle(RuzuTheme.jade)
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.shield.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .ruzuBreatheOrPulse(isActive: true)
+                                Text(tr("Vérification Sentinel", "Sentinel Verification"))
+                                    .font(.caption2.weight(.semibold))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(RuzuTheme.accent.opacity(0.16), in: Capsule())
+                            .foregroundStyle(RuzuTheme.accent)
+
+                            if let match = approval.matchCode, !match.isEmpty {
+                                VStack(spacing: 4) {
+                                    Text(tr("Nombre à sélectionner", "Number to select"))
+                                        .font(.caption)
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                    Text(match)
+                                        .font(.system(.largeTitle, design: .monospaced).bold())
+                                        .foregroundStyle(RuzuTheme.jade)
+                                        .contentTransition(.numericText())
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                            }
+
+                            HStack(spacing: 14) {
+                                RuzuSentinelPulse(size: 38, tint: RuzuTheme.accent)
+                                Text(tr("Valide sur ton iPhone puis appuie sur « C'est validé ».", "Approve on your iPhone, then tap \"Approved\"."))
+                                    .font(.subheadline)
+                                    .foregroundStyle(RuzuTheme.textHi)
+                            }
                         }
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text(tr("Valide sur ton iPhone puis appuie sur « C'est validé ».", "Approve on your iPhone, then tap \"Approved\".")).font(.subheadline)
-                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .ruzuGlassCard(.sentinelAccent, cornerRadius: 16)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                        .listRowBackground(Color.clear)
                     }
                 } else if step == "captcha" {
                     Section {
@@ -129,83 +180,140 @@ struct VaultApprovalSheet: View {
                     if isChoice {
                         EmptyView()
                     } else if isSignup {
+                        let isDisabled = viewModel.isFulfillingApproval || username.isEmpty
                         Button {
+                            approveFeedbackTrigger += 1
                             Task {
                                 do {
                                     try await BiometricAuth.authenticate(reason: tr("Créer un compte sur \(approval.domain)", "Create an account on \(approval.domain)"))
                                     await viewModel.approveVaultWithGpm(approval, email: username)
+                                    notifyIfApproved()
                                 } catch {
                                     viewModel.approvalFeedbackMessage = error.localizedDescription
                                 }
                             }
                         } label: {
-                            Label(tr("Créer le compte", "Create account"), systemImage: "faceid").frame(maxWidth: .infinity)
+                            HStack(spacing: 8) {
+                                if viewModel.isFulfillingApproval {
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                } else {
+                                    Label(tr("Créer le compte", "Create account"), systemImage: "faceid")
+                                }
+                            }
+                            .foregroundStyle(isDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .disabled(viewModel.isFulfillingApproval || username.isEmpty)
+                        .tint(RuzuTheme.jade)
+                        .disabled(isDisabled)
                     } else if step == "2fa_code" {
+                        let isDisabled = viewModel.isFulfillingApproval || otpCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button {
-                            Task { await viewModel.submit2faCode(approval, code: otpCode) }
+                            approveFeedbackTrigger += 1
+                            Task {
+                                await viewModel.submit2faCode(approval, code: otpCode)
+                                notifyIfApproved()
+                            }
                         } label: {
-                            Label(tr("Valider", "Verify"), systemImage: "checkmark.shield").frame(maxWidth: .infinity)
+                            HStack(spacing: 8) {
+                                if viewModel.isFulfillingApproval {
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                } else {
+                                    Label(tr("Valider", "Verify"), systemImage: "checkmark.shield")
+                                }
+                            }
+                            .foregroundStyle(isDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .disabled(viewModel.isFulfillingApproval || otpCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .tint(RuzuTheme.jade)
+                        .disabled(isDisabled)
                     } else if step == "2fa_push" {
+                        let isDisabled = viewModel.isFulfillingApproval
                         Button {
-                            Task { await viewModel.confirmPushApproval(approval) }
+                            approveFeedbackTrigger += 1
+                            Task {
+                                await viewModel.confirmPushApproval(approval)
+                                notifyIfApproved()
+                            }
                         } label: {
-                            Label(tr("C'est validé", "Approved"), systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity)
+                            HStack(spacing: 8) {
+                                if viewModel.isFulfillingApproval {
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                } else {
+                                    Label(tr("C'est validé", "Approved"), systemImage: "checkmark.circle.fill")
+                                }
+                            }
+                            .foregroundStyle(isDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .disabled(viewModel.isFulfillingApproval)
+                        .tint(RuzuTheme.jade)
+                        .disabled(isDisabled)
                     } else if step == "captcha" {
                         Button(tr("Prendre la main dans le navigateur", "Take control in the browser")) {
                             Task { await viewModel.openBrowserFallbackForApproval(approval) }
                         }
                         .frame(maxWidth: .infinity)
                     } else {
+                        let isDisabled = viewModel.isFulfillingApproval || username.isEmpty || password.isEmpty
                         Button {
+                            approveFeedbackTrigger += 1
                             Task {
                                 do {
                                     try await BiometricAuth.authenticate(reason: tr("Connexion à \(approval.domain)", "Sign in to \(approval.domain)"))
                                     await viewModel.fulfillApprovalWithNativeAuth(approval, username: username, password: password)
+                                    notifyIfApproved()
                                 } catch {
                                     viewModel.approvalFeedbackMessage = error.localizedDescription
                                 }
                             }
                         } label: {
-                            Label(tr("Se connecter", "Sign in"), systemImage: "faceid")
-                                .foregroundStyle(RuzuTheme.onInk)
-                                .frame(maxWidth: .infinity)
+                            HStack(spacing: 8) {
+                                if viewModel.isFulfillingApproval {
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                } else {
+                                    Label(tr("Se connecter", "Sign in"), systemImage: "faceid")
+                                }
+                            }
+                            .foregroundStyle(isDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(RuzuTheme.jade)
-                        .disabled(viewModel.isFulfillingApproval || username.isEmpty || password.isEmpty)
+                        .disabled(isDisabled)
                     }
 
                     if !isChoice || (approval.allowCancel ?? true) {
                         Button(tr("Annuler", "Cancel"), role: .destructive) {
+                            rejectFeedbackTrigger += 1
                             Task { await viewModel.rejectVaultRequest(approval) }
                         }
                         .frame(maxWidth: .infinity)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(title)
             .interactiveDismissDisabled(true)
+            .sensoryFeedback(.success, trigger: approveFeedbackTrigger)
+            .sensoryFeedback(.warning, trigger: rejectFeedbackTrigger)
             .onAppear {
                 username = approval.suggestedEmail ?? ""
             }
         }
+        .ruzuGlassSheet()
     }
 
     private func choiceRow(_ option: VaultChoiceOption, highlighted: Bool) -> some View {
         Button {
-            Task { await viewModel.submitChoice(approval, choiceId: option.id) }
+            approveFeedbackTrigger += 1
+            submittingChoiceId = option.id
+            Task {
+                await viewModel.submitChoice(approval, choiceId: option.id)
+                submittingChoiceId = nil
+                notifyIfApproved()
+            }
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -216,26 +324,37 @@ struct VaultApprovalSheet: View {
                             .padding(.vertical, 2)
                             .background(RuzuTheme.textHi)
                             .foregroundStyle(RuzuTheme.onInk)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     Text(option.label)
                         .font(.headline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(RuzuTheme.textHi)
                     if let desc = option.description, !desc.isEmpty {
                         Text(desc)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(RuzuTheme.textMuted)
                     }
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(highlighted ? RuzuTheme.jade : .secondary)
+                if viewModel.isFulfillingApproval && submittingChoiceId == option.id {
+                    RuzuInlineDots(tint: highlighted ? RuzuTheme.jade : RuzuTheme.textMuted, dotSize: 4)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(highlighted ? RuzuTheme.jade : .secondary)
+                }
             }
             .padding(.vertical, 4)
         }
         .listRowBackground(highlighted ? RuzuTheme.jadeTint : nil)
         .disabled(viewModel.isFulfillingApproval)
+    }
+
+    @MainActor
+    private func notifyIfApproved() {
+        if viewModel.activeVaultApproval == nil && viewModel.approvalFeedbackMessage == nil {
+            onApproved()
+        }
     }
 
     private var title: String {

@@ -4,15 +4,26 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,22 +56,22 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -68,21 +79,15 @@ import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -94,6 +99,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,9 +107,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -127,7 +135,12 @@ import com.agydots.dot.ui.DotUiState
 import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.components.MarkdownText
 import com.agydots.dot.ui.components.RichBlocksColumn
-import com.agydots.dot.ui.components.RuzuOrb
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMascot
+import com.agydots.dot.ui.components.RuzuMascotState
+import com.agydots.dot.ui.components.RuzuMorphingLoader
+import com.agydots.dot.ui.components.RuzuSealBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotAmber
@@ -135,20 +148,23 @@ import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotError
-import com.agydots.dot.ui.theme.DotPrimary
 import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.LocalRuzuColors
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuJadeBorder
 import com.agydots.dot.ui.theme.RuzuJadeTint
 import com.agydots.dot.ui.theme.RuzuLine
+import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuSeal
-import com.agydots.dot.ui.theme.RuzuShell
 import com.agydots.dot.ui.theme.RuzuTextHi
+import com.agydots.dot.ui.theme.ruzuPressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -165,6 +181,8 @@ fun ThreadScreen(
     state: DotUiState,
     draftText: String,
     speakingMessageId: Long? = null,
+    isLaunchBeat: Boolean = false,
+    vaultApprovedNonce: Int = 0,
     onDraftChange: (String) -> Unit,
     onSend: (String) -> Unit,
     onCancelRun: () -> Unit,
@@ -196,8 +214,11 @@ fun ThreadScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
 
     val sendAndDismissKeyboard: (String) -> Unit = { text ->
+        haptics.confirm()
         keyboardController?.hide()
         focusManager.clearFocus()
         onSend(text)
@@ -249,14 +270,41 @@ fun ThreadScreen(
         }
     }
 
-    val activeConnectorCount = remember(state.connectors, state.connectedSites) {
-        val externalConnectors = state.connectors.count { it.id != "web_fetch" && it.connected && it.enabled }
-        externalConnectors + state.connectedSites.size
+    var celebratingHappy by remember { mutableStateOf(false) }
+    var wasSending by remember { mutableStateOf(false) }
+    var lastCelebratedMsgId by remember { mutableStateOf(state.messages.lastOrNull()?.id) }
+    var lastVaultNonce by remember { mutableIntStateOf(vaultApprovedNonce) }
+    val hasActiveVault = state.activeVaultApproval != null || state.mobileWebLoginApproval != null
+
+    LaunchedEffect(state.isSending, vaultApprovedNonce) {
+        val lastMsg = state.messages.lastOrNull()
+        val finishedTurnCleanly = wasSending && !state.isSending && state.errorMessage == null &&
+            lastMsg != null && lastMsg.role != "user" && lastMsg.id != lastCelebratedMsgId
+        val approvedVaultCleanly = vaultApprovedNonce > lastVaultNonce
+        wasSending = state.isSending
+        lastVaultNonce = vaultApprovedNonce
+        if (finishedTurnCleanly && lastMsg != null) {
+            lastCelebratedMsgId = lastMsg.id
+        }
+        if (finishedTurnCleanly || approvedVaultCleanly) {
+            try {
+                celebratingHappy = true
+                delay(680L)
+            } finally {
+                celebratingHappy = false
+            }
+        }
     }
-    val activeThread = remember(state.threads, state.activeThreadId) {
-        state.threads.firstOrNull { it.id == state.activeThreadId }
+
+    val headerMascotState = when {
+        isLaunchBeat -> RuzuMascotState.Launch
+        hasActiveVault -> RuzuMascotState.Shield
+        celebratingHappy -> RuzuMascotState.Happy
+        speakingMessageId != null -> RuzuMascotState.Speaking
+        state.isSending -> RuzuMascotState.Thinking
+        else -> RuzuMascotState.Idle
     }
-    val memoryFilesCount = state.memories.size + state.artifacts.size
+    val settingsInteraction = remember { MutableInteractionSource() }
 
     Scaffold(
         containerColor = DotBg,
@@ -270,7 +318,7 @@ fun ThreadScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
                     ) {
                         val indicatorColor = when {
                             state.config.isDemoMode -> DotEmerald
@@ -279,13 +327,13 @@ fun ThreadScreen(
                             state.wsState == WsConnectionState.CONNECTED -> DotAmber
                             else -> DotError
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(indicatorColor)
+                        RuzuSealBadge(
+                            size = 30.dp,
+                            state = headerMascotState,
+                            statusColor = indicatorColor,
+                            isPulsingStatus = state.wsState == WsConnectionState.CONNECTING && !state.config.isDemoMode
                         )
-                        Spacer(Modifier.width(9.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
                                 "Ruzu",
@@ -311,8 +359,28 @@ fun ThreadScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = tr("Paramètres", "Settings"))
+                    Surface(
+                        onClick = {
+                            haptics.tick()
+                            onOpenSettings()
+                        },
+                        interactionSource = settingsInteraction,
+                        shape = CircleShape,
+                        color = DotSurfaceVariant,
+                        border = BorderStroke(1.dp, RuzuLine),
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .size(38.dp)
+                            .ruzuPressScale(settingsInteraction, pressedScale = 0.92f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Settings,
+                                contentDescription = tr("Paramètres", "Settings"),
+                                tint = RuzuTextHi,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             )
@@ -433,7 +501,21 @@ fun ThreadScreen(
                             .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
-                        RuzuOrb(size = 38.dp, thinking = true, showSealBackground = false)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            RuzuMascot(
+                                size = 50.dp,
+                                state = RuzuMascotState.Thinking,
+                                showSealBackground = true
+                            )
+                            Text(
+                                text = tr("Synchronisation de ton fil…", "Syncing your thread…"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DotTextMuted
+                            )
+                        }
                     }
                 }
                 state.messages.isEmpty() && !state.isSending -> {
@@ -441,6 +523,7 @@ fun ThreadScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
+                        isLaunchBeat = isLaunchBeat,
                         onStarterPrompt = sendAndDismissKeyboard
                     )
                 }
@@ -460,16 +543,24 @@ fun ThreadScreen(
                         ) {
                             if (state.isSending) {
                                 item(key = "streaming") {
-                                    StreamingCard(
-                                        text = state.streamingText,
-                                        thought = state.streamingThought,
-                                        activeTools = state.streamingTools,
-                                        richBlocks = state.streamingRichBlocks,
-                                        vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
-                                        onFetchBrowserScreenshot = onFetchBrowserScreenshot,
-                                        onFetchRichImageBytes = onFetchRichImageBytes,
-                                        onOpenLiveBrowser = onOpenLiveBrowser
-                                    )
+                                    Box(
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = RuzuMotion.effectsDefault(reduceMotion),
+                                            placementSpec = RuzuMotion.spatialDefault(reduceMotion),
+                                            fadeOutSpec = RuzuMotion.effectsFast(reduceMotion)
+                                        )
+                                    ) {
+                                        StreamingCard(
+                                            text = state.streamingText,
+                                            thought = state.streamingThought,
+                                            activeTools = state.streamingTools,
+                                            richBlocks = state.streamingRichBlocks,
+                                            vaultApprovalActive = state.activeVaultApproval != null || state.mobileWebLoginApproval != null,
+                                            onFetchBrowserScreenshot = onFetchBrowserScreenshot,
+                                            onFetchRichImageBytes = onFetchRichImageBytes,
+                                            onOpenLiveBrowser = onOpenLiveBrowser
+                                        )
+                                    }
                                 }
                             }
 
@@ -482,7 +573,15 @@ fun ThreadScreen(
                                 val showDayHeader = msg.createdAt > 0L &&
                                     (prevMsg == null || prevMsg.createdAt <= 0L || !isSameCalendarDay(prevMsg.createdAt, msg.createdAt))
 
-                                Column(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(
+                                            fadeInSpec = RuzuMotion.effectsDefault(reduceMotion),
+                                            placementSpec = RuzuMotion.spatialDefault(reduceMotion),
+                                            fadeOutSpec = RuzuMotion.effectsFast(reduceMotion)
+                                        )
+                                ) {
                                     if (showDayHeader) {
                                         ConversationDaySeparator(timestampMs = msg.createdAt)
                                         Spacer(Modifier.height(14.dp))
@@ -516,14 +615,18 @@ fun ThreadScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .animateItem(
+                                                fadeInSpec = RuzuMotion.effectsDefault(reduceMotion),
+                                                placementSpec = RuzuMotion.spatialDefault(reduceMotion),
+                                                fadeOutSpec = RuzuMotion.effectsFast(reduceMotion)
+                                            )
                                             .padding(vertical = 8.dp),
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = DotTextMuted
+                                        RuzuMorphingLoader(
+                                            size = 18.dp,
+                                            color = DotEmerald
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
@@ -551,16 +654,19 @@ fun ThreadScreen(
                             }
                         }
 
-                        androidx.compose.animation.AnimatedVisibility(
+                        AnimatedVisibility(
                             visible = showScrollToBottom,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                            enter = fadeIn(RuzuMotion.effectsFast(reduceMotion)) +
+                                scaleIn(initialScale = 0.84f, animationSpec = RuzuMotion.spatialFast(reduceMotion)),
+                            exit = fadeOut(RuzuMotion.effectsFast(reduceMotion)) +
+                                scaleOut(targetScale = 0.84f, animationSpec = RuzuMotion.spatialFast(reduceMotion)),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 14.dp, bottom = 12.dp)
                         ) {
                             Surface(
                                 onClick = {
+                                    haptics.tick()
                                     coroutineScope.launch {
                                         runCatching { listState.animateScrollToItem(0) }
                                     }
@@ -640,8 +746,11 @@ private fun formatConversationDayLabel(timestampMs: Long, locale: Locale = Local
 @Composable
 private fun EmptyStateWelcome(
     modifier: Modifier = Modifier,
+    isLaunchBeat: Boolean = false,
     onStarterPrompt: (String) -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     val starters = listOf(
         tr("Connecte-moi à ElevenLabs", "Connect me to ElevenLabs"),
         tr("Résume mes emails importants du jour", "Summarize today's important emails"),
@@ -652,7 +761,12 @@ private fun EmptyStateWelcome(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        RuzuOrb(size = 64.dp, thinking = false, showSealBackground = false)
+        RuzuMascot(
+            size = 76.dp,
+            state = if (isLaunchBeat) RuzuMascotState.Launch else RuzuMascotState.Idle,
+            showSealBackground = true,
+            interactiveTapWiggle = true
+        )
         Spacer(Modifier.height(16.dp))
         Text(
             tr("Ruzu est prêt", "Ruzu is ready"),
@@ -671,20 +785,57 @@ private fun EmptyStateWelcome(
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(20.dp))
-        starters.forEach { prompt ->
+        starters.forEachIndexed { idx, prompt ->
+            val cardAlpha = remember { Animatable(if (reduceMotion) 1f else 0f) }
+            val cardShiftY = remember { Animatable(if (reduceMotion) 0f else 18f) }
+            LaunchedEffect(reduceMotion) {
+                if (reduceMotion) {
+                    cardAlpha.snapTo(1f)
+                    cardShiftY.snapTo(0f)
+                } else {
+                    delay(idx * 55L)
+                    launch { cardAlpha.animateTo(1f, RuzuMotion.effectsDefault(false)) }
+                    cardShiftY.animateTo(0f, RuzuMotion.spatialDefault(false))
+                }
+            }
+            val interaction = remember { MutableInteractionSource() }
             OutlinedCard(
-                onClick = { onStarterPrompt(prompt) },
+                onClick = {
+                    haptics.tick()
+                    onStarterPrompt(prompt)
+                },
+                interactionSource = interaction,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 4.dp)
+                    .graphicsLayer {
+                        alpha = cardAlpha.value
+                        translationY = cardShiftY.value
+                    }
+                    .ruzuPressScale(interaction, pressedScale = 0.97f),
                 border = BorderStroke(1.dp, DotBorder)
             ) {
-                Text(
-                    prompt,
-                    modifier = Modifier.padding(14.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DotText
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        prompt,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DotText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -791,6 +942,8 @@ private fun AssistantMessageCard(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var copied by remember(msg.id) { mutableStateOf(false) }
     var showTools by remember(msg.id) { mutableStateOf(false) }
 
@@ -811,7 +964,11 @@ private fun AssistantMessageCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            RuzuOrb(size = 18.dp, thinking = false, showSealBackground = false)
+            RuzuMascot(
+                size = 18.dp,
+                state = if (isSpeaking) RuzuMascotState.Speaking else RuzuMascotState.Idle,
+                showSealBackground = false
+            )
             Text(
                 text = if (msg.role == "routine") "Ruzu · Routine" else "Ruzu",
                 style = MaterialTheme.typography.labelMedium,
@@ -845,7 +1002,10 @@ private fun AssistantMessageCard(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     msg.artifacts.forEach { artifact ->
                         Surface(
-                            onClick = { onOpenArtifact(artifact) },
+                            onClick = {
+                                haptics.tap()
+                                onOpenArtifact(artifact)
+                            },
                             color = DotSurfaceVariant,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
@@ -917,26 +1077,48 @@ private fun AssistantMessageCard(
                             color = DotTextMuted
                         )
                         if (stepItems.size > 1) {
+                            val chevronRotation by animateFloatAsState(
+                                targetValue = if (showTools) 180f else 0f,
+                                animationSpec = RuzuMotion.spatialFast(reduceMotion),
+                                label = "toolStepsChevron"
+                            )
                             Spacer(Modifier.width(4.dp))
                             Icon(
-                                if (showTools) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                Icons.Rounded.ExpandMore,
                                 contentDescription = null,
                                 tint = DotTextMuted,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .rotate(chevronRotation)
                             )
                         }
                     }
-                    AnimatedVisibility(visible = showTools && stepItems.size > 1) {
+                    AnimatedVisibility(
+                        visible = showTools && stepItems.size > 1,
+                        enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                        exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                    ) {
                         Column(
                             modifier = Modifier.padding(start = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             stepItems.forEach { label ->
-                                Text(
-                                    text = "✓ $label",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DotTextMuted
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = DotEmerald,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DotTextMuted
+                                    )
+                                }
                             }
                         }
                     }
@@ -1012,7 +1194,10 @@ private fun AssistantMessageCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onToggleSpeak)
+                            .clickable {
+                                haptics.tap()
+                                onToggleSpeak()
+                            }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Icon(
@@ -1034,6 +1219,7 @@ private fun AssistantMessageCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
+                                haptics.confirm()
                                 clipboard.setText(AnnotatedString(msg.text))
                                 copied = true
                             }
@@ -1058,6 +1244,7 @@ private fun AssistantMessageCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
+                                haptics.tap()
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, msg.text)
@@ -1091,6 +1278,8 @@ private fun ActiveSentinelSessionsBanner(
     sessions: List<SentinelSessionView>,
     onRevoke: (String) -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(sessions) {
         while (isActive) {
@@ -1103,6 +1292,7 @@ private fun ActiveSentinelSessionsBanner(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(RuzuMotion.spatialDefault(reduceMotion))
             .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp)
     ) {
         sessions.forEach { session ->
@@ -1140,7 +1330,10 @@ private fun ActiveSentinelSessionsBanner(
                         modifier = Modifier.weight(1f)
                     )
                     Surface(
-                        onClick = { onRevoke(session.connectorId) },
+                        onClick = {
+                            haptics.reject()
+                            onRevoke(session.connectorId)
+                        },
                         color = RuzuSeal,
                         shape = RoundedCornerShape(999.dp)
                     ) {
@@ -1214,8 +1407,20 @@ private fun StreamingCard(
     }
 
     val uiLocale = currentUiLocale()
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     val cleanedThought = remember(thought) { sanitizeLiveThought(thought) }
     val hasDetails = activeTools.isNotEmpty() || cleanedThought.isNotEmpty()
+    val streamingMascotState = when {
+        vaultApprovalActive -> RuzuMascotState.Shield
+        hasBrowserActivity -> RuzuMascotState.Browsing
+        else -> RuzuMascotState.Thinking
+    }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (timelineExpanded) 180f else 0f,
+        animationSpec = RuzuMotion.spatialFast(reduceMotion),
+        label = "streamTimelineChevron"
+    )
 
     val liveStatusLabel = remember(activeTools, cleanedThought, text, uiLocale) {
         val current = activeTools.lastOrNull {
@@ -1242,21 +1447,37 @@ private fun StreamingCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = hasDetails) { timelineExpanded = !timelineExpanded }
+                .clickable(enabled = hasDetails) {
+                    haptics.tick()
+                    timelineExpanded = !timelineExpanded
+                }
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            RuzuOrb(size = 20.dp, thinking = true, showSealBackground = false)
-            Text(
-                text = liveStatusLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = RuzuTextHi,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+            RuzuMascot(
+                size = 24.dp,
+                state = streamingMascotState,
+                showSealBackground = false
             )
+            AnimatedContent(
+                targetState = liveStatusLabel,
+                transitionSpec = {
+                    fadeIn(RuzuMotion.effectsFast(reduceMotion)) togetherWith
+                        fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                },
+                label = "liveStatusLabel",
+                modifier = Modifier.weight(1f)
+            ) { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RuzuTextHi,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (elapsedSec > 0) {
                 Text(
                     text = "${elapsedSec} s",
@@ -1284,19 +1505,25 @@ private fun StreamingCard(
             }
             if (hasDetails) {
                 Icon(
-                    if (timelineExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    Icons.Rounded.ExpandMore,
                     contentDescription = if (timelineExpanded) tr("Réduire", "Collapse") else tr("Détails", "Details"),
                     tint = DotTextMuted,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier
+                        .size(16.dp)
+                        .rotate(chevronRotation)
                 )
             }
         }
 
-        AnimatedVisibility(visible = timelineExpanded && hasDetails) {
+        AnimatedVisibility(
+            visible = timelineExpanded && hasDetails,
+            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp),
+                    .padding(start = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
@@ -1330,18 +1557,6 @@ private fun StreamingCard(
                         val isDone = st == "done" || st == "completed"
                         val isSentinelWait = st == "waiting_sentinel"
                         val isErr = st == "error" || st == "failed"
-                        val statusGlyph = when {
-                            isSentinelWait -> "🛡️"
-                            isErr -> "✕"
-                            isDone -> "✓"
-                            else -> "⏳"
-                        }
-                        val statusColor = when {
-                            isSentinelWait -> DotAmber
-                            isErr -> DotError
-                            isDone -> DotEmerald
-                            else -> RuzuTextHi
-                        }
                         val stepLabel = step.summary?.takeIf { it.isNotBlank() }
                             ?: humanToolAction(step, finished = isDone, locale = uiLocale)
                         val durationLabel = formatToolDuration(step.durationMs, uiLocale)
@@ -1351,12 +1566,35 @@ private fun StreamingCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = statusGlyph,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(16.dp)
+                            ) {
+                                when {
+                                    isSentinelWait -> Icon(
+                                        Icons.Rounded.Shield,
+                                        contentDescription = null,
+                                        tint = DotAmber,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    isErr -> Icon(
+                                        Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = DotError,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    isDone -> Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = DotEmerald,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    else -> RuzuInlineSpinner(
+                                        size = 11.dp,
+                                        color = RuzuTextHi
+                                    )
+                                }
+                            }
                             Text(
                                 text = stepLabel,
                                 style = MaterialTheme.typography.labelSmall,
@@ -1629,6 +1867,10 @@ private fun ComposerBar(
     onStopSpeaking: () -> Unit,
     onRemovePendingImage: (Int) -> Unit
 ) {
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val isDark = LocalRuzuColors.current.isDark
+    val haptics = rememberRuzuHaptics()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1637,10 +1879,15 @@ private fun ComposerBar(
             .imePadding()
             .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
     ) {
-        if (autoReadAloud || isSpeaking) {
+        AnimatedVisibility(
+            visible = autoReadAloud || isSpeaking,
+            enter = expandVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeIn(RuzuMotion.effectsFast(reduceMotion)),
+            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+        ) {
             Surface(
                 color = RuzuPositiveTint,
                 shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
@@ -1682,7 +1929,10 @@ private fun ComposerBar(
                             color = RuzuTextHi,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable(onClick = onStopSpeaking)
+                                .clickable {
+                                    haptics.tap()
+                                    onStopSpeaking()
+                                }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -1690,7 +1940,11 @@ private fun ComposerBar(
             }
         }
 
-        if (pendingImages.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = pendingImages.isNotEmpty(),
+            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+        ) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -1699,7 +1953,10 @@ private fun ComposerBar(
                     Box {
                         Base64Thumbnail(img, sizeDp = 64)
                         FilledIconButton(
-                            onClick = { onRemovePendingImage(idx) },
+                            onClick = {
+                                haptics.tap()
+                                onRemovePendingImage(idx)
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .size(20.dp),
@@ -1715,10 +1972,21 @@ private fun ComposerBar(
             }
         }
 
-        // Seamless borderless floating pill dock (zero rectangular box, zero hard outline)
+        // Expressive tonal floating pill dock (continuous messaging — NO Stop button)
+        val dockBorderColor by animateColorAsState(
+            targetValue = when {
+                autoReadAloud || isSpeaking -> DotEmerald.copy(alpha = 0.45f)
+                isDark -> RuzuLine
+                else -> RuzuLineStrong
+            },
+            animationSpec = RuzuMotion.effectsFast(reduceMotion),
+            label = "composerDockBorder"
+        )
         Surface(
-            color = DotSurfaceVariant,
+            color = if (isDark) DotSurfaceVariant else DotSurface,
             shape = RoundedCornerShape(28.dp),
+            border = BorderStroke(1.dp, dockBorderColor),
+            shadowElevation = if (isDark) 0.dp else 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -1728,7 +1996,13 @@ private fun ComposerBar(
                     .fillMaxWidth()
                     .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
             ) {
-                IconButton(onClick = onPickImage, modifier = Modifier.size(38.dp)) {
+                IconButton(
+                    onClick = {
+                        haptics.tap()
+                        onPickImage()
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         Icons.Rounded.AddPhotoAlternate,
                         contentDescription = tr("Ajouter une image", "Attach image"),
@@ -1771,7 +2045,13 @@ private fun ComposerBar(
                     )
                 }
 
-                IconButton(onClick = onVoiceInput, modifier = Modifier.size(38.dp)) {
+                IconButton(
+                    onClick = {
+                        haptics.gestureStart()
+                        onVoiceInput()
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         Icons.Rounded.Mic,
                         contentDescription = tr("Dictée vocale", "Voice dictation"),
@@ -1780,7 +2060,13 @@ private fun ComposerBar(
                     )
                 }
 
-                IconButton(onClick = onToggleAutoRead, modifier = Modifier.size(38.dp)) {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        onToggleAutoRead()
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         Icons.Rounded.RecordVoiceOver,
                         contentDescription = tr("Mode Voix (lecture auto)", "Voice Mode (auto-read)"),
@@ -1790,15 +2076,35 @@ private fun ComposerBar(
                 }
 
                 val canSend = draftText.isNotBlank() || pendingImages.isNotEmpty()
+                val sendScale by animateFloatAsState(
+                    targetValue = if (canSend) 1f else 0.86f,
+                    animationSpec = RuzuMotion.spatialFast(reduceMotion),
+                    label = "composerSendScale"
+                )
+                val sendContainer by animateColorAsState(
+                    targetValue = if (canSend) RuzuTextHi else Color.Transparent,
+                    animationSpec = RuzuMotion.effectsFast(reduceMotion),
+                    label = "composerSendBg"
+                )
+                val sendContent by animateColorAsState(
+                    targetValue = if (canSend) RuzuOnInk else DotTextMuted.copy(alpha = 0.45f),
+                    animationSpec = RuzuMotion.effectsFast(reduceMotion),
+                    label = "composerSendFg"
+                )
                 FilledIconButton(
                     onClick = onSend,
                     enabled = canSend,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .graphicsLayer {
+                            scaleX = sendScale
+                            scaleY = sendScale
+                        },
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = RuzuTextHi,
-                        contentColor = RuzuOnInk,
-                        disabledContainerColor = Color.Transparent,
-                        disabledContentColor = DotTextMuted.copy(alpha = 0.45f)
+                        containerColor = sendContainer,
+                        contentColor = sendContent,
+                        disabledContainerColor = sendContainer,
+                        disabledContentColor = sendContent
                     )
                 ) {
                     Icon(Icons.Rounded.ArrowUpward, contentDescription = tr("Envoyer", "Send"), modifier = Modifier.size(19.dp))

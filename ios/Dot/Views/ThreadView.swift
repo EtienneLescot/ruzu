@@ -6,6 +6,9 @@ import UIKit
 
 struct ThreadView: View {
     @Bindable var viewModel: DotViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
     @State private var speech = SpeechTranscriber()
     @State private var speaker = VoiceSpeaker()
     @State private var draft = ""
@@ -13,159 +16,38 @@ struct ThreadView: View {
     @State private var showVoicePermissionAlert = false
     @State private var voicePermissionMessage = ""
     @State private var isTimelineExpanded = true
+    @State private var welcomeRevealed = false
+    @State private var headerMascotState: RuzuMascotState = .idle
+    @State private var happyTask: Task<Void, Never>?
+    @State private var isAtBottom = true
 
-    private let bg = RuzuTheme.bg
-    private let surface = RuzuTheme.card
+    // Native iOS 17 .sensoryFeedback triggers
+    @State private var sendFeedbackTrigger = 0
+    @State private var selectionFeedbackTrigger = 0
+    @State private var warningFeedbackTrigger = 0
+    @State private var successFeedbackTrigger = 0
+
     private let surfaceVariant = RuzuTheme.elevated
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if viewModel.config.isDemoMode {
-                    Button {
-                        viewModel.exitToOnboarding()
-                    } label: {
-                        HStack {
-                            Text(tr("Mode démo · Essaie « Connecte-moi à ElevenLabs »", "Demo mode · Try \"Connect me to ElevenLabs\""))
-                                .font(.caption2)
-                                .foregroundStyle(RuzuTheme.textHi)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(tr("Connecter mon serveur →", "Connect my server →"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(RuzuTheme.jade)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(RuzuTheme.jadeTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(RuzuTheme.jadeBorder, lineWidth: 1))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-                }
+            ZStack {
+                RuzuAmbientCanvas()
 
-                if !viewModel.sentinelSessions.isEmpty {
-                    sentinelSessionsBanner
-                        .padding(.horizontal, 14)
-                        .padding(.top, 8)
-                }
-
-                if viewModel.messages.isEmpty && !viewModel.isSending && !viewModel.hasLoadedMessages {
-                    VStack {
-                        Spacer()
-                        RuzuOrb(size: 38, thinking: true, showSealBackground: false)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if viewModel.messages.isEmpty && !viewModel.isSending {
-                    welcomeView
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(spacing: 12) {
-                                if viewModel.hasMoreMessages {
-                                    HStack(spacing: 8) {
-                                        if viewModel.isLoadingOlderMessages {
-                                            ProgressView()
-                                                .controlSize(.small)
-                                            Text(tr("Chargement des messages précédents…", "Loading older messages…"))
-                                                .font(.caption2)
-                                                .foregroundStyle(RuzuTheme.textMuted)
-                                        } else {
-                                            Color.clear.frame(height: 1)
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .id("load-older-sentinel")
-                                    .onAppear {
-                                        Task { await viewModel.loadOlderMessages() }
-                                    }
-                                } else if viewModel.messages.count >= 15 {
-                                    Text(tr("Début de la conversation", "Beginning of conversation"))
-                                        .font(.caption2)
-                                        .foregroundStyle(RuzuTheme.textMuted)
-                                        .padding(.vertical, 6)
-                                }
-
-                                ForEach(Array(viewModel.messages.enumerated()), id: \.element.id) { idx, msg in
-                                    let prevMsg: ChatMessage? = idx > 0 ? viewModel.messages[idx - 1] : nil
-                                    let showDayHeader = msg.createdAt > 0 && (
-                                        prevMsg == nil || prevMsg!.createdAt <= 0 || !Self.isSameCalendarDay(prevMsg!.createdAt, msg.createdAt)
-                                    )
-                                    VStack(spacing: 10) {
-                                        if showDayHeader {
-                                            Text(Self.formatDayLabel(msg.createdAt))
-                                                .font(.caption2)
-                                                .foregroundStyle(RuzuTheme.textMuted)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 3)
-                                                .background(surfaceVariant)
-                                                .clipShape(Capsule())
-                                        }
-                                        if msg.role == "user" {
-                                            userBubble(msg)
-                                        } else {
-                                            assistantCard(msg)
-                                        }
-                                    }
-                                    .id(msg.id)
-                                }
-                                if viewModel.isSending {
-                                    streamingCard.id("streaming")
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                        }
-                        .defaultScrollAnchor(.bottom)
-                        .onChange(of: viewModel.messages.last?.id) { _, _ in
-                            scrollToBottom(proxy)
-                        }
-                        .onChange(of: viewModel.isSending) { _, sending in
-                            if sending {
-                                scrollToBottom(proxy)
-                            }
-                        }
-                        .onChange(of: viewModel.streamingText) { _, _ in
-                            scrollToBottom(proxy)
-                        }
-                    }
-                }
-
-                composerBar
+                mainContent
             }
-            .background(bg.ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(surface, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Ruzu")
-                                .font(.headline)
-                                .foregroundStyle(RuzuTheme.textHi)
-                            if viewModel.wsState != .connected && !viewModel.config.isDemoMode {
-                                Text(statusSubtitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(RuzuTheme.textMuted)
-                            }
-                        }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        viewModel.isSettingsOpen = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                floatingTopChrome
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                composerDock
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .sensoryFeedback(.impact(weight: .medium, intensity: 0.75), trigger: sendFeedbackTrigger)
+            .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
+            .sensoryFeedback(.warning, trigger: warningFeedbackTrigger)
+            .sensoryFeedback(.success, trigger: successFeedbackTrigger)
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.75), trigger: speech.isRecording)
             .sheet(isPresented: $viewModel.isThreadsOpen) {
                 ThreadsSheet(viewModel: viewModel)
             }
@@ -204,7 +86,9 @@ struct ThreadView: View {
                 MobileWebLoginSheet(approval: approval, viewModel: viewModel)
             }
             .sheet(item: $viewModel.activeVaultApproval) { approval in
-                VaultApprovalSheet(approval: approval, viewModel: viewModel)
+                VaultApprovalSheet(approval: approval, viewModel: viewModel) {
+                    triggerHeaderCelebration()
+                }
             }
             .sheet(isPresented: $viewModel.isRoutinesOpen) {
                 RoutinesSheet(viewModel: viewModel)
@@ -273,6 +157,7 @@ struct ThreadView: View {
                 } else {
                     viewModel.errorMessage = err
                 }
+                warningFeedbackTrigger += 1
                 speech.errorMessage = nil
             }
             .onChange(of: viewModel.lastSpokenTriggerMessage?.id) { _, _ in
@@ -284,10 +169,247 @@ struct ThreadView: View {
                 }
                 speaker.speak(text: latest.text, messageId: latest.id)
             }
+            .onChange(of: viewModel.isSending) { wasSending, isNowSending in
+                if wasSending && !isNowSending && viewModel.errorMessage == nil,
+                   let last = viewModel.messages.last,
+                   last.role != "user" {
+                    triggerHeaderCelebration()
+                }
+            }
             .onDisappear {
+                happyTask?.cancel()
                 speaker.stop()
             }
         }
+    }
+
+    // MARK: - Main Content
+
+    @ViewBuilder
+    private var mainContent: some View {
+        if viewModel.messages.isEmpty && !viewModel.isSending && !viewModel.hasLoadedMessages {
+            VStack(spacing: 14) {
+                Spacer()
+                RuzuMascot(size: 56, state: .thinking, showSealBackground: false)
+                Text(tr("Connexion à ta maison numérique…", "Connecting to your digital home…"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(RuzuTheme.textMuted)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if viewModel.messages.isEmpty && !viewModel.isSending {
+            welcomeView
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        if viewModel.hasMoreMessages {
+                            HStack(spacing: 8) {
+                                if viewModel.isLoadingOlderMessages {
+                                    RuzuSealSpinner(size: 16, tint: RuzuTheme.jade)
+                                    Text(tr("Chargement des messages précédents…", "Loading older messages…"))
+                                        .font(.caption2)
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                } else {
+                                    Color.clear.frame(height: 1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .id("load-older-sentinel")
+                            .onAppear {
+                                Task { await viewModel.loadOlderMessages() }
+                            }
+                        } else if viewModel.messages.count >= 15 {
+                            Text(tr("Début de la conversation", "Beginning of conversation"))
+                                .font(.caption2)
+                                .foregroundStyle(RuzuTheme.textMuted)
+                                .padding(.vertical, 6)
+                        }
+
+                        ForEach(Array(viewModel.messages.enumerated()), id: \.element.id) { idx, msg in
+                            let prevMsg: ChatMessage? = idx > 0 ? viewModel.messages[idx - 1] : nil
+                            let showDayHeader = msg.createdAt > 0 && (
+                                prevMsg == nil || prevMsg!.createdAt <= 0 || !Self.isSameCalendarDay(prevMsg!.createdAt, msg.createdAt)
+                            )
+                            VStack(spacing: 10) {
+                                if showDayHeader {
+                                    Text(Self.formatDayLabel(msg.createdAt))
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 4)
+                                        .ruzuGlassCapsule(.subtlePill)
+                                }
+                                if msg.role == "user" {
+                                    userBubble(msg)
+                                } else {
+                                    assistantCard(msg)
+                                }
+                            }
+                            .id(msg.id)
+                        }
+
+                        if viewModel.isSending {
+                            streamingCard
+                                .id("streaming")
+                                .transition(RuzuMotion.insertionTransition(reduceMotion: reduceMotion))
+                        }
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("thread-bottom-anchor")
+                            .onAppear { isAtBottom = true }
+                            .onDisappear { isAtBottom = false }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .animation(
+                        RuzuMotion.resolve(RuzuMotion.spatialDefault, reduceMotion: reduceMotion),
+                        value: viewModel.isSending
+                    )
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
+                .overlay(alignment: .bottomTrailing) {
+                    if !isAtBottom && viewModel.messages.count >= 6 {
+                        Button {
+                            selectionFeedbackTrigger += 1
+                            scrollToBottom(proxy)
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.textHi)
+                                .frame(width: 38, height: 38)
+                                .ruzuGlass(.floatingBar, in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(RuzuSpringButtonStyle())
+                        .accessibilityLabel(tr("Aller en bas", "Scroll to bottom"))
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 12)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.78))
+                        )
+                    }
+                }
+                .animation(
+                    RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion),
+                    value: isAtBottom
+                )
+                .onChange(of: viewModel.messages.last?.id) { _, _ in
+                    scrollToBottom(proxy)
+                }
+                .onChange(of: viewModel.isSending) { _, sending in
+                    if sending {
+                        scrollToBottom(proxy)
+                    }
+                }
+                .onChange(of: viewModel.streamingText) { _, _ in
+                    scrollToBottom(proxy)
+                }
+                .onChange(of: viewModel.activeThreadId) { _, _ in
+                    isAtBottom = true
+                }
+            }
+        }
+    }
+
+    // MARK: - Floating Glass Top Bar & Banners
+
+    private var floatingTopChrome: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    selectionFeedbackTrigger += 1
+                    viewModel.isThreadsOpen = true
+                } label: {
+                    HStack(spacing: 9) {
+                        RuzuSealBadge(
+                            size: 28,
+                            state: headerMascotState,
+                            statusColor: statusColor,
+                            isPulsing: isConnectionPulsing
+                        )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Ruzu")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.textHi)
+                            if viewModel.wsState != .connected && !viewModel.config.isDemoMode {
+                                Text(statusSubtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                                    .lineLimit(1)
+                            } else if viewModel.activeThreadId != "main" {
+                                Text(viewModel.activeThreadTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 14)
+                    .padding(.vertical, 6)
+                    .ruzuGlassCapsule(.floatingBar, interactive: true)
+                }
+                .buttonStyle(RuzuSpringButtonStyle())
+                .accessibilityLabel(tr("Fils de discussion Ruzu", "Ruzu threads"))
+
+                Spacer()
+
+                Button {
+                    selectionFeedbackTrigger += 1
+                    viewModel.isSettingsOpen = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(RuzuTheme.textHi)
+                        .frame(width: 40, height: 40)
+                        .ruzuGlass(.floatingBar, in: Circle(), interactive: true)
+                }
+                .buttonStyle(RuzuSpringButtonStyle())
+                .accessibilityLabel(tr("Réglages", "Settings"))
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+
+            if viewModel.config.isDemoMode {
+                Button {
+                    selectionFeedbackTrigger += 1
+                    viewModel.exitToOnboarding()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(tr("Mode démo · Essaie « Connecte-moi à ElevenLabs »", "Demo mode · Try \"Connect me to ElevenLabs\""))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(RuzuTheme.textHi)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(tr("Connecter mon serveur →", "Connect my server →"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(RuzuTheme.jade)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .ruzuGlassCard(.subtlePill, cornerRadius: 14, interactive: true)
+                }
+                .buttonStyle(RuzuSpringButtonStyle())
+                .padding(.horizontal, 14)
+            }
+
+            if !viewModel.sentinelSessions.isEmpty {
+                sentinelSessionsBanner
+                    .padding(.horizontal, 14)
+            }
+        }
+        .padding(.bottom, 6)
+    }
+
+    private var isConnectionPulsing: Bool {
+        guard !viewModel.config.isDemoMode else { return false }
+        return viewModel.wsState == .connecting
+            || (viewModel.wsState == .connected && viewModel.health?.acpReady != true)
     }
 
     private var statusColor: Color {
@@ -313,45 +435,105 @@ struct ThreadView: View {
         }
     }
 
-    private var welcomeView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            RuzuOrb(size: 64, thinking: false, showSealBackground: false)
-            Text(tr("Ruzu est prêt", "Ruzu is ready"))
-                .font(.headline)
-                .foregroundStyle(RuzuTheme.textHi)
-            Text(tr(
-                "Ton gardien IA dans ta maison numérique privée. Connecte tes services, automatise tes tâches et garde toujours le contrôle.",
-                "Your AI Keeper in your private digital home. Connect your services, automate your tasks, and always stay in control."
-            ))
-                .font(.caption)
-                .foregroundStyle(RuzuTheme.textMuted)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
+    private var welcomeMascotState: RuzuMascotState {
+        if speech.isRecording { return .listening }
+        if speaker.isSpeaking { return .speaking }
+        return .idle
+    }
 
-            VStack(spacing: 8) {
-                starterButton(tr("Connecte-moi à ElevenLabs", "Connect me to ElevenLabs"))
-                starterButton(tr("Résume les actualités tech du jour", "Summarize today's tech news"))
+    private var streamingMascotState: RuzuMascotState {
+        if viewModel.isLiveBrowserPreviewRedacted || viewModel.activeVaultApproval != nil {
+            return .shield
+        }
+        if viewModel.isBrowserToolActive {
+            return .browsing
+        }
+        if speaker.isSpeaking {
+            return .speaking
+        }
+        return .thinking
+    }
+
+    // MARK: - Welcome Empty State
+
+    private var welcomeView: some View {
+        GeometryReader { geo in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 16) {
+                    Spacer(minLength: 24)
+
+                    RuzuMascot(
+                        size: 76,
+                        state: welcomeMascotState,
+                        showSealBackground: false,
+                        interactive: true
+                    )
+                    .padding(.bottom, 2)
+
+                    Text(tr("Ruzu est prêt", "Ruzu is ready"))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textHi)
+
+                    Text(tr(
+                        "Ton gardien IA dans ta maison numérique privée. Connecte tes services, automatise tes tâches et garde toujours le contrôle.",
+                        "Your AI Keeper in your private digital home. Connect your services, automate your tasks, and always stay in control."
+                    ))
+                        .font(.footnote)
+                        .foregroundStyle(RuzuTheme.textMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+
+                    VStack(spacing: 10) {
+                        starterButton(tr("Connecte-moi à ElevenLabs", "Connect me to ElevenLabs"), index: 0)
+                        starterButton(tr("Résume les actualités tech du jour", "Summarize today's tech news"), index: 1)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+
+                    Spacer(minLength: 24)
+                }
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            .padding(.horizontal, 20)
-            Spacer()
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onAppear {
+            guard !welcomeRevealed else { return }
+            withAnimation(RuzuMotion.resolve(RuzuMotion.spatialDefault, reduceMotion: reduceMotion)) {
+                welcomeRevealed = true
+            }
         }
     }
 
-    private func starterButton(_ prompt: String) -> some View {
+    private func starterButton(_ prompt: String, index: Int) -> some View {
         Button {
+            selectionFeedbackTrigger += 1
             Task { await viewModel.sendMessage(prompt) }
         } label: {
-            Text(prompt)
-                .font(.subheadline)
-                .foregroundStyle(RuzuTheme.textHi)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(surface.ignoresSafeArea(edges: .bottom))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+            HStack(spacing: 10) {
+                Text(prompt)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(RuzuTheme.textHi)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "arrow.up.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(RuzuTheme.jade)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .ruzuGlassCard(.card, cornerRadius: 16, interactive: true)
         }
+        .buttonStyle(RuzuSpringButtonStyle())
+        .opacity(welcomeRevealed ? 1 : 0)
+        .offset(y: (welcomeRevealed || reduceMotion) ? 0 : CGFloat(10 + index * 6))
+        .animation(
+            reduceMotion
+                ? .easeInOut(duration: 0.16)
+                : RuzuMotion.spatialDefault.delay(Double(index) * 0.06),
+            value: welcomeRevealed
+        )
     }
+
+    // MARK: - User & Assistant Messages
 
     private func userBubble(_ msg: ChatMessage) -> some View {
         let queueEntry = viewModel.queuedMessages.first { q in
@@ -372,7 +554,11 @@ struct ThreadView: View {
                                         .resizable()
                                         .scaledToFill()
                                         .frame(width: 84, height: 84)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .strokeBorder(RuzuTheme.lineStrong, lineWidth: 0.8)
+                                        )
                                 }
                             }
                         }
@@ -381,19 +567,27 @@ struct ThreadView: View {
                 Text(msg.text)
                     .font(.body)
                     .foregroundStyle(RuzuTheme.textHi)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 15)
                     .padding(.vertical, 10)
-                    .background(surfaceVariant)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                    .background(
+                        surfaceVariant.opacity(colorScheme == .dark ? 0.92 : 0.96),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(RuzuTheme.lineStrong, lineWidth: 0.85)
+                    )
 
                 if let delivery, ["sending", "steered", "queued", "held_approval", "cancelled"].contains(delivery) {
                     HStack(spacing: 6) {
                         switch delivery {
                         case "sending":
-                            Text(tr("Envoi…", "Sending…"))
-                                .font(.caption2)
-                                .foregroundStyle(RuzuTheme.textMuted)
+                            HStack(spacing: 5) {
+                                RuzuInlineDots(tint: RuzuTheme.textMuted, dotSize: 3.0)
+                                Text(tr("Envoi…", "Sending…"))
+                                    .font(.caption2)
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                            }
                         case "steered":
                             Text(tr("⚡ Transmis en direct", "⚡ Sent live"))
                                 .font(.caption2.weight(.semibold))
@@ -403,26 +597,31 @@ struct ThreadView: View {
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(RuzuTheme.textHi)
                             if let queueEntry {
-                                Button(tr("Prioriser", "Prioritize")) {
+                                Button {
+                                    selectionFeedbackTrigger += 1
                                     Task { await viewModel.prioritizeQueuedMessage(queueEntry.id) }
+                                } label: {
+                                    Text(tr("Prioriser", "Prioritize"))
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3)
+                                        .foregroundStyle(RuzuTheme.textHi)
+                                        .ruzuGlassCapsule(.subtlePill, interactive: true)
                                 }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(surfaceVariant)
-                                .foregroundStyle(RuzuTheme.textHi)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                                .buttonStyle(RuzuSpringButtonStyle())
 
-                                Button("×") {
+                                Button {
+                                    warningFeedbackTrigger += 1
                                     Task { await viewModel.cancelQueuedMessage(queueEntry.id) }
+                                } label: {
+                                    Text("×")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .foregroundStyle(RuzuTheme.textMuted)
+                                        .ruzuGlassCapsule(.subtlePill, interactive: true)
                                 }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .foregroundStyle(RuzuTheme.textMuted)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                                .buttonStyle(RuzuSpringButtonStyle())
                             }
                         case "held_approval":
                             Text(tr("En attente de ta validation Sentinel", "Waiting for Sentinel approval"))
@@ -456,16 +655,18 @@ struct ThreadView: View {
                 }
                 Spacer()
                 Button {
+                    selectionFeedbackTrigger += 1
                     speaker.toggleSpeak(text: msg.text, messageId: msg.id)
                 } label: {
                     Image(systemName: isThisSpeaking ? "stop.circle.fill" : "speaker.wave.2")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isThisSpeaking ? RuzuTheme.accent : RuzuTheme.textMuted)
+                        .contentTransition(.symbolEffect(.replace))
+                        .ruzuVariableColor(isActive: isThisSpeaking)
                         .padding(6)
-                        .background(surfaceVariant.opacity(0.85))
-                        .clipShape(Circle())
+                        .background(surfaceVariant.opacity(0.72), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RuzuSpringButtonStyle())
                 .accessibilityLabel(isThisSpeaking ? tr("Arrêter la lecture vocale", "Stop reading aloud") : tr("Écouter cette réponse", "Listen to this reply"))
             }
 
@@ -490,6 +691,7 @@ struct ThreadView: View {
                     HStack(spacing: 8) {
                         ForEach(attachedArtifacts) { art in
                             Button {
+                                selectionFeedbackTrigger += 1
                                 viewModel.memoryActivityInitialTab = 2
                                 viewModel.isMemoryActivityOpen = true
                             } label: {
@@ -498,11 +700,9 @@ struct ThreadView: View {
                                     .foregroundStyle(RuzuTheme.textHi)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(surfaceVariant)
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                                    .ruzuGlassCapsule(.subtlePill, interactive: true)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(RuzuSpringButtonStyle())
                         }
                     }
                 }
@@ -521,6 +721,7 @@ struct ThreadView: View {
                     .lineLimit(1)
 
                     Button {
+                        selectionFeedbackTrigger += 1
                         viewModel.isLiveBrowserOpen = true
                     } label: {
                         Label(
@@ -536,20 +737,19 @@ struct ThreadView: View {
                     .tint(msg.takeoverRequested ? RuzuTheme.accent : RuzuTheme.jade)
                 }
                 .padding(12)
-                .background(surfaceVariant)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .background(surfaceVariant.opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(msg.takeoverRequested ? Color.orange : RuzuTheme.lineStrong, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(msg.takeoverRequested ? RuzuTheme.accent.opacity(0.65) : RuzuTheme.lineStrong, lineWidth: 1)
                 )
             }
         }
-        .padding(14)
+        .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(surface.ignoresSafeArea(edges: .bottom))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(RuzuTheme.line, lineWidth: 1))
+        .ruzuGlassCard(.card, cornerRadius: 20)
     }
+
+    // MARK: - Active Sentinel Sessions Banner
 
     private var sentinelSessionsBanner: some View {
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
@@ -569,10 +769,11 @@ struct ThreadView: View {
                             }
                             return max(0, session.remainingSeconds)
                         }()
-                        HStack(spacing: 8) {
+                        HStack(spacing: 9) {
                             Image(systemName: "lock.shield.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(RuzuTheme.accent)
+                                .ruzuBreatheOrPulse(isActive: true)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(tr("Sentinel actif · \(session.displayName)", "Sentinel active · \(session.displayName)"))
                                     .font(.caption.weight(.semibold))
@@ -582,44 +783,54 @@ struct ThreadView: View {
                                     "Autorisation temporaire · \(Self.formatCountdown(remaining)) restantes",
                                     "Temporary approval · \(Self.formatCountdown(remaining)) left"
                                 ))
-                                    .font(.caption2)
+                                    .font(.caption2.monospacedDigit())
                                     .foregroundStyle(RuzuTheme.textMuted)
+                                    .contentTransition(.numericText())
                             }
                             Spacer()
-                            Button(tr("Révoquer", "Revoke")) {
+                            Button {
+                                warningFeedbackTrigger += 1
                                 Task { await viewModel.revokeSentinelSession(connectorId: session.connectorId) }
+                            } label: {
+                                Text(tr("Révoquer", "Revoke"))
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(RuzuTheme.seal.opacity(0.20), in: Capsule())
+                                    .foregroundStyle(RuzuTheme.accent)
+                                    .overlay(Capsule().strokeBorder(RuzuTheme.accent.opacity(0.45), lineWidth: 1))
                             }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(RuzuTheme.seal.opacity(0.22))
-                            .foregroundStyle(RuzuTheme.accent)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(RuzuTheme.accent.opacity(0.45), lineWidth: 1))
+                            .buttonStyle(RuzuSpringButtonStyle())
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(RuzuTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(RuzuTheme.accent.opacity(0.35), lineWidth: 1))
+                        .padding(.vertical, 9)
+                        .ruzuGlassCard(.sentinelAccent, cornerRadius: 16)
                     }
                 }
             }
         }
     }
 
+    // MARK: - Live Streaming Card
+
     private var streamingCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                RuzuOrb(size: 24, thinking: true, showSealBackground: false)
+                RuzuMascot(
+                    size: 28,
+                    state: streamingMascotState,
+                    showSealBackground: false
+                )
                 Text(liveStatusLabel)
-                    .font(.subheadline)
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(RuzuTheme.textMuted)
                     .lineLimit(1)
+                    .contentTransition(.interpolate)
                 Spacer()
                 if !viewModel.streamingTools.isEmpty {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        selectionFeedbackTrigger += 1
+                        withAnimation(RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion)) {
                             isTimelineExpanded.toggle()
                         }
                     } label: {
@@ -628,26 +839,27 @@ struct ThreadView: View {
                                 "\(viewModel.streamingTools.count) étape\(viewModel.streamingTools.count > 1 ? "s" : "")",
                                 "\(viewModel.streamingTools.count) step\(viewModel.streamingTools.count == 1 ? "" : "s")"
                             ))
-                                .font(.caption2.weight(.medium))
-                            Image(systemName: isTimelineExpanded ? "chevron.up" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
+                                .contentTransition(.numericText())
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .rotationEffect(.degrees(isTimelineExpanded ? 180 : 0))
                         }
                         .foregroundStyle(RuzuTheme.jade)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(RuzuTheme.positiveTint)
-                        .clipShape(Capsule())
+                        .background(RuzuTheme.positiveTint, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RuzuSpringButtonStyle())
                 }
             }
 
             if isTimelineExpanded && !viewModel.streamingTools.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 7) {
                     ForEach(viewModel.streamingTools) { tool in
                         HStack(spacing: 8) {
                             toolStatusIcon(tool.status)
-                                .frame(width: 16, height: 16)
+                                .frame(width: 20, height: 16)
                             Text(Self.humanSummary(for: tool))
                                 .font(.caption)
                                 .foregroundStyle(RuzuTheme.textHi)
@@ -659,15 +871,14 @@ struct ThreadView: View {
                                     .foregroundStyle(RuzuTheme.textMuted)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(surfaceVariant)
-                                    .clipShape(Capsule())
+                                    .background(surfaceVariant.opacity(0.8), in: Capsule())
                             }
                         }
                     }
                 }
                 .padding(10)
-                .background(surfaceVariant.opacity(0.7))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .background(surfaceVariant.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
 
             if viewModel.isBrowserToolActive || viewModel.liveBrowserPreviewImage != nil || viewModel.isLiveBrowserPreviewRedacted {
@@ -680,15 +891,15 @@ struct ThreadView: View {
                     .foregroundStyle(RuzuTheme.textHi)
             }
         }
-        .padding(14)
+        .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(surface.ignoresSafeArea(edges: .bottom))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .ruzuGlassCard(.card, cornerRadius: 20)
     }
 
     @ViewBuilder
     private var liveBrowserMiniPreview: some View {
         Button {
+            selectionFeedbackTrigger += 1
             viewModel.isLiveBrowserOpen = true
         } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -696,6 +907,7 @@ struct ThreadView: View {
                     Image(systemName: viewModel.isLiveBrowserPreviewRedacted ? "lock.shield.fill" : "globe")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(viewModel.isLiveBrowserPreviewRedacted ? RuzuTheme.accent : RuzuTheme.jade)
+                        .ruzuBreatheOrPulse(isActive: viewModel.isBrowserToolActive)
                     Text(viewModel.isLiveBrowserPreviewRedacted
                         ? tr("Aperçu protégé (Confidentialité)", "Protected preview (Privacy mode)")
                         : tr("Navigateur en direct", "Live browser"))
@@ -721,48 +933,53 @@ struct ThreadView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
-                    .background(RuzuTheme.shell)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .background(RuzuTheme.shell.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else if let previewImg = viewModel.liveBrowserPreviewImage {
                     Image(uiImage: previewImg)
                         .resizable()
                         .scaledToFill()
                         .frame(maxWidth: .infinity)
                         .frame(height: 132)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(RuzuTheme.lineStrong, lineWidth: 0.85)
+                        )
                 } else {
                     HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
+                        RuzuSealSpinner(size: 16, tint: RuzuTheme.jade)
                         Text(tr("Capture de la page active en cours…", "Capturing active page…"))
                             .font(.caption2)
                             .foregroundStyle(RuzuTheme.textMuted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
-                    .background(RuzuTheme.shell)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .background(RuzuTheme.shell.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             .padding(10)
-            .background(surfaceVariant)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(RuzuTheme.lineStrong, lineWidth: 1))
+            .background(surfaceVariant.opacity(0.62), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        viewModel.isLiveBrowserPreviewRedacted ? RuzuTheme.accent.opacity(0.45) : RuzuTheme.lineStrong,
+                        lineWidth: 0.85
+                    )
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RuzuSpringButtonStyle())
     }
 
     @ViewBuilder
     private func toolStatusIcon(_ status: String) -> some View {
         switch status.lowercased() {
         case "running", "in_progress", "pending":
-            ProgressView()
-                .controlSize(.mini)
+            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 3.5)
         case "waiting_sentinel", "waiting":
             Image(systemName: "lock.shield.fill")
                 .font(.caption)
                 .foregroundStyle(RuzuTheme.accent)
+                .ruzuBreatheOrPulse(isActive: true)
         case "error", "failed":
             Image(systemName: "xmark.circle.fill")
                 .font(.caption)
@@ -771,6 +988,7 @@ struct ThreadView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.caption)
                 .foregroundStyle(RuzuTheme.jade)
+                .contentTransition(.symbolEffect(.replace))
         }
     }
 
@@ -834,17 +1052,17 @@ struct ThreadView: View {
         return df.string(from: date)
     }
 
-    private var composerBar: some View {
-        VStack(spacing: 8) {
-            Rectangle()
-                .fill(RuzuTheme.line)
-                .frame(height: 1)
+    // MARK: - Floating Glass Composer Dock (Continuous Messaging — NO Stop Button)
 
+    private var composerDock: some View {
+        VStack(spacing: 8) {
             if viewModel.voiceAutoReadEnabled {
                 HStack(spacing: 8) {
                     Image(systemName: speaker.isSpeaking ? "speaker.wave.3.fill" : "waveform")
-                        .font(.caption)
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(RuzuTheme.jade)
+                        .contentTransition(.symbolEffect(.replace))
+                        .ruzuVariableColor(isActive: speaker.isSpeaking)
                     Text(speaker.isSpeaking
                         ? tr("Lecture vocale en cours…", "Speaking…")
                         : tr("Mode Voix actif · lecture auto des réponses", "Voice Mode active · auto-reading replies"))
@@ -854,12 +1072,14 @@ struct ThreadView: View {
                     Spacer()
                     if speaker.isSpeaking {
                         Button(tr("Stop", "Stop")) {
+                            selectionFeedbackTrigger += 1
                             speaker.stop()
                         }
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(RuzuTheme.accent)
                     } else {
                         Button(tr("Désactiver", "Turn off")) {
+                            selectionFeedbackTrigger += 1
                             viewModel.voiceAutoReadEnabled = false
                             speaker.stop()
                         }
@@ -867,11 +1087,11 @@ struct ThreadView: View {
                         .foregroundStyle(RuzuTheme.textMuted)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(RuzuTheme.positiveTint)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .ruzuGlassCapsule(.subtlePill)
+                .padding(.horizontal, 14)
+                .transition(RuzuMotion.insertionTransition(reduceMotion: reduceMotion))
             }
 
             if !viewModel.pendingImages.isEmpty {
@@ -885,27 +1105,35 @@ struct ThreadView: View {
                                         .resizable()
                                         .scaledToFill()
                                         .frame(width: 56, height: 56)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .strokeBorder(RuzuTheme.lineStrong, lineWidth: 0.85)
+                                        )
                                 }
                                 Button {
+                                    selectionFeedbackTrigger += 1
                                     viewModel.pendingImages.remove(at: idx)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.white, .black)
+                                        .foregroundStyle(.white, Color.black.opacity(0.75))
                                 }
+                                .offset(x: 4, y: -4)
                             }
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
                 }
+                .transition(RuzuMotion.insertionTransition(reduceMotion: reduceMotion))
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 6) {
                 PhotosPicker(selection: $pickerItems, maxSelectionCount: 4, matching: .images) {
                     Image(systemName: "photo.badge.plus")
                         .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .padding(8)
+                        .foregroundStyle(RuzuTheme.textMuted)
+                        .frame(width: 34, height: 36)
                 }
                 .onChange(of: pickerItems) { _, newItems in
                     Task {
@@ -919,21 +1147,30 @@ struct ThreadView: View {
                 } label: {
                     Image(systemName: speech.isRecording ? "mic.fill" : "mic")
                         .font(.title3)
-                        .foregroundStyle(speech.isRecording ? .red : .secondary)
-                        .padding(6)
+                        .foregroundStyle(speech.isRecording ? RuzuTheme.accent : RuzuTheme.textMuted)
+                        .contentTransition(.symbolEffect(.replace))
+                        .ruzuBreatheOrPulse(isActive: speech.isRecording)
+                        .frame(width: 32, height: 36)
                 }
+                .buttonStyle(RuzuSpringButtonStyle())
 
                 Button {
-                    viewModel.voiceAutoReadEnabled.toggle()
+                    selectionFeedbackTrigger += 1
+                    withAnimation(RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion)) {
+                        viewModel.voiceAutoReadEnabled.toggle()
+                    }
                     if !viewModel.voiceAutoReadEnabled {
                         speaker.stop()
                     }
                 } label: {
                     Image(systemName: viewModel.voiceAutoReadEnabled ? "waveform.circle.fill" : "waveform.circle")
                         .font(.title3)
-                        .foregroundStyle(viewModel.voiceAutoReadEnabled ? RuzuTheme.jade : .secondary)
-                        .padding(6)
+                        .foregroundStyle(viewModel.voiceAutoReadEnabled ? RuzuTheme.jade : RuzuTheme.textMuted)
+                        .contentTransition(.symbolEffect(.replace))
+                        .ruzuVariableColor(isActive: speaker.isSpeaking)
+                        .frame(width: 32, height: 36)
                 }
+                .buttonStyle(RuzuSpringButtonStyle())
                 .accessibilityLabel(
                     viewModel.voiceAutoReadEnabled
                         ? tr("Désactiver la lecture vocale automatique", "Disable automatic voice playback")
@@ -942,10 +1179,9 @@ struct ThreadView: View {
 
                 TextField(tr("Écrire à Ruzu…", "Message Ruzu…"), text: $draft, axis: .vertical)
                     .lineLimit(1 ... 5)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(surfaceVariant)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .font(.body)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
                     .foregroundStyle(RuzuTheme.textHi)
 
                 let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
@@ -954,22 +1190,56 @@ struct ThreadView: View {
                     let toSend = draft
                     draft = ""
                     speech.stop()
+                    sendFeedbackTrigger += 1
                     Task { await viewModel.sendMessage(toSend) }
                 } label: {
                     Image(systemName: "arrow.up")
-                        .fontWeight(.semibold)
-                        .padding(10)
-                        .background(canSend ? RuzuTheme.textHi : surfaceVariant)
-                        .foregroundStyle(canSend ? RuzuTheme.shell : RuzuTheme.textMuted)
-                        .clipShape(Circle())
+                        .font(.subheadline.weight(.bold))
+                        .ruzuBounceUp(value: sendFeedbackTrigger)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            canSend ? RuzuTheme.textHi : surfaceVariant.opacity(0.75),
+                            in: Circle()
+                        )
+                        .foregroundStyle(canSend ? RuzuTheme.onInk : RuzuTheme.textMuted.opacity(0.75))
+                        .scaleEffect((canSend || reduceMotion) ? 1.0 : 0.90)
+                        .animation(
+                            RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion),
+                            value: canSend
+                        )
                 }
+                .buttonStyle(RuzuSpringButtonStyle(pressedScale: 0.90))
                 .disabled(!canSend)
                 .accessibilityLabel(tr("Envoyer", "Send"))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .ruzuGlassCard(.floatingBar, cornerRadius: 26, interactive: true)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
         }
-        .background(surface.ignoresSafeArea(edges: .bottom))
+        .animation(
+            RuzuMotion.resolve(RuzuMotion.spatialDefault, reduceMotion: reduceMotion),
+            value: viewModel.voiceAutoReadEnabled
+        )
+        .animation(
+            RuzuMotion.resolve(RuzuMotion.spatialDefault, reduceMotion: reduceMotion),
+            value: viewModel.pendingImages.count
+        )
+    }
+
+    // MARK: - Helpers
+
+    @MainActor
+    private func triggerHeaderCelebration() {
+        happyTask?.cancel()
+        successFeedbackTrigger += 1
+        headerMascotState = .happy
+        happyTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(680))
+            guard !Task.isCancelled else { return }
+            headerMascotState = .idle
+        }
     }
 
     private func consumePendingSharedText() {
@@ -1023,22 +1293,24 @@ struct ThreadView: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        let anim = RuzuMotion.resolve(RuzuMotion.spatialDefault, reduceMotion: reduceMotion)
         if viewModel.isSending {
-            withAnimation { proxy.scrollTo("streaming", anchor: .bottom) }
-        } else if let last = viewModel.messages.last {
-            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+            withAnimation(anim) { proxy.scrollTo("streaming", anchor: .bottom) }
+        } else if !viewModel.messages.isEmpty {
+            withAnimation(anim) { proxy.scrollTo("thread-bottom-anchor", anchor: .bottom) }
         }
     }
 }
 
 private struct CompletedToolTimelineView: View {
     let tools: [ToolEventRecord]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion)) {
                     expanded.toggle()
                 }
             } label: {
@@ -1053,16 +1325,16 @@ private struct CompletedToolTimelineView: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(RuzuTheme.textMuted)
                     Spacer()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    Image(systemName: "chevron.down")
                         .font(.caption2)
                         .foregroundStyle(RuzuTheme.textMuted)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(RuzuTheme.elevated.opacity(0.65))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .background(RuzuTheme.elevated.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RuzuSpringButtonStyle())
 
             if expanded {
                 VStack(alignment: .leading, spacing: 5) {
@@ -1085,9 +1357,9 @@ private struct CompletedToolTimelineView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(RuzuTheme.shell.opacity(0.6))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.vertical, 7)
+                .background(RuzuTheme.shell.opacity(0.58), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
     }

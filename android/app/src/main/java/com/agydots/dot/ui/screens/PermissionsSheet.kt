@@ -1,6 +1,7 @@
 package com.agydots.dot.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,9 +38,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +48,11 @@ import androidx.compose.ui.unit.dp
 import com.agydots.dot.permissions.CapabilityStatus
 import com.agydots.dot.permissions.PermissionHealth
 import com.agydots.dot.permissions.PermissionsSnapshot
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
@@ -62,6 +67,7 @@ import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
+import com.agydots.dot.ui.theme.ruzuPressScale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,10 +85,14 @@ fun PermissionsSheet(
     onSendTestPush: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberRuzuHaptics()
+    val testPushInteraction = remember { MutableInteractionSource() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -100,11 +110,11 @@ fun PermissionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    Icons.Rounded.Shield,
-                    contentDescription = null,
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.Shield,
                     tint = DotEmerald,
-                    modifier = Modifier.size(22.dp)
+                    containerColor = RuzuPositiveTint,
+                    borderColor = DotEmerald.copy(alpha = 0.3f)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -259,22 +269,24 @@ fun PermissionsSheet(
                         color = DotTextMuted
                     )
                     Button(
-                        onClick = onSendTestPush,
+                        onClick = {
+                            haptics.confirm()
+                            onSendTestPush()
+                        },
                         enabled = !isSendingTestPush,
+                        interactionSource = testPushInteraction,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RuzuTextHi,
                             contentColor = RuzuOnInk,
                             disabledContainerColor = DotSurface,
                             disabledContentColor = DotTextMuted
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .ruzuPressScale(testPushInteraction, pressedScale = 0.97f)
                     ) {
                         if (isSendingTestPush) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = RuzuOnInk
-                            )
+                            RuzuInlineSpinner(size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(tr("Envoi en cours…", "Sending…"), fontWeight = FontWeight.SemiBold)
                         } else {
@@ -336,11 +348,13 @@ private fun CapabilityPermissionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    icon,
-                    contentDescription = null,
+                RuzuTonalIconBadge(
+                    icon = icon,
                     tint = chipFg,
-                    modifier = Modifier.size(20.dp)
+                    containerColor = chipBg,
+                    borderColor = borderColor,
+                    size = 34.dp,
+                    iconSize = 18.dp
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {

@@ -5,7 +5,10 @@ import UIKit
 struct QrScannerSheet: View {
     let onCodeScanned: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cameraError: String?
+    @State private var scannedFeedbackTrigger = 0
+    @State private var reticlePulse = false
 
     var body: some View {
         NavigationStack {
@@ -41,6 +44,7 @@ struct QrScannerSheet: View {
                 } else {
                     QrCameraRepresentable(
                         onCodeScanned: { code in
+                            scannedFeedbackTrigger += 1
                             dismiss()
                             onCodeScanned(code)
                         },
@@ -52,30 +56,53 @@ struct QrScannerSheet: View {
 
                     VStack {
                         Spacer()
-                        RoundedRectangle(cornerRadius: 22)
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .stroke(RuzuTheme.jade, lineWidth: 2.5)
                             .frame(width: 240, height: 240)
-                            .shadow(color: RuzuTheme.celadon.opacity(0.45), radius: 14)
+                            .scaleEffect(reticlePulse && !reduceMotion ? 1.02 : 1.0)
+                            .shadow(color: RuzuTheme.celadon.opacity(reticlePulse ? 0.55 : 0.30), radius: 16)
                         Spacer()
-                        Text(tr("Vise le QR code affiché par ton serveur privé Ruzu", "Point at the QR code shown by your private Ruzu server"))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(.black.opacity(0.65))
-                            .clipShape(Capsule())
-                            .padding(.bottom, 32)
+                        HStack(spacing: 8) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.mascotPaper)
+                                .ruzuBreatheOrPulse(isActive: true)
+                            Text(tr("Vise le QR code affiché par ton serveur privé Ruzu", "Point at the QR code shown by your private Ruzu server"))
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(RuzuTheme.mascotPaper)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Color.black.opacity(0.48), in: Capsule())
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+                        .padding(.bottom, 32)
+                    }
+                    .task(id: reduceMotion) {
+                        var resetTx = Transaction()
+                        resetTx.disablesAnimations = true
+                        withTransaction(resetTx) {
+                            reticlePulse = false
+                        }
+                        guard !reduceMotion else { return }
+                        try? await Task.sleep(for: .milliseconds(16))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
+                            reticlePulse = true
+                        }
                     }
                 }
             }
             .navigationTitle(tr("Scanner le QR code", "Scan QR Code"))
             .navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.success, trigger: scannedFeedbackTrigger)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("Fermer", "Close")) { dismiss() }
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 }
 

@@ -19,12 +19,16 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 struct MemoryActivitySheet: View {
     @Bindable var viewModel: DotViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedTab = 0
     @State private var newMemoryText = ""
     @State private var selectedCategory = "preference"
     @State private var shareItem: ShareableArtifactFile?
     @State private var cachedFileUrls: [String: URL] = [:]
+    @State private var selectionTrigger = 0
+    @State private var successTrigger = 0
+    @State private var warningTrigger = 0
 
     // Memory v2 state
     @State private var isProfileExpanded = false
@@ -166,6 +170,12 @@ struct MemoryActivitySheet: View {
             }
             .navigationTitle(navigationTitleText)
             .navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.selection, trigger: selectionTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
+            .sensoryFeedback(.warning, trigger: warningTrigger)
+            .onChange(of: selectedTab) { _, _ in
+                selectionTrigger += 1
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("Fermer", "Close")) { dismiss() }
@@ -204,6 +214,7 @@ struct MemoryActivitySheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 
     // MARK: - Tab 0: Sovereign Memory v2
@@ -231,13 +242,16 @@ struct MemoryActivitySheet: View {
                             .lineLimit(2 ... 4)
 
                         Button {
+                            successTrigger += 1
                             Task { await viewModel.saveUserProfile(draftProfile) }
                         } label: {
                             HStack {
                                 if viewModel.isSavingProfile {
-                                    ProgressView().controlSize(.small)
+                                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                        .padding(.vertical, 4)
                                 } else {
                                     Label(tr("Enregistrer le profil", "Save profile"), systemImage: "checkmark.circle.fill")
+                                        .foregroundStyle(RuzuTheme.onInk)
                                 }
                             }
                             .font(.subheadline.weight(.semibold))
@@ -245,7 +259,6 @@ struct MemoryActivitySheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(RuzuTheme.jade)
-                        .foregroundStyle(RuzuTheme.onInk)
                         .disabled(viewModel.isSavingProfile)
 
                         if let status = viewModel.profileStatusMessage, !status.isEmpty {
@@ -285,6 +298,7 @@ struct MemoryActivitySheet: View {
                 Button {
                     let clean = newMemoryText.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !clean.isEmpty else { return }
+                    successTrigger += 1
                     newMemoryText = ""
                     Task { await viewModel.addMemory(content: clean, category: selectedCategory) }
                 } label: {
@@ -327,18 +341,21 @@ struct MemoryActivitySheet: View {
 
                 HStack(spacing: 10) {
                     Button {
+                        successTrigger += 1
                         Task { await viewModel.consolidateMemories() }
                     } label: {
                         if viewModel.isConsolidatingMemories {
-                            ProgressView().controlSize(.small)
+                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
                         } else {
                             Label(tr("Consolider", "Consolidate"), systemImage: "sparkles")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.onInk)
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(RuzuTheme.jade)
-                    .foregroundStyle(RuzuTheme.onInk)
                     .disabled(viewModel.isConsolidatingMemories)
 
                     Menu {
@@ -419,11 +436,13 @@ struct MemoryActivitySheet: View {
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Button {
+                                    selectionTrigger += 1
                                     Task { await viewModel.updateMemory(id: mem.id, pinned: !mem.pinned) }
                                 } label: {
                                     Image(systemName: mem.pinned ? "pin.slash" : "pin")
                                         .font(.caption)
                                         .foregroundStyle(mem.pinned ? RuzuTheme.accent : RuzuTheme.textMuted)
+                                        .contentTransition(.symbolEffect(.replace))
                                         .padding(4)
                                 }
                                 .buttonStyle(.plain)
@@ -454,6 +473,7 @@ struct MemoryActivitySheet: View {
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
+                                warningTrigger += 1
                                 Task { await viewModel.deleteMemory(id: mem.id) }
                             } label: {
                                 Label(tr("Oublier", "Forget"), systemImage: "trash")
@@ -463,6 +483,7 @@ struct MemoryActivitySheet: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Tab 1: Audit Trail v2
@@ -516,24 +537,28 @@ struct MemoryActivitySheet: View {
 
                 HStack {
                     Button {
+                        selectionTrigger += 1
                         isExportingActivityCsv = true
                         Task {
                             defer { isExportingActivityCsv = false }
                             if let csvUrl = await viewModel.exportActivityCsvToTempFile() {
+                                successTrigger += 1
                                 shareItem = ShareableArtifactFile(url: csvUrl)
                             }
                         }
                     } label: {
                         if isExportingActivityCsv {
-                            ProgressView().controlSize(.small)
+                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
                         } else {
                             Label(tr("Exporter CSV", "Export CSV"), systemImage: "tablecells.badge.ellipsis")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.onInk)
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(RuzuTheme.jade)
-                    .foregroundStyle(RuzuTheme.onInk)
                     .disabled(isExportingActivityCsv)
 
                     Spacer()
@@ -644,6 +669,7 @@ struct MemoryActivitySheet: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Tab 2: Artifacts
@@ -697,30 +723,34 @@ struct MemoryActivitySheet: View {
                                     .foregroundStyle(RuzuTheme.onInk)
                                 } else {
                                     Button {
+                                        selectionTrigger += 1
                                         Task {
                                             if let fileUrl = await viewModel.downloadArtifactToTempFile(artifact) {
+                                                successTrigger += 1
                                                 cachedFileUrls[artifact.id] = fileUrl
                                                 shareItem = ShareableArtifactFile(url: fileUrl)
                                             }
                                         }
                                     } label: {
                                         if isDownloading {
-                                            ProgressView()
-                                                .controlSize(.small)
+                                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 3)
                                         } else {
                                             Label(tr("Télécharger & Partager", "Download & Share"), systemImage: "arrow.down.doc")
                                                 .font(.caption.weight(.semibold))
+                                                .foregroundStyle(RuzuTheme.onInk)
                                         }
                                     }
                                     .buttonStyle(.borderedProminent)
                                     .tint(RuzuTheme.jade)
-                                    .foregroundStyle(RuzuTheme.onInk)
                                     .disabled(isDownloading)
                                 }
 
                                 Spacer()
 
                                 Button(role: .destructive) {
+                                    warningTrigger += 1
                                     cachedFileUrls.removeValue(forKey: artifact.id)
                                     Task { await viewModel.deleteArtifact(id: artifact.id) }
                                 } label: {
@@ -733,6 +763,7 @@ struct MemoryActivitySheet: View {
                         .padding(.vertical, 4)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
+                                warningTrigger += 1
                                 cachedFileUrls.removeValue(forKey: artifact.id)
                                 Task { await viewModel.deleteArtifact(id: artifact.id) }
                             } label: {
@@ -743,21 +774,26 @@ struct MemoryActivitySheet: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Helpers
 
     private func filterChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            selectionTrigger += 1
+            withAnimation(RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion)) {
+                action()
+            }
+        } label: {
             Text(title)
                 .font(.caption.weight(isSelected ? .semibold : .medium))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(isSelected ? RuzuTheme.jade : RuzuTheme.elevated)
+                .background(isSelected ? RuzuTheme.jade : RuzuTheme.elevated, in: Capsule())
                 .foregroundStyle(isSelected ? RuzuTheme.onInk : RuzuTheme.textHi)
-                .clipShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RuzuSpringButtonStyle())
     }
 
     private func categoryLabel(_ key: String) -> String {
@@ -857,6 +893,7 @@ private struct EditMemorySheet: View {
                     Toggle(tr("Épingler (prioritaire dans chaque session)", "Pin (prioritized in every session)"), isOn: $pinned)
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(tr("Modifier le souvenir", "Edit memory"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -874,5 +911,6 @@ private struct EditMemorySheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 }

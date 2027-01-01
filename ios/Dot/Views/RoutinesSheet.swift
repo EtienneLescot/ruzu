@@ -3,6 +3,7 @@ import SwiftUI
 struct RoutinesSheet: View {
     @Bindable var viewModel: DotViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedKind = "recurring"
     @State private var name = ""
@@ -16,6 +17,9 @@ struct RoutinesSheet: View {
     @State private var draftQuietHours = QuietHoursConfig()
     @State private var editingRoutine: RoutineRecord?
     @State private var expandedHistoryRoutineIds: Set<String> = []
+    @State private var selectionTrigger = 0
+    @State private var successTrigger = 0
+    @State private var warningTrigger = 0
 
     private var cronPresets: [(label: String, cron: String)] {
         [
@@ -73,13 +77,16 @@ struct RoutinesSheet: View {
                             }
 
                             Button {
+                                successTrigger += 1
                                 Task { await viewModel.saveNotificationPrefs(draftQuietHours) }
                             } label: {
                                 HStack {
                                     if viewModel.isSavingNotificationPrefs {
-                                        ProgressView().controlSize(.small)
+                                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4.5)
+                                            .padding(.vertical, 4)
                                     } else {
                                         Label(tr("Enregistrer les heures calmes", "Save quiet hours"), systemImage: "moon.stars.fill")
+                                            .foregroundStyle(RuzuTheme.onInk)
                                     }
                                 }
                                 .font(.subheadline.weight(.semibold))
@@ -87,7 +94,6 @@ struct RoutinesSheet: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(RuzuTheme.jade)
-                            .foregroundStyle(RuzuTheme.onInk)
                             .disabled(viewModel.isSavingNotificationPrefs)
 
                             if let msg = viewModel.notificationPrefsStatus, !msg.isEmpty {
@@ -101,6 +107,7 @@ struct RoutinesSheet: View {
                         HStack(spacing: 10) {
                             Image(systemName: draftQuietHours.enabled ? "moon.stars.fill" : "moon.zzz")
                                 .foregroundStyle(draftQuietHours.enabled ? RuzuTheme.jade : RuzuTheme.textMuted)
+                                .contentTransition(.symbolEffect(.replace))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tr("Heures calmes & Digest matinal", "Quiet Hours & Morning Digest"))
                                     .font(.subheadline.weight(.semibold))
@@ -123,9 +130,13 @@ struct RoutinesSheet: View {
                 // MARK: - 1-Tap Proactive Watchers
                 Section {
                     if viewModel.routinePresets.isEmpty {
-                        Text(tr("Chargement des modèles de veille proactive…", "Loading proactive watcher presets…"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            RuzuSealSpinner(size: 18, tint: RuzuTheme.jade)
+                            Text(tr("Chargement des modèles de veille proactive…", "Loading proactive watcher presets…"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     } else {
                         ForEach(viewModel.routinePresets) { preset in
                             let alreadyActive = viewModel.routines.contains {
@@ -167,13 +178,16 @@ struct RoutinesSheet: View {
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(RuzuTheme.jade)
                                     } else {
-                                        Button(tr("Activer", "Enable")) {
+                                        Button {
+                                            successTrigger += 1
                                             Task { await viewModel.enableRoutinePreset(preset) }
+                                        } label: {
+                                            Text(tr("Activer", "Enable"))
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(RuzuTheme.onInk)
                                         }
-                                        .font(.caption.weight(.semibold))
                                         .buttonStyle(.borderedProminent)
                                         .tint(RuzuTheme.jade)
-                                        .foregroundStyle(RuzuTheme.onInk)
                                     }
                                 }
                             }
@@ -252,6 +266,7 @@ struct RoutinesSheet: View {
                                     Spacer()
 
                                     Button(role: .destructive) {
+                                        warningTrigger += 1
                                         Task { await viewModel.deleteRoutine(id: item.id) }
                                     } label: {
                                         Image(systemName: "trash")
@@ -262,11 +277,14 @@ struct RoutinesSheet: View {
 
                                 // Expandable Run History
                                 Button {
-                                    if historyExpanded {
-                                        expandedHistoryRoutineIds.remove(item.id)
-                                    } else {
-                                        expandedHistoryRoutineIds.insert(item.id)
-                                        Task { await viewModel.loadRoutineRuns(id: item.id) }
+                                    selectionTrigger += 1
+                                    withAnimation(RuzuMotion.resolve(RuzuMotion.spatialFast, reduceMotion: reduceMotion)) {
+                                        if historyExpanded {
+                                            expandedHistoryRoutineIds.remove(item.id)
+                                        } else {
+                                            expandedHistoryRoutineIds.insert(item.id)
+                                            Task { await viewModel.loadRoutineRuns(id: item.id) }
+                                        }
                                     }
                                 } label: {
                                     HStack(spacing: 6) {
@@ -286,21 +304,21 @@ struct RoutinesSheet: View {
                                                 .lineLimit(1)
                                         }
                                         Spacer()
-                                        Image(systemName: historyExpanded ? "chevron.up" : "chevron.down")
+                                        Image(systemName: "chevron.down")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                            .rotationEffect(.degrees(historyExpanded ? 180 : 0))
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(RuzuTheme.elevated.opacity(0.65))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .background(RuzuTheme.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(RuzuSpringButtonStyle())
 
                                 if historyExpanded {
                                     if viewModel.loadingRoutineRunsId == item.id && runsData == nil {
                                         HStack(spacing: 8) {
-                                            ProgressView().controlSize(.mini)
+                                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 3.5)
                                             Text(tr("Chargement de l'historique…", "Loading history…"))
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
@@ -434,12 +452,18 @@ struct RoutinesSheet: View {
                     TextField(tr("Instruction pour Ruzu", "Instruction for Ruzu"), text: $prompt, axis: .vertical)
                         .lineLimit(2 ... 4)
 
+                    let isCreateDisabled =
+                        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        (selectedKind != "once" && cron.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
                     Button {
                         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let c = cron.trimmingCharacters(in: .whitespacesAndNewlines)
                         let p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !n.isEmpty, !p.isEmpty else { return }
                         if selectedKind != "once" && c.isEmpty { return }
+                        successTrigger += 1
 
                         let kindToCreate = selectedKind
                         let runAtMs: Int64? = kindToCreate == "once"
@@ -462,16 +486,12 @@ struct RoutinesSheet: View {
                     } label: {
                         Text(createButtonTitle)
                             .fontWeight(.semibold)
+                            .foregroundStyle(isCreateDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(RuzuTheme.jade)
-                    .foregroundStyle(RuzuTheme.onInk)
-                    .disabled(
-                        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                        prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                        (selectedKind != "once" && cron.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    )
+                    .disabled(isCreateDisabled)
                 } header: {
                     Text(tr("Nouvelle routine / veille / rappel", "New routine / watcher / reminder"))
                 } footer: {
@@ -481,7 +501,11 @@ struct RoutinesSheet: View {
                     ))
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(tr("Veille & Routines", "Watchers & Routines"))
+            .sensoryFeedback(.selection, trigger: selectionTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
+            .sensoryFeedback(.warning, trigger: warningTrigger)
             .onAppear {
                 draftQuietHours = viewModel.notificationPrefs
             }
@@ -505,6 +529,7 @@ struct RoutinesSheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 
     private var quietHoursSummary: String {
@@ -689,6 +714,7 @@ private struct EditRoutineSheet: View {
                         .lineLimit(3 ... 6)
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle(tr("Modifier la veille", "Edit watcher"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -719,5 +745,6 @@ private struct EditRoutineSheet: View {
                 }
             }
         }
+        .ruzuGlassSheet()
     }
 }

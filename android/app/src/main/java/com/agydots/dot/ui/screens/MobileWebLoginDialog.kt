@@ -25,10 +25,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,15 +50,19 @@ import androidx.webkit.WebViewFeature
 import com.agydots.dot.data.hubJson
 import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.components.DomainAutofillHelper
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuWavyProgressBar
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.theme.DotBg
 import com.agydots.dot.ui.theme.DotEmerald
-import com.agydots.dot.ui.theme.DotPrimary
 import com.agydots.dot.ui.theme.DotSurface
 import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
+import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.vault.CapturedMobileSession
 import com.agydots.dot.vault.SessionCookieEntry
 import com.agydots.dot.vault.VaultApprovalRequest
@@ -241,6 +242,7 @@ fun MobileWebLoginDialog(
     var isCapturing by remember(approval.id) { mutableStateOf(false) }
     var webViewRef by remember(approval.id) { mutableStateOf<WebView?>(null) }
     val visitedUrls = remember(approval.id) { linkedSetOf(initialUrl) }
+    val haptics = rememberRuzuHaptics()
 
     fun wipeWebViewSession(wv: WebView?) {
         runCatching {
@@ -328,6 +330,7 @@ fun MobileWebLoginDialog(
         onDismissRequest = { if (!isSubmitting) onCancel() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        KeepDarkSystemBars()
         Surface(color = DotBg, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                 Surface(color = DotSurface, modifier = Modifier.fillMaxWidth()) {
@@ -374,19 +377,20 @@ fun MobileWebLoginDialog(
                         }
                         Spacer(Modifier.width(4.dp))
                         Button(
-                            onClick = ::captureAndTransfer,
+                            onClick = {
+                                haptics.confirm()
+                                captureAndTransfer()
+                            },
                             enabled = !isSubmitting && !isCapturing,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = DotEmerald,
-                                contentColor = Color.Black
+                                contentColor = RuzuOnInk,
+                                disabledContainerColor = DotSurfaceVariant,
+                                disabledContentColor = DotTextMuted
                             )
                         ) {
                             if (isSubmitting || isCapturing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.Black
-                                )
+                                RuzuInlineSpinner(size = 16.dp)
                             } else {
                                 Icon(
                                     Icons.Rounded.CheckCircle,
@@ -420,10 +424,9 @@ fun MobileWebLoginDialog(
                 }
 
                 if (loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = DotPrimary,
+                    RuzuWavyProgressBar(
+                        progress = loadProgress / 100f,
+                        color = DotEmerald,
                         trackColor = DotSurfaceVariant
                     )
                 }

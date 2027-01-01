@@ -1,6 +1,10 @@
 package com.agydots.dot.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -48,7 +52,6 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -82,6 +85,11 @@ import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.UserProfile
 import com.agydots.dot.ui.L10n
+import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
+import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
 import com.agydots.dot.ui.tr
@@ -93,8 +101,10 @@ import com.agydots.dot.ui.theme.DotSurfaceVariant
 import com.agydots.dot.ui.theme.DotText
 import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
+import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuLineStrong
+import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
@@ -170,6 +180,7 @@ fun MemoryActivitySheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uiLocale = currentUiLocale()
+    val haptics = rememberRuzuHaptics()
     val memCategories = remember(uiLocale) { memoryCategories(uiLocale) }
     val actCategories = remember(uiLocale) { activityCategories(uiLocale) }
     val actStatuses = remember(uiLocale) { activityStatuses(uiLocale) }
@@ -230,6 +241,8 @@ fun MemoryActivitySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RuzuSheetShape,
+        dragHandle = { RuzuSheetDragHandle() },
         containerColor = DotSurface,
         contentColor = DotText
     ) {
@@ -244,15 +257,15 @@ fun MemoryActivitySheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    when (selectedTab) {
+                RuzuTonalIconBadge(
+                    icon = when (selectedTab) {
                         0 -> Icons.Rounded.Psychology
                         1 -> Icons.Rounded.History
                         else -> Icons.Rounded.FolderOpen
                     },
-                    contentDescription = null,
                     tint = DotEmerald,
-                    modifier = Modifier.size(22.dp)
+                    containerColor = RuzuPositiveTint,
+                    borderColor = DotEmerald.copy(alpha = 0.3f)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -275,19 +288,28 @@ fun MemoryActivitySheet(
                 TabPillButton(
                     label = tr("Mémoire (${memories.size})", "Memory (${memories.size})"),
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        haptics.tick()
+                        selectedTab = 0
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 TabPillButton(
                     label = tr("Activité (${activityLog.size})", "Activity (${activityLog.size})"),
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        haptics.tick()
+                        selectedTab = 1
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 TabPillButton(
                     label = tr("Fichiers (${artifacts.size})", "Files (${artifacts.size})"),
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    onClick = {
+                        haptics.tick()
+                        selectedTab = 2
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -309,7 +331,10 @@ fun MemoryActivitySheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         OutlinedButton(
-                            onClick = onConsolidateMemories,
+                            onClick = {
+                                haptics.confirm()
+                                onConsolidateMemories()
+                            },
                             enabled = !isConsolidatingMemories && memories.isNotEmpty(),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = DotEmerald),
                             border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.5f)),
@@ -317,9 +342,8 @@ fun MemoryActivitySheet(
                             modifier = Modifier.weight(1.2f)
                         ) {
                             if (isConsolidatingMemories) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
+                                RuzuInlineSpinner(
+                                    size = 14.dp,
                                     color = DotEmerald
                                 )
                             } else {
@@ -507,11 +531,18 @@ fun MemoryActivitySheet(
                             filteredMemories.forEach { mem ->
                                 MemoryItemCard(
                                     mem = mem,
-                                    onTogglePin = { onUpdateMemory(mem.id, null, null, !mem.pinned) },
+                                    onTogglePin = {
+                                        haptics.tick()
+                                        onUpdateMemory(mem.id, null, null, !mem.pinned)
+                                    },
                                     onSaveEdit = { newContent, newCat ->
+                                        haptics.confirm()
                                         onUpdateMemory(mem.id, newContent, newCat, null)
                                     },
-                                    onDelete = { onDeleteMemory(mem.id) }
+                                    onDelete = {
+                                        haptics.reject()
+                                        onDeleteMemory(mem.id)
+                                    }
                                 )
                             }
                         }
@@ -734,8 +765,14 @@ fun MemoryActivitySheet(
                                 ArtifactItemCard(
                                     artifact = artifact,
                                     isDownloading = downloadingArtifactId == artifact.id,
-                                    onOpen = { onOpenArtifact(artifact) },
-                                    onDelete = { onDeleteArtifact(artifact.id) }
+                                    onOpen = {
+                                        haptics.tap()
+                                        onOpenArtifact(artifact)
+                                    },
+                                    onDelete = {
+                                        haptics.reject()
+                                        onDeleteArtifact(artifact.id)
+                                    }
                                 )
                             }
                         }
@@ -762,6 +799,8 @@ private fun UserProfileStyleCard(
     ) -> Unit
 ) {
     val uiLocale = currentUiLocale()
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     val toneOptions = remember(uiLocale) { toneQuickOptions(uiLocale) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var displayName by remember(profile) { mutableStateOf(profile.displayName) }
@@ -828,7 +867,11 @@ private fun UserProfileStyleCard(
                 )
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val fieldColors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = DotEmerald,
@@ -910,21 +953,20 @@ private fun UserProfileStyleCard(
 
                     Button(
                         onClick = {
+                            haptics.confirm()
                             onSave(displayName, tone, emailSignature, workContext, preferencesSummary)
                         },
                         enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RuzuTextHi,
-                            contentColor = RuzuOnInk
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurface,
+                            disabledContentColor = DotTextMuted
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = RuzuOnInk
-                            )
+                            RuzuInlineSpinner(size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(tr("Enregistrement…", "Saving…"), fontWeight = FontWeight.SemiBold)
                         } else {
@@ -1054,9 +1096,8 @@ private fun ArtifactItemCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isDownloading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
+                    RuzuInlineSpinner(
+                        size = 16.dp,
                         color = DotEmerald
                     )
                     Spacer(Modifier.width(8.dp))
