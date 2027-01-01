@@ -11,12 +11,17 @@ on:
   workflow_dispatch:
     inputs:
       deploy_testflight:
-        description: "Archive & upload to TestFlight (requires Apple Distribution cert + ASC API key secrets)"
+        description: "Archive & upload to TestFlight / App Store Connect (requires Apple Distribution cert + ASC API key secrets)"
+        type: boolean
+        default: false
+      skip_tests:
+        description: "Skip simulator tests when they already passed on this exact commit"
         type: boolean
         default: false
 
 jobs:
   test-simulator:
+    if: github.event_name != 'workflow_dispatch' || inputs.skip_tests != true
     runs-on: macos-15
     defaults:
       run:
@@ -108,7 +113,7 @@ jobs:
           if-no-files-found: ignore
 
   deploy-testflight:
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy_testflight == true
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_testflight == true && (needs.test-simulator.result == 'success' || needs.test-simulator.result == 'skipped')
     needs: test-simulator
     runs-on: macos-15
     defaults:
@@ -135,15 +140,39 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "temp-keychain-pass" "$KEYCHAIN_PATH"
 
-          printf '%s' "$APPLE_CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          python3 - <<'PY'
+          import base64, os, pathlib
+
+          def decode_secret(env_name, allow_raw_pem=False):
+              raw = os.environ.get(env_name, "")
+              if not raw.strip():
+                  raise SystemExit(f"Missing or empty secret: {env_name}")
+              if allow_raw_pem and "-----BEGIN" in raw:
+                  return (raw.strip() + "\n").encode("utf-8")
+              lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("-----")]
+              return base64.b64decode("".join(lines))
+
+          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          p12_bytes = decode_secret("APPLE_CERT_P12_B64")
+          (runner_temp / "cert.p12").write_bytes(p12_bytes)
+          print(f"Decoded cert.p12 ({len(p12_bytes)} bytes)")
+
+          key_id = os.environ["APP_STORE_CONNECT_API_KEY_ID"].strip()
+          p8_dir = pathlib.Path.home() / ".private_keys"
+          p8_dir.mkdir(parents=True, exist_ok=True)
+          p8_bytes = decode_secret("APP_STORE_CONNECT_API_KEY_B64", allow_raw_pem=True)
+          p8_path = p8_dir / f"AuthKey_{key_id}.p8"
+          p8_path.write_bytes(p8_bytes)
+          os.chmod(p8_path, 0o600)
+          print(f"Decoded AuthKey_{key_id}.p8 ({len(p8_bytes)} bytes)")
+          PY
+
+          CERT_PASS="$(printf '%s' "$APPLE_CERT_PASSWORD" | tr -d '\r\n')"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp-keychain-pass" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
           security default-keychain -s "$KEYCHAIN_PATH"
-
-          mkdir -p "$HOME/.private_keys"
-          printf '%s' "$APP_STORE_CONNECT_API_KEY_B64" | base64 --decode > "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
-          chmod 600 "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
       - name: Archive IPA (Automatic Cloud Signing across Dot + ShareExtension + Widget)
         env:
@@ -151,18 +180,21 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
+          TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '\r\n')"
+          KEY_ID="$(printf '%s' "$APP_STORE_CONNECT_API_KEY_ID" | tr -d '\r\n')"
+          ISSUER_ID="$(printf '%s' "$APP_STORE_CONNECT_ISSUER_ID" | tr -d '\r\n')"
           xcodebuild archive \
             -project Ruzu.xcodeproj \
             -scheme Dot \
             -configuration Release \
             -archivePath "$RUNNER_TEMP/Ruzu.xcarchive" \
             -destination 'generic/platform=iOS' \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
 
       - name: Export and Upload IPA to App Store Connect / TestFlight
         env:
@@ -170,33 +202,30 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store-connect</string>
-            <key>destination</key>
-            <string>upload</string>
-            <key>teamID</key>
-            <string>${APPLE_TEAM_ID}</string>
-            <key>signingStyle</key>
-            <string>automatic</string>
-            <key>uploadSymbols</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
+          TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '\r\n')"
+          KEY_ID="$(printf '%s' "$APP_STORE_CONNECT_API_KEY_ID" | tr -d '\r\n')"
+          ISSUER_ID="$(printf '%s' "$APP_STORE_CONNECT_ISSUER_ID" | tr -d '\r\n')"
+          python3 - "$RUNNER_TEMP/ExportOptions.plist" "$TEAM_ID" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "wb") as f:
+              plistlib.dump({
+                  "method": "app-store-connect",
+                  "destination": "upload",
+                  "teamID": sys.argv[2],
+                  "signingStyle": "automatic",
+                  "uploadSymbols": True,
+              }, f)
+          PY
+          plutil -lint "$RUNNER_TEMP/ExportOptions.plist"
 
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Ruzu.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8" \
-            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${KEY_ID}.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
 
       - name: Cleanup signing material
         if: always()
