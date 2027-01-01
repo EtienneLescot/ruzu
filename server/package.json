@@ -14,7 +14,7 @@
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "http-proxy": "^1.18.1",
-    "imapflow": "^2.15.0",
+    "imapflow": "^2.15.1",
     "node-cron": "^4.6.0",
     "nodemailer": "^10.6.7",
     "qrcode": "^1.5.4",
