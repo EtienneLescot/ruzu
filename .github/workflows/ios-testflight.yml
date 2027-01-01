@@ -143,12 +143,15 @@ jobs:
           python3 - <<'PY'
           import base64, os, pathlib
 
+          def clean_str(env_name):
+              return os.environ.get(env_name, "").replace("\ufeff", "").strip()
+
           def decode_secret(env_name, allow_raw_pem=False):
-              raw = os.environ.get(env_name, "")
-              if not raw.strip():
+              raw = clean_str(env_name)
+              if not raw:
                   raise SystemExit(f"Missing or empty secret: {env_name}")
               if allow_raw_pem and "-----BEGIN" in raw:
-                  return (raw.strip() + "\n").encode("utf-8")
+                  return (raw + "\n").encode("utf-8")
               lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("-----")]
               return base64.b64decode("".join(lines))
 
@@ -157,7 +160,7 @@ jobs:
           (runner_temp / "cert.p12").write_bytes(p12_bytes)
           print(f"Decoded cert.p12 ({len(p12_bytes)} bytes)")
 
-          key_id = os.environ["APP_STORE_CONNECT_API_KEY_ID"].strip()
+          key_id = clean_str("APP_STORE_CONNECT_API_KEY_ID")
           p8_dir = pathlib.Path.home() / ".private_keys"
           p8_dir.mkdir(parents=True, exist_ok=True)
           p8_bytes = decode_secret("APP_STORE_CONNECT_API_KEY_B64", allow_raw_pem=True)
@@ -167,7 +170,7 @@ jobs:
           print(f"Decoded AuthKey_{key_id}.p8 ({len(p8_bytes)} bytes)")
           PY
 
-          CERT_PASS="$(printf '%s' "$APPLE_CERT_PASSWORD" | tr -d '\r\n')"
+          CERT_PASS="$(python3 -c 'import os; print(os.environ.get("APPLE_CERT_PASSWORD","").replace("\ufeff","").strip(), end="")')"
           security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp-keychain-pass" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
@@ -180,9 +183,9 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '\r\n')"
-          KEY_ID="$(printf '%s' "$APP_STORE_CONNECT_API_KEY_ID" | tr -d '\r\n')"
-          ISSUER_ID="$(printf '%s' "$APP_STORE_CONNECT_ISSUER_ID" | tr -d '\r\n')"
+          TEAM_ID="$(python3 -c 'import os; print(os.environ.get("APPLE_TEAM_ID","").replace("\ufeff","").strip(), end="")')"
+          KEY_ID="$(python3 -c 'import os; print(os.environ.get("APP_STORE_CONNECT_API_KEY_ID","").replace("\ufeff","").strip(), end="")')"
+          ISSUER_ID="$(python3 -c 'import os; print(os.environ.get("APP_STORE_CONNECT_ISSUER_ID","").replace("\ufeff","").strip(), end="")')"
           xcodebuild archive \
             -project Ruzu.xcodeproj \
             -scheme Dot \
@@ -202,9 +205,9 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '\r\n')"
-          KEY_ID="$(printf '%s' "$APP_STORE_CONNECT_API_KEY_ID" | tr -d '\r\n')"
-          ISSUER_ID="$(printf '%s' "$APP_STORE_CONNECT_ISSUER_ID" | tr -d '\r\n')"
+          TEAM_ID="$(python3 -c 'import os; print(os.environ.get("APPLE_TEAM_ID","").replace("\ufeff","").strip(), end="")')"
+          KEY_ID="$(python3 -c 'import os; print(os.environ.get("APP_STORE_CONNECT_API_KEY_ID","").replace("\ufeff","").strip(), end="")')"
+          ISSUER_ID="$(python3 -c 'import os; print(os.environ.get("APP_STORE_CONNECT_ISSUER_ID","").replace("\ufeff","").strip(), end="")')"
           python3 - "$RUNNER_TEMP/ExportOptions.plist" "$TEAM_ID" <<'PY'
           import plistlib, sys
           with open(sys.argv[1], "wb") as f:
