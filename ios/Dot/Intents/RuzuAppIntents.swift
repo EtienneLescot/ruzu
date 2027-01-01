@@ -38,7 +38,7 @@ struct AskRuzuIntent: AppIntent {
 
 struct StartRuzuVoiceIntent: AppIntent {
     static let title: LocalizedStringResource = "Talk to Ruzu"
-    static let description: IntentDescription? = IntentDescription("Open Ruzu directly in voice dictation mode (iPhone Action Button ready).")
+    static let description: IntentDescription? = IntentDescription("Open Ruzu directly in voice dictation mode (Action Button ready).")
     static let openAppWhenRun: Bool = true
 
     init() {}
