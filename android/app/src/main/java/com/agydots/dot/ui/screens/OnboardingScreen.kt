@@ -119,7 +119,7 @@ fun OnboardingScreen(
                 RuzuMascot(
                     size = 84.dp,
                     state = heroMascotState,
-                    showSealBackground = true,
+                    showSealBackground = false,
                     interactiveTapWiggle = true
                 )
                 Spacer(Modifier.height(16.dp))

@@ -18,7 +18,7 @@ enum RuzuMascotState: Equatable, Sendable {
 struct RuzuMascot: View {
     var size: CGFloat = 56
     var state: RuzuMascotState = .idle
-    var showSealBackground: Bool = true
+    var showSealBackground: Bool = false
     var interactive: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
@@ -50,7 +50,7 @@ struct RuzuMascot: View {
     init(
         size: CGFloat = 56,
         state: RuzuMascotState = .idle,
-        showSealBackground: Bool = true,
+        showSealBackground: Bool = false,
         interactive: Bool = false
     ) {
         self.size = size
@@ -60,7 +60,7 @@ struct RuzuMascot: View {
     }
 
     /// Backwards-compatible initializer mapping `thinking` boolean to `.thinking` / `.idle`.
-    init(size: CGFloat = 56, thinking: Bool, showSealBackground: Bool = true) {
+    init(size: CGFloat = 56, thinking: Bool, showSealBackground: Bool = false) {
         self.size = size
         self.state = thinking ? .thinking : .idle
         self.showSealBackground = showSealBackground
@@ -298,10 +298,10 @@ struct RuzuMascot: View {
         case .launch:
             if !reduceMotion {
                 Circle()
-                    .stroke(RuzuTheme.seal.opacity(0.28 * Double(1.0 - launchBloomProgress)), lineWidth: max(1.5, size * 0.03))
+                    .stroke(RuzuTheme.seal.opacity(0.32 * Double(1.0 - launchBloomProgress)), lineWidth: max(1.6, size * 0.032))
                     .frame(
-                        width: size * (0.88 + 0.42 * launchBloomProgress),
-                        height: size * (0.88 + 0.42 * launchBloomProgress)
+                        width: size * (0.96 + 0.44 * launchBloomProgress),
+                        height: size * (0.96 + 0.44 * launchBloomProgress)
                     )
                     .allowsHitTesting(false)
             }
@@ -331,26 +331,35 @@ struct RuzuMascot: View {
                 .allowsHitTesting(false)
 
         case .shield:
+            let ringDiameter = size * 1.36
             if reduceMotion {
-                Circle()
-                    .stroke(RuzuTheme.accent.opacity(0.55), lineWidth: max(1.6, size * 0.04))
-                    .frame(width: size * 1.20, height: size * 1.20)
-                    .allowsHitTesting(false)
+                ZStack {
+                    Circle()
+                        .fill(RuzuTheme.accent.opacity(0.08))
+                        .frame(width: ringDiameter, height: ringDiameter)
+                    Circle()
+                        .stroke(RuzuTheme.accent.opacity(0.55), lineWidth: max(1.6, size * 0.04))
+                        .frame(width: ringDiameter, height: ringDiameter)
+                }
+                .allowsHitTesting(false)
             } else {
-                // Only the slow radar sweep ticks; the mascot face stays rock-steady with zero redraws
+                // Only the slow radar sweep ticks; the free-standing mascot face stays rock-steady
                 TimelineView(.animation(paused: reduceMotion)) { timeline in
                     let t = timeline.date.timeIntervalSinceReferenceDate
                     ZStack {
                         Circle()
+                            .fill(RuzuTheme.accent.opacity(0.07))
+                            .frame(width: ringDiameter, height: ringDiameter)
+                        Circle()
                             .stroke(RuzuTheme.accent.opacity(0.24), lineWidth: max(1.4, size * 0.035))
-                            .frame(width: size * 1.20, height: size * 1.20)
+                            .frame(width: ringDiameter, height: ringDiameter)
                         Circle()
                             .trim(from: 0.0, to: 0.32)
                             .stroke(
-                                RuzuTheme.accent.opacity(0.75),
-                                style: StrokeStyle(lineWidth: max(1.6, size * 0.042), lineCap: .round)
+                                RuzuTheme.accent.opacity(0.80),
+                                style: StrokeStyle(lineWidth: max(1.8, size * 0.045), lineCap: .round)
                             )
-                            .frame(width: size * 1.20, height: size * 1.20)
+                            .frame(width: ringDiameter, height: ringDiameter)
                             .rotationEffect(.radians(t * (.pi * 2.0 / 3.6)))
                     }
                     .allowsHitTesting(false)
@@ -883,10 +892,10 @@ private struct RuzuMascotFaceCanvas: View, Animatable {
 struct RuzuOrb: View {
     var size: CGFloat = 48
     var state: RuzuMascotState = .idle
-    var showSealBackground: Bool = true
+    var showSealBackground: Bool = false
     var interactive: Bool = false
 
-    init(size: CGFloat = 48, thinking: Bool = false, showSealBackground: Bool = true) {
+    init(size: CGFloat = 48, thinking: Bool = false, showSealBackground: Bool = false) {
         self.size = size
         self.state = thinking ? .thinking : .idle
         self.showSealBackground = showSealBackground
@@ -896,7 +905,7 @@ struct RuzuOrb: View {
     init(
         size: CGFloat = 48,
         state: RuzuMascotState,
-        showSealBackground: Bool = true,
+        showSealBackground: Bool = false,
         interactive: Bool = false
     ) {
         self.size = size
@@ -915,19 +924,25 @@ struct RuzuOrb: View {
     }
 }
 
-/// Compact Hanko vermilion emblem with integrated live connection status dot for floating headers.
+/// Compact free-standing Ruzu mascot emblem with integrated live connection status dot for floating headers.
 struct RuzuSealBadge: View {
     var size: CGFloat = 28
     var state: RuzuMascotState = .idle
     var statusColor: Color? = nil
     var isPulsing: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            RuzuMascot(size: size, state: state, showSealBackground: true, interactive: false)
-                .shadow(color: RuzuTheme.seal.opacity(0.24), radius: 4, x: 0, y: 2)
+            RuzuMascot(size: size, state: state, showSealBackground: false, interactive: false)
+                .shadow(
+                    color: RuzuTheme.seal.opacity(colorScheme == .dark ? 0.14 : 0.20),
+                    radius: 4,
+                    x: 0,
+                    y: 1.5
+                )
 
             if let statusColor {
                 let dotSize = max(8.0, size * 0.30)

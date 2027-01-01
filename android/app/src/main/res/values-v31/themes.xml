@@ -8,6 +8,5 @@
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowSplashScreenBackground">@color/dot_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_ruzu</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/ruzu_seal</item>
     </style>
 </resources>

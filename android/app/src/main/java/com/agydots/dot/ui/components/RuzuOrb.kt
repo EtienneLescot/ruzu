@@ -78,7 +78,7 @@ enum class RuzuMascotState {
 fun RuzuMascot(
     size: Dp = 56.dp,
     state: RuzuMascotState = RuzuMascotState.Idle,
-    showSealBackground: Boolean = true,
+    showSealBackground: Boolean = false,
     interactiveTapWiggle: Boolean = false,
     onTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -550,14 +550,23 @@ fun RuzuMascot(
         if (showAccessories) {
             when (state) {
                 RuzuMascotState.Launch -> {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.12f), Color.Transparent),
+                            center = center,
+                            radius = minOf(w, h) * 0.62f
+                        ),
+                        radius = minOf(w, h) * 0.62f,
+                        center = center
+                    )
                     val bp = bloomProgress.value
                     if (bp > 0.01f && bp < 0.99f) {
-                        val ringRadius = (minOf(w, h) * 0.5f) * (0.85f + 0.40f * bp)
+                        val ringRadius = (minOf(w, h) * 0.46f) * (0.85f + 0.48f * bp)
                         drawCircle(
-                            color = accentColor.copy(alpha = 0.28f * (1f - bp)),
+                            color = accentColor.copy(alpha = 0.30f * (1f - bp)),
                             radius = ringRadius,
                             center = center,
-                            style = Stroke(width = (3.5f * baseS * 10f).coerceAtLeast(1.5f))
+                            style = Stroke(width = (w * 0.036f).coerceAtLeast(1.5f))
                         )
                     }
                 }
@@ -587,7 +596,16 @@ fun RuzuMascot(
                     val strokeW = (w * 0.038f).coerceAtLeast(1.8f)
                     val ringRadius = minOf(w, h) * 0.54f
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.26f),
+                        brush = Brush.radialGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.10f), Color.Transparent),
+                            center = center,
+                            radius = ringRadius
+                        ),
+                        radius = ringRadius,
+                        center = center
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.30f),
                         radius = ringRadius,
                         center = center,
                         style = Stroke(width = strokeW)
@@ -595,9 +613,9 @@ fun RuzuMascot(
                     if (!reduceMotion) {
                         val sweepStart = ambientPhase * 360f
                         drawArc(
-                            color = accentColor.copy(alpha = 0.72f),
+                            color = accentColor.copy(alpha = 0.85f),
                             startAngle = sweepStart,
-                            sweepAngle = 72f,
+                            sweepAngle = 80f,
                             useCenter = false,
                             topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
                             size = Size(ringRadius * 2f, ringRadius * 2f),
@@ -683,13 +701,14 @@ fun RuzuMascot(
                 }
                 RuzuMascotState.Idle -> {
                     if (!showSealBackground) {
+                        val idleGlowAlpha = if (size >= 60.dp) 0.10f else 0.06f
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(accentColor.copy(alpha = 0.06f), Color.Transparent),
+                                colors = listOf(accentColor.copy(alpha = idleGlowAlpha), Color.Transparent),
                                 center = center,
-                                radius = minOf(w, h) * 0.56f
+                                radius = minOf(w, h) * 0.60f
                             ),
-                            radius = minOf(w, h) * 0.56f,
+                            radius = minOf(w, h) * 0.60f,
                             center = center
                         )
                     }
@@ -697,7 +716,7 @@ fun RuzuMascot(
             }
         }
 
-        // 2. Hanko Vermilion Seal Backing
+        // 2. Hanko Vermilion Seal Backing (reserved strictly for explicit launcher-style previews)
         if (showSealBackground) {
             val radius = 224f * baseS
             drawRoundRect(
@@ -709,7 +728,12 @@ fun RuzuMascot(
         }
 
         // 3. Official 1000x1000 House Mascot Rig
-        val scale = if (showSealBackground) baseS else minOf(w, h) / 620f
+        // Give Shield state slightly extra breathing room inside its circular protective ring.
+        val scale = when {
+            showSealBackground -> baseS
+            state == RuzuMascotState.Shield && showAccessories -> minOf(w, h) / 720f
+            else -> minOf(w, h) / 620f
+        }
         val ox = if (showSealBackground) 0f else (w - 1000f * scale) / 2f
         val oy = if (showSealBackground) 0f else (h - 976f * scale) / 2f
         val totalYShift = (cycleBob + stateOffsetY.value) * scale
@@ -822,7 +846,7 @@ fun RuzuMascot(
 }
 
 /**
- * Compact header brand badge combining Ruzu's Hanko vermilion seal with an integrated
+ * Compact header brand badge combining the free-standing Ruzu mascot with an integrated
  * connection status indicator at bottom-right. Status pulse is deferred to graphicsLayer
  * for zero per-frame recomposition.
  */
@@ -855,14 +879,14 @@ fun RuzuSealBadge(
         RuzuMascot(
             size = size,
             state = state,
-            showSealBackground = true,
+            showSealBackground = false,
             onTap = onTap
         )
         if (statusColor != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = 2.dp, y = 2.dp)
+                    .offset(x = 1.dp, y = 1.dp)
                     .size(11.dp)
                     .clip(CircleShape)
                     .background(DotBg)
@@ -888,7 +912,7 @@ fun RuzuSealBadge(
 fun RuzuOrb(
     size: Dp = 44.dp,
     thinking: Boolean = false,
-    showSealBackground: Boolean = true,
+    showSealBackground: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     RuzuMascot(

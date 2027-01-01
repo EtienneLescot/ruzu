@@ -35,12 +35,12 @@ struct ThreadView: View {
                 RuzuAmbientCanvas()
 
                 mainContent
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                floatingTopChrome
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                composerDock
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        floatingTopChrome
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        composerDock
+                    }
             }
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.impact(weight: .medium, intensity: 0.75), trigger: sendFeedbackTrigger)
@@ -403,7 +403,21 @@ struct ThreadView: View {
                     .padding(.horizontal, 14)
             }
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 10)
+        .background(alignment: .top) {
+            LinearGradient(
+                stops: [
+                    .init(color: RuzuTheme.bg, location: 0.0),
+                    .init(color: RuzuTheme.bg.opacity(0.95), location: 0.58),
+                    .init(color: RuzuTheme.bg.opacity(0.55), location: 0.86),
+                    .init(color: RuzuTheme.bg.opacity(0.0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
     }
 
     private var isConnectionPulsing: Bool {

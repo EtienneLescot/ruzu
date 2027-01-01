@@ -18,32 +18,37 @@ struct VaultApprovalSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    HStack(spacing: 12) {
-                        RuzuMascot(size: 42, state: .shield, showSealBackground: true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(tr("Gardien Sentinel", "Sentinel Keeper"))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(RuzuTheme.accent)
-                            Text(subtitle)
-                                .font(.footnote)
-                                .foregroundStyle(RuzuTheme.textMuted)
-                        }
-                    }
-                    .padding(.vertical, 4)
+            ZStack {
+                RuzuAmbientCanvas()
 
-                    if let fb = viewModel.approvalFeedbackMessage {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(RuzuTheme.accent)
-                            Text(fb)
-                                .font(.footnote)
-                                .foregroundStyle(RuzuTheme.accent)
+                Form {
+                    Section {
+                        HStack(spacing: 16) {
+                            RuzuMascot(size: 38, state: .shield, showSealBackground: false)
+                                .padding(6)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(tr("Gardien Sentinel", "Sentinel Keeper"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(RuzuTheme.accent)
+                                Text(subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(RuzuTheme.textMuted)
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        if let fb = viewModel.approvalFeedbackMessage {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(RuzuTheme.accent)
+                                Text(fb)
+                                    .font(.footnote)
+                                    .foregroundStyle(RuzuTheme.accent)
+                            }
                         }
                     }
-                }
+                    .listRowBackground(RuzuTheme.card.opacity(0.86))
 
                 if isChoice {
                     let previewFields = approval.previewFields ?? []
@@ -292,9 +297,12 @@ struct VaultApprovalSheet: View {
                         .frame(maxWidth: .infinity)
                     }
                 }
+                .listRowBackground(RuzuTheme.card.opacity(0.86))
+                }
+                .scrollContentBackground(.hidden)
             }
-            .scrollContentBackground(.hidden)
             .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(true)
             .sensoryFeedback(.success, trigger: approveFeedbackTrigger)
             .sensoryFeedback(.warning, trigger: rejectFeedbackTrigger)
@@ -346,7 +354,7 @@ struct VaultApprovalSheet: View {
             }
             .padding(.vertical, 4)
         }
-        .listRowBackground(highlighted ? RuzuTheme.jadeTint : nil)
+        .listRowBackground(highlighted ? RuzuTheme.jadeTint : RuzuTheme.card.opacity(0.86))
         .disabled(viewModel.isFulfillingApproval)
     }
 

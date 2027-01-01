@@ -508,7 +508,7 @@ fun ThreadScreen(
                             RuzuMascot(
                                 size = 50.dp,
                                 state = RuzuMascotState.Thinking,
-                                showSealBackground = true
+                                showSealBackground = false
                             )
                             Text(
                                 text = tr("Synchronisation de ton fil…", "Syncing your thread…"),
@@ -764,7 +764,7 @@ private fun EmptyStateWelcome(
         RuzuMascot(
             size = 76.dp,
             state = if (isLaunchBeat) RuzuMascotState.Launch else RuzuMascotState.Idle,
-            showSealBackground = true,
+            showSealBackground = false,
             interactiveTapWiggle = true
         )
         Spacer(Modifier.height(16.dp))

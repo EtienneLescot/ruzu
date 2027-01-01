@@ -45,10 +45,7 @@ final class VisualSnapshotTests: XCTestCase {
         // 5. Sentinel VaultApprovalSheet Glass Modal (Dark Matsu — .shield mascot + .sentinelAccent glass card + RuzuSentinelPulse)
         let (vaultVm, vaultApproval) = makeVaultViewModel()
         try capture(
-            view: ZStack {
-                RuzuAmbientCanvas()
-                VaultApprovalSheet(approval: vaultApproval, viewModel: vaultVm)
-            },
+            view: VaultApprovalSheet(approval: vaultApproval, viewModel: vaultVm),
             style: .dark,
             filename: "ios_05_vault_glass_dark.png",
             settleSeconds: 0.50
@@ -97,10 +94,7 @@ final class VisualSnapshotTests: XCTestCase {
         // Scene 5 (~2.5s): Sentinel Vault Glass Modal Dark — calm .shield mascot + RuzuSentinelPulse radar
         let (vaultVm, vaultApproval) = makeVaultViewModel()
         present(
-            ZStack {
-                RuzuAmbientCanvas()
-                VaultApprovalSheet(approval: vaultApproval, viewModel: vaultVm)
-            },
+            VaultApprovalSheet(approval: vaultApproval, viewModel: vaultVm),
             in: window,
             style: .dark
         )
@@ -216,19 +210,20 @@ final class VisualSnapshotTests: XCTestCase {
                 id: 101,
                 threadId: "main",
                 role: "user",
-                text: "Summarize my urgent emails this morning and draft a reply for Paul.",
-                createdAt: nowMs - 120_000
+                text: "Summarize my urgent emails and check morning flights to Tokyo.",
+                deliveryStatus: "steered",
+                createdAt: nowMs - 95_000
             ),
             ChatMessage(
                 id: 102,
                 threadId: "main",
                 role: "assistant",
-                text: "Here is your morning brief:\n• **Paul (Product)** confirmed Thursday's demo at 10:00 and asked for the updated deck.\n• **Air France** sent a check-in reminder for your Paris → Tokyo flight.\n\nI saved a concise draft ready for your Sentinel review.",
+                text: "• **Paul** confirmed Thursday's demo at 10:00.\n• **Air France** sent a check-in reminder for Paris → Tokyo.",
                 toolEvents: [
                     ToolEventRecord(id: "t1", name: "gmail_list", status: "done", durationMs: 380, summary: "Checked urgent emails"),
                     ToolEventRecord(id: "t2", name: "gcal_events", status: "done", durationMs: 240, summary: "Verified Thursday 10:00 slot")
                 ],
-                createdAt: nowMs - 95_000,
+                createdAt: nowMs - 60_000,
                 artifacts: [
                     ArtifactRecord(
                         id: "art_brief",
@@ -238,17 +233,9 @@ final class VisualSnapshotTests: XCTestCase {
                         mimeType: "text/markdown",
                         sizeBytes: 2480,
                         downloadUrl: "/api/artifacts/art_brief/download",
-                        createdAt: nowMs - 95_000
+                        createdAt: nowMs - 60_000
                     )
                 ]
-            ),
-            ChatMessage(
-                id: 103,
-                threadId: "main",
-                role: "user",
-                text: "Great! Also check if any direct morning flights dropped in price.",
-                deliveryStatus: "steered",
-                createdAt: nowMs - 18_000
             )
         ]
 
@@ -309,8 +296,8 @@ private struct LaunchShowcaseScene: View {
         ZStack {
             RuzuAmbientCanvas()
             VStack(spacing: 18) {
-                RuzuMascot(size: 96, state: .launch, showSealBackground: true)
-                    .shadow(color: RuzuTheme.seal.opacity(0.28), radius: 22, x: 0, y: 10)
+                RuzuMascot(size: 96, state: .launch, showSealBackground: false)
+                    .shadow(color: RuzuTheme.seal.opacity(0.22), radius: 22, x: 0, y: 10)
                 Text("ruzu")
                     .font(.title.weight(.semibold))
                     .tracking(-0.5)
@@ -361,12 +348,13 @@ private struct MascotAndLoadersGalleryView: View {
                 ]
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                     ForEach(states, id: \.0) { label, state in
-                        VStack(spacing: 5) {
+                        VStack(spacing: 6) {
                             RuzuMascot(
-                                size: 38,
+                                size: 34,
                                 state: state,
-                                showSealBackground: state == .launch || state == .shield
+                                showSealBackground: false
                             )
+                            .frame(height: 46)
                             Text(label)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(RuzuTheme.textMuted)

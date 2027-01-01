@@ -173,18 +173,23 @@ struct RuzuShimmerPlaceholder: View {
     var height: CGFloat = 14
     var cornerRadius: CGFloat = 7
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shimmer = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(RuzuTheme.elevated.opacity(0.85))
+            .fill(RuzuTheme.textHi.opacity(colorScheme == .dark ? 0.14 : 0.10))
             .frame(height: height)
             .overlay {
                 if !reduceMotion {
                     GeometryReader { geo in
                         LinearGradient(
-                            colors: [.clear, RuzuTheme.textHi.opacity(0.08), .clear],
+                            colors: [
+                                .clear,
+                                RuzuTheme.textHi.opacity(colorScheme == .dark ? 0.22 : 0.16),
+                                .clear
+                            ],
                             startPoint: .leading,
                             endPoint: .trailing
                         )

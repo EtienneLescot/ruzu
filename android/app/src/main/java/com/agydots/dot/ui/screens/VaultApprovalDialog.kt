@@ -135,9 +135,9 @@ fun VaultApprovalDialog(
         textContentColor = DotText,
         icon = {
             RuzuMascot(
-                size = 46.dp,
+                size = 52.dp,
                 state = RuzuMascotState.Shield,
-                showSealBackground = isSentinel
+                showSealBackground = false
             )
         },
         title = {

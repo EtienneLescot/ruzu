@@ -90,10 +90,10 @@ private struct DotRootView: View {
                         .opacity(launchDissolving ? 0.0 : 0.94)
                         .ignoresSafeArea()
 
-                    RuzuMascot(size: 86, state: .launch, showSealBackground: true)
+                    RuzuMascot(size: 88, state: .launch, showSealBackground: false)
                         .scaleEffect(launchDissolving ? 1.08 : 1.0)
                         .opacity(launchDissolving ? 0.0 : 1.0)
-                        .shadow(color: RuzuTheme.seal.opacity(0.24), radius: 22, x: 0, y: 10)
+                        .shadow(color: RuzuTheme.seal.opacity(0.20), radius: 22, x: 0, y: 10)
                 }
                 .allowsHitTesting(false)
             }

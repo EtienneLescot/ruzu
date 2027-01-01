@@ -626,7 +626,7 @@ private fun GalleryBand(
                             RuzuMascot(
                                 size = 44.dp,
                                 state = st,
-                                showSealBackground = st == RuzuMascotState.Launch || st == RuzuMascotState.Shield
+                                showSealBackground = false
                             )
                             Text(
                                 text = label,
@@ -740,7 +740,7 @@ private fun MascotAndLoadersAnimatedStage(wavyProgress: Float) {
                             RuzuMascot(
                                 size = 56.dp,
                                 state = st,
-                                showSealBackground = st == RuzuMascotState.Launch || st == RuzuMascotState.Shield
+                                showSealBackground = false
                             )
                             Text(
                                 text = label,

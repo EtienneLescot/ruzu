@@ -22,16 +22,16 @@ struct OnboardingView: View {
                     VStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(RuzuTheme.seal.opacity(0.10))
-                                .frame(width: 118, height: 118)
-                                .blur(radius: 18)
+                                .fill(RuzuTheme.seal.opacity(0.11))
+                                .frame(width: 124, height: 124)
+                                .blur(radius: 20)
                             RuzuMascot(
-                                size: 84,
+                                size: 88,
                                 state: viewModel.isPairing ? .thinking : .idle,
-                                showSealBackground: true,
+                                showSealBackground: false,
                                 interactive: true
                             )
-                            .shadow(color: RuzuTheme.seal.opacity(0.24), radius: 18, x: 0, y: 8)
+                            .shadow(color: RuzuTheme.seal.opacity(0.20), radius: 16, x: 0, y: 6)
                         }
                         .padding(.bottom, 4)
 
