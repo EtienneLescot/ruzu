@@ -626,6 +626,21 @@ export async function probeAgyLoginStatus(opts?: {
   }
 }
 
+function inspectClaudePersistedAuth(cfgPaths: EngineConfigPaths, homeDir: string): EngineCredentialState {
+  const altPersistent = path.join(cfgPaths.claudeConfigDir, "credentials.json");
+  const legacyDot = path.join(homeDir, ".claude", ".credentials.json");
+  const legacyAlt = path.join(homeDir, ".claude", "credentials.json");
+  migrateLegacyFileIfNeeded(legacyDot, cfgPaths.claudeAuthFile);
+  if (!fs.existsSync(cfgPaths.claudeAuthFile) && !fs.existsSync(altPersistent)) {
+    migrateLegacyFileIfNeeded(legacyAlt, altPersistent);
+  }
+  for (const candidate of [cfgPaths.claudeAuthFile, altPersistent, legacyDot, legacyAlt]) {
+    const found = inspectClaudeAuthFile(candidate);
+    if (found) return found;
+  }
+  return { hasCredentials: false, authMethod: "none", credentialHint: null };
+}
+
 export function getEngineCredentialMeta(
   db: HubDatabase,
   cipher: ConnectorSecretCipher,
@@ -670,13 +685,7 @@ export function getEngineCredentialMeta(
   }
 
   if (engineId === "claude") {
-    const legacyClaudeAuth = path.join(homeDir, ".claude", ".credentials.json");
-    migrateLegacyFileIfNeeded(legacyClaudeAuth, cfgPaths.claudeAuthFile);
-    const fromPersistent = inspectClaudeAuthFile(cfgPaths.claudeAuthFile);
-    if (fromPersistent) return fromPersistent;
-    const fromLegacy = inspectClaudeAuthFile(legacyClaudeAuth);
-    if (fromLegacy) return fromLegacy;
-    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+    return inspectClaudePersistedAuth(cfgPaths, homeDir);
   }
 
   if (engineId === "opencode") {
@@ -753,7 +762,9 @@ export function deleteEngineCredential(
     if (homeDir && unlinkSafe(path.join(homeDir, ".codex", "auth.json"))) removed = true;
   } else if (engineId === "claude") {
     if (unlinkSafe(cfgPaths.claudeAuthFile)) removed = true;
+    if (unlinkSafe(path.join(cfgPaths.claudeConfigDir, "credentials.json"))) removed = true;
     if (homeDir && unlinkSafe(path.join(homeDir, ".claude", ".credentials.json"))) removed = true;
+    if (homeDir && unlinkSafe(path.join(homeDir, ".claude", "credentials.json"))) removed = true;
   } else if (engineId === "opencode") {
     if (unlinkSafe(cfgPaths.opencodeAuthFile)) removed = true;
     if (homeDir && unlinkSafe(path.join(homeDir, ".local", "share", "opencode", "auth.json"))) removed = true;
@@ -1102,13 +1113,7 @@ export function inspectPersistedEngineOAuth(
   }
 
   if (engineId === "claude") {
-    const legacyClaudeAuth = path.join(homeDir, ".claude", ".credentials.json");
-    migrateLegacyFileIfNeeded(legacyClaudeAuth, cfgPaths.claudeAuthFile);
-    const fromPersistent = inspectClaudeAuthFile(cfgPaths.claudeAuthFile);
-    if (fromPersistent) return fromPersistent;
-    const fromLegacy = inspectClaudeAuthFile(legacyClaudeAuth);
-    if (fromLegacy) return fromLegacy;
-    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+    return inspectClaudePersistedAuth(cfgPaths, homeDir);
   }
 
   if (engineId === "opencode") {
@@ -1148,7 +1153,12 @@ export function getPersistedAuthFileSignature(
     return `${fileStatSignature(cfgPaths.codexAuthFile)}|${fileStatSignature(path.join(homeDir, ".codex", "auth.json"))}`;
   }
   if (engineId === "claude") {
-    return `${fileStatSignature(cfgPaths.claudeAuthFile)}|${fileStatSignature(path.join(homeDir, ".claude", ".credentials.json"))}`;
+    return [
+      fileStatSignature(cfgPaths.claudeAuthFile),
+      fileStatSignature(path.join(cfgPaths.claudeConfigDir, "credentials.json")),
+      fileStatSignature(path.join(homeDir, ".claude", ".credentials.json")),
+      fileStatSignature(path.join(homeDir, ".claude", "credentials.json")),
+    ].join("|");
   }
   if (engineId === "opencode") {
     return `${fileStatSignature(cfgPaths.opencodeAuthFile)}|${fileStatSignature(path.join(homeDir, ".local", "share", "opencode", "auth.json"))}`;

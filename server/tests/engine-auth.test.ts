@@ -1234,4 +1234,255 @@ rl.on("line", (line) => {
       fs.rmSync(errDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
+
+  it("authenticates Claude Code via `claude-agent-acp --cli auth login --claudeai`, prioritizes full RUZU_AUTH_URL_FILE URL over shortened stdout URL, persists .credentials.json, and kills process tree", async () => {
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-claude-cli-oauth-"));
+    const claudeEnginesDir = path.join(claudeDir, "engines");
+    const claudeHomeDir = path.join(claudeDir, "home");
+    fs.mkdirSync(claudeEnginesDir, { recursive: true });
+    fs.mkdirSync(claudeHomeDir, { recursive: true });
+
+    // Script name includes `claude-agent-acp` so detectClaudeCliLoginMode routes via `--cli auth login --claudeai`
+    const mockClaudeAgentScript = path.join(claudeDir, "mock-claude-agent-acp.mjs");
+    fs.writeFileSync(
+      mockClaudeAgentScript,
+      `
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import readline from "node:readline";
+
+const args = process.argv.slice(2);
+const expected = ["--cli", "auth", "login", "--claudeai"];
+if (args.length !== expected.length || args.some((a, i) => a !== expected[i])) {
+  process.stderr.write("Unexpected args: " + JSON.stringify(args) + "\\n");
+  process.exit(2);
+}
+if (process.env.ANTHROPIC_API_KEY) {
+  process.stderr.write("ANTHROPIC_API_KEY should be stripped during Claude OAuth\\n");
+  process.exit(3);
+}
+const configDir = process.env.CLAUDE_CONFIG_DIR;
+if (!configDir) {
+  process.stderr.write("Missing CLAUDE_CONFIG_DIR\\n");
+  process.exit(4);
+}
+
+const writeCreds = (tag) => {
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(configDir, ".credentials.json"),
+    JSON.stringify({
+      claudeAiOauth: {
+        accessToken: "claude_oauth_access_" + tag,
+        refreshToken: "claude_oauth_refresh_" + tag,
+        expiresAt: Date.now() + 3600_000,
+        subscriptionType: "max"
+      }
+    }),
+    "utf8"
+  );
+};
+
+// Also support raw code paste via stdin ("Paste code here if prompted >")
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const code = line.trim();
+  if (!code) return;
+  writeCreds("stdin_" + code);
+  process.exit(0);
+});
+
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url || "/", "http://127.0.0.1");
+  if (u.pathname === "/callback" && u.searchParams.get("code")) {
+    writeCreds(u.searchParams.get("code"));
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("Claude signed in");
+    // Deliberately linger briefly to verify fast file watcher + killProcessTree release the callback port
+    setInterval(() => {}, 60_000);
+    return;
+  }
+  res.writeHead(400);
+  res.end("Missing code");
+});
+
+server.listen(0, "127.0.0.1", () => {
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 39973;
+  // 1) Immediately print shortened URL WITHOUT redirect_uri on stdout (real claude-agent-acp behavior)
+  process.stdout.write("Open: https://claude.ai/oauth/authorize?z-short-preview\\nPaste code here if prompted > ");
+
+  // 2) 120ms later, invoke BROWSER/xdg-open shim with the FULL OAuth URL carrying localhost:<port>/callback
+  const fullUrl =
+    "https://claude.com/cai/oauth/authorize?code=true&client_id=claude-code-test&redirect_uri=" +
+    encodeURIComponent("http://localhost:" + port + "/callback") +
+    "&state=st_claude_123";
+  setTimeout(() => {
+    const browserBin = process.env.BROWSER || "xdg-open";
+    const isWinCmd = process.platform === "win32" && browserBin.toLowerCase().endsWith(".cmd");
+    const child = spawn(
+      isWinCmd ? '"' + browserBin + '"' : browserBin,
+      [isWinCmd ? '"' + fullUrl + '"' : fullUrl],
+      { stdio: "ignore", shell: isWinCmd }
+    );
+    child.on("error", () => {
+      if (process.env.RUZU_AUTH_URL_FILE) {
+        fs.writeFileSync(process.env.RUZU_AUTH_URL_FILE, fullUrl + "\\n", "utf8");
+      }
+    });
+  }, 120);
+});
+`,
+      "utf8"
+    );
+
+    const mockAgyScript = path.join(claudeDir, "mock-agy.mjs");
+    createMockAgyAcpScript(mockAgyScript);
+
+    let claudeHub: HubServerHandle | null = null;
+    try {
+      claudeHub = await createHubServer({
+        port: 0,
+        host: "127.0.0.1",
+        dbPath: path.join(claudeDir, "hub.sqlite"),
+        workspaceDir: path.join(claudeDir, "workspace"),
+        acpCommand: process.execPath,
+        acpArgs: [mockAgyScript],
+        authMode: "token",
+        token: ADMIN_TOKEN,
+        enginesDir: claudeEnginesDir,
+        engineHomeDir: claudeHomeDir,
+        engineDetector: () => [
+          {
+            id: "agy",
+            name: "AGY (Antigravity)",
+            command: process.execPath,
+            installed: true,
+            description: "AGY",
+            launchArgs: [mockAgyScript],
+          },
+          {
+            id: "claude",
+            name: "Claude Code",
+            command: process.execPath,
+            installed: true,
+            description: "Claude",
+            launchArgs: [mockClaudeAgentScript],
+          },
+        ],
+        engineAuthOptions: {
+          urlCaptureTimeoutMs: 6_000,
+          probeBrowserAvailable: async () => true,
+        },
+      });
+      const claudeBase = `http://127.0.0.1:${claudeHub.port}`;
+
+      // Pre-save an API key to confirm OAuth strips ANTHROPIC_API_KEY during login and replaces it upon success
+      await fetch(`${claudeBase}/api/engines/claude/credentials`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: "sk-ant-0000000000001234" }), // gitleaks:allow
+      });
+
+      // 1) Start Claude OAuth -> must wait past shortened stdout URL and return full RUZU_AUTH_URL_FILE URL
+      const startRes = await fetch(`${claudeBase}/api/engines/claude/auth/start`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ openInBrowser: false }),
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as {
+        ok: boolean;
+        sessionId: string;
+        engineId: string;
+        authUrl: string;
+        instructions: string;
+      };
+      expect(started.ok).toBe(true);
+      expect(started.engineId).toBe("claude");
+      expect(started.authUrl).toMatch(/^https:\/\/claude\.com\/cai\/oauth\/authorize\?/);
+      const parsedAuth = new URL(started.authUrl);
+      const redirectUri = parsedAuth.searchParams.get("redirect_uri")!;
+      expect(redirectUri).toMatch(/^http:\/\/localhost:\d+\/callback$/);
+      const callbackPort = Number(new URL(redirectUri).port);
+      expect(started.instructions).toContain(`http://localhost:${callbackPort}/callback`);
+
+      // 2) Complete via loopback /callback relay -> persists .credentials.json, activates claude, releases port
+      const completeRes = await fetch(`${claudeBase}/api/engines/claude/auth/complete`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: started.sessionId,
+          callbackUrlOrCode: `${redirectUri}?code=claude_cb_ok&state=st_claude_123`,
+          activate: true,
+        }),
+      });
+      expect(completeRes.status).toBe(200);
+      const completed = (await completeRes.json()) as {
+        ok: boolean;
+        active: string;
+        engine: AcpEngineInfo;
+      };
+      expect(completed.ok).toBe(true);
+      expect(completed.active).toBe("claude");
+      expect(completed.engine.hasCredentials).toBe(true);
+      expect(completed.engine.authMethod).toBe("oauth");
+      expect(completed.engine.credentialHint).toBe("Claude ✓");
+      expect(fs.existsSync(getEngineConfigPaths(claudeEnginesDir).claudeAuthFile)).toBe(true);
+
+      // Verify callback port is cleanly released after killProcessTree
+      let portFreed = false;
+      for (let i = 0; i < 30; i++) {
+        const ok = await new Promise<boolean>((resolve) => {
+          const probe = net.createServer();
+          probe.once("error", () => resolve(false));
+          probe.listen(callbackPort, "127.0.0.1", () => {
+            probe.close(() => resolve(true));
+          });
+        });
+        if (ok) {
+          portFreed = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      expect(portFreed).toBe(true);
+
+      // 3) Verify DELETE clears .credentials.json and raw code paste on stdin also completes cleanly
+      const delRes = await fetch(`${claudeBase}/api/engines/claude/credentials`, {
+        method: "DELETE",
+        headers: AUTH,
+      });
+      expect(delRes.status).toBe(200);
+      expect(fs.existsSync(getEngineConfigPaths(claudeEnginesDir).claudeAuthFile)).toBe(false);
+
+      const start2 = (await (
+        await fetch(`${claudeBase}/api/engines/claude/auth/start`, {
+          method: "POST",
+          headers: { ...AUTH, "Content-Type": "application/json" },
+          body: JSON.stringify({ openInBrowser: false }),
+        })
+      ).json()) as { sessionId: string };
+      const complete2 = await fetch(`${claudeBase}/api/engines/claude/auth/complete`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: start2.sessionId,
+          callbackUrlOrCode: "raw_code_paste_ok#st_claude_123",
+          activate: true,
+        }),
+      });
+      expect(complete2.status).toBe(200);
+      const completed2 = (await complete2.json()) as { ok: boolean; active: string; engine: AcpEngineInfo };
+      expect(completed2.ok).toBe(true);
+      expect(completed2.active).toBe("claude");
+      expect(completed2.engine.authMethod).toBe("oauth");
+      expect(completed2.engine.credentialHint).toBe("Claude ✓");
+    } finally {
+      if (claudeHub) await claudeHub.close();
+      fs.rmSync(claudeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
 });

@@ -27,8 +27,8 @@ public enum LoopbackRelayError: LocalizedError, Equatable {
             )
         case let .bindFailed(port, _):
             return tr(
-                "Le port local \(port) est temporairement occupé sur cet iPhone. Utilise « Navigateur sécurisé (VM) » ou colle le lien manuellement.",
-                "Local port \(port) is currently busy on this iPhone. Use \"Secure Browser (VM)\" or paste the link manually."
+                "Impossible d'ouvrir le retour direct sur cet iPhone (port \(port) occupé). Utilise « Autre méthode → Passer par le navigateur du serveur ».",
+                "Could not open direct return on this iPhone (port \(port) busy). Use \"Other options → Use server browser instead\"."
             )
         }
     }

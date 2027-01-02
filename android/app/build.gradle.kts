@@ -26,8 +26,8 @@ android {
         applicationId = "me.ruzu.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.8.5"
+        versionCode = 25
+        versionName = "1.8.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

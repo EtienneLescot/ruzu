@@ -18,6 +18,7 @@ import {
   type AcpEngineId,
   type AcpEngineInfo,
   type EngineDetectorFn,
+  type ResolvedEngineLaunch,
 } from "./engines.js";
 
 export type EngineAuthSessionStatus = "pending" | "completed" | "failed" | "expired";
@@ -112,7 +113,8 @@ function createUrlCaptureShimDir(): { shimDir: string; urlFile: string; browserB
     // Non-fatal
   }
   const urlFile = path.join(shimDir, "captured-url.txt");
-  const posixScript = "#!/bin/sh\nprintf '%s\\n' \"$1\" > \"$RUZU_AUTH_URL_FILE\"\n";
+  const posixScript =
+    "#!/bin/sh\ntmp=\"${RUZU_AUTH_URL_FILE}.tmp.$$\"\nprintf '%s\\n' \"$1\" > \"$tmp\" && mv -f \"$tmp\" \"$RUZU_AUTH_URL_FILE\"\n";
   const xdgOpenPath = path.join(shimDir, "xdg-open");
   const openPath = path.join(shimDir, "open");
   fs.writeFileSync(xdgOpenPath, posixScript, { mode: 0o755 });
@@ -142,6 +144,7 @@ function createUrlCaptureShimDir(): { shimDir: string; urlFile: string; browserB
 function extractOAuthUrlFromText(text: string): string | null {
   const matches = text.match(OAUTH_URL_RE);
   if (!matches) return null;
+  let fallback: string | null = null;
   for (const raw of matches) {
     const cleaned = raw.replace(/[.,;!?]+$/, "");
     try {
@@ -152,12 +155,26 @@ function extractOAuthUrlFromText(text: string): string | null {
         u.searchParams.has("client_id") ||
         u.searchParams.has("redirect_uri")
       ) {
-        return u.href;
+        if (hasLoopbackRedirectUri(u.href)) return u.href;
+        if (!fallback) fallback = u.href;
       }
     } catch {
       // Skip invalid URLs
     }
   }
+  return fallback;
+}
+
+function hasLoopbackRedirectUri(authUrl: string): boolean {
+  return parseCallbackSpecFromAuthUrl(authUrl).port !== null;
+}
+
+function detectClaudeCliLoginMode(launch: ResolvedEngineLaunch): "claude_agent_acp" | "claude_cli" | null {
+  const cmdBase = path.basename(launch.command || "").toLowerCase();
+  const joined = `${cmdBase} ${(launch.args || []).join(" ")}`.toLowerCase();
+  if (/claude-code-acp/.test(joined)) return null;
+  if (/claude-agent-acp/.test(joined)) return "claude_agent_acp";
+  if (/^claude(?:\.(?:exe|cmd|bat))?$/.test(cmdBase)) return "claude_cli";
   return null;
 }
 
@@ -456,10 +473,21 @@ export class EngineAuthManager {
     const openInBrowserRequested = Boolean(options?.openInBrowser);
     const browserAvailable = await this.checkBrowserAvailable();
 
-    const session =
-      engineId === "agy"
-        ? await this.startAgyCliLoginSession()
-        : await this.startAcpOAuthSession(engineId);
+    let session: AuthSessionRecord;
+    if (engineId === "agy") {
+      session = await this.startAgyCliLoginSession();
+    } else if (engineId === "claude") {
+      const launch = resolveAcpEngineLaunch("claude", {
+        customDetector: this.opts.customDetector,
+        enginesDir: this.opts.enginesDir,
+      });
+      const cliMode = detectClaudeCliLoginMode(launch);
+      session = cliMode
+        ? await this.startClaudeCliLoginSession(launch, cliMode)
+        : await this.startAcpOAuthSession("claude");
+    } else {
+      session = await this.startAcpOAuthSession(engineId);
+    }
 
     let openedInBrowser = false;
     if (openInBrowserRequested && browserAvailable) {
@@ -741,6 +769,159 @@ export class EngineAuthManager {
     return session;
   }
 
+  private async startClaudeCliLoginSession(
+    launch: ResolvedEngineLaunch,
+    cliMode: "claude_agent_acp" | "claude_cli"
+  ): Promise<AuthSessionRecord> {
+    ensureEngineConfigDirs(this.opts.enginesDir);
+    const baseEnv = getActiveEngineEnv(this.db, this.cipher, "claude", this.opts.enginesDir);
+    const { shimDir, urlFile, browserBin } = createUrlCaptureShimDir();
+
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const [k, v] of Object.entries(baseEnv)) {
+      if (v === undefined) delete childEnv[k];
+      else childEnv[k] = v;
+    }
+    // Explicitly strip ANTHROPIC_API_KEY so Claude CLI performs Claude subscription OAuth
+    delete childEnv.ANTHROPIC_API_KEY;
+
+    childEnv.PATH = `${shimDir}${path.delimiter}${childEnv.PATH || ""}`;
+    childEnv.RUZU_AUTH_URL_FILE = urlFile;
+    childEnv.BROWSER = browserBin;
+
+    const spawnArgs =
+      cliMode === "claude_agent_acp"
+        ? [...launch.args.filter((a) => a !== "--acp"), "--cli", "auth", "login", "--claudeai"]
+        : ["auth", "login", "--claudeai"];
+
+    const baselineAuthSignature = getPersistedAuthFileSignature(
+      "claude",
+      this.opts.enginesDir,
+      this.opts.homeDir
+    );
+
+    fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
+    const proc = spawn(launch.command, spawnArgs, {
+      cwd: this.opts.workspaceDir,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: childEnv,
+      shell: false,
+      detached: process.platform !== "win32",
+    });
+
+    const cleanupFailure = () => {
+      killProcessTree(proc);
+      try {
+        fs.rmSync(shimDir, { recursive: true, force: true });
+      } catch {
+        // Ignore
+      }
+    };
+
+    let capturedFromStream: string | null = null;
+    let outputTail = "";
+    const onChunk = (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      outputTail = (outputTail + text).slice(-2000);
+      const found = extractOAuthUrlFromText(text) ?? extractOAuthUrlFromText(outputTail.slice(-1200));
+      if (
+        found &&
+        (!capturedFromStream || (!hasLoopbackRedirectUri(capturedFromStream) && hasLoopbackRedirectUri(found)))
+      ) {
+        capturedFromStream = found;
+      }
+    };
+    proc.stdout.on("data", onChunk);
+    proc.stderr.on("data", onChunk);
+
+    const exitState: { settled: boolean; error: Error | null } = { settled: false, error: null };
+    const exitPromise = new Promise<void>((resolve, reject) => {
+      proc.on("error", (err) => {
+        exitState.settled = true;
+        exitState.error = err;
+        reject(err);
+      });
+      proc.on("exit", (code) => {
+        exitState.settled = true;
+        if (code === 0) {
+          resolve();
+        } else {
+          exitState.error = new Error(
+            outputTail.trim().slice(-240) || `claude auth login a échoué (code ${code ?? "?"})`
+          );
+          reject(exitState.error);
+        }
+      });
+    });
+    exitPromise.catch(() => undefined);
+
+    const authUrl = await this.waitForCapturedUrl({
+      urlFile,
+      getStreamUrl: () => capturedFromStream,
+      isAborted: () => exitState.settled && !capturedFromStream,
+    });
+
+    if (!authUrl) {
+      cleanupFailure();
+      if (exitState.settled && !exitState.error) {
+        const currentInfo = this.opts.listEnginesInfo().find((e) => e.id === "claude");
+        if (currentInfo?.hasCredentials) {
+          throw new Error(
+            `${currentInfo.name} est déjà connecté sur ta VM. Actualise les réglages pour l'activer.`
+          );
+        }
+      }
+      throw new Error(
+        exitState.error?.message || "Impossible de récupérer l'URL de connexion OAuth pour Claude Code."
+      );
+    }
+
+    const { port, callbackPath } = parseCallbackSpecFromAuthUrl(authUrl);
+    const session: AuthSessionRecord = {
+      sessionId: crypto.randomUUID(),
+      engineId: "claude",
+      mode: "cli_login",
+      status: "pending",
+      authUrl,
+      callbackPort: port,
+      callbackPath,
+      openedInBrowser: false,
+      activateOnComplete: true,
+      baselineAuthSignature,
+      proc,
+      rl: null,
+      shimDir,
+      ttlTimer: null,
+      cdpPollTimer: null,
+      completionPromise: exitPromise,
+      inFlightComplete: null,
+      finalizePromise: null,
+      pendingRpcs: new Map(),
+      createdAt: Date.now(),
+    };
+
+    void exitPromise.then(
+      () => {
+        if (session.status === "pending" && !session.inFlightComplete && !session.finalizePromise) {
+          void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
+        }
+      },
+      (err) => {
+        if (session.status === "pending" && !session.inFlightComplete && !session.finalizePromise) {
+          if (this.hasFreshPersistedCredentials(session)) {
+            void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
+            return;
+          }
+          session.status = "failed";
+          session.error = err instanceof Error ? err.message : String(err);
+          this.cleanupSessionResources(session);
+        }
+      }
+    );
+
+    return session;
+  }
+
   private async startAgyCliLoginSession(): Promise<AuthSessionRecord> {
     const launch = resolveAcpEngineLaunch("agy", {
       customDetector: this.opts.customDetector,
@@ -781,8 +962,12 @@ export class EngineAuthManager {
     const onChunk = (chunk: Buffer) => {
       const text = chunk.toString("utf8");
       outputTail = (outputTail + text).slice(-2000);
-      if (!capturedFromStream) {
-        capturedFromStream = extractOAuthUrlFromText(text);
+      const found = extractOAuthUrlFromText(text) ?? extractOAuthUrlFromText(outputTail.slice(-1200));
+      if (
+        found &&
+        (!capturedFromStream || (!hasLoopbackRedirectUri(capturedFromStream) && hasLoopbackRedirectUri(found)))
+      ) {
+        capturedFromStream = found;
       }
     };
     proc.stdout.on("data", onChunk);
@@ -871,24 +1056,46 @@ export class EngineAuthManager {
     urlFile: string;
     getStreamUrl: () => string | null;
     isAborted: () => boolean;
+    preferLoopbackGraceMs?: number;
   }): Promise<string | null> {
     const deadline = Date.now() + this.urlCaptureTimeoutMs;
-    while (Date.now() < deadline) {
+    const graceMs = params.preferLoopbackGraceMs ?? 1_200;
+    let firstNonLoopbackStreamAt: number | null = null;
+    let lastFallbackUrl: string | null = null;
+
+    const readUrlFile = (): string | null => {
       try {
         if (fs.existsSync(params.urlFile)) {
           const raw = fs.readFileSync(params.urlFile, "utf8").trim();
-          const parsed = extractOAuthUrlFromText(raw);
-          if (parsed) return parsed;
+          return extractOAuthUrlFromText(raw);
         }
       } catch {
         // Ignore transient read race
       }
+      return null;
+    };
+
+    while (Date.now() < deadline) {
+      const fromFile = readUrlFile();
+      if (fromFile) return fromFile;
+
       const fromStream = params.getStreamUrl();
-      if (fromStream) return fromStream;
-      if (params.isAborted()) return null;
+      if (fromStream) {
+        if (hasLoopbackRedirectUri(fromStream)) return fromStream;
+        lastFallbackUrl = fromStream;
+        if (firstNonLoopbackStreamAt === null) {
+          firstNonLoopbackStreamAt = Date.now();
+        } else if (Date.now() - firstNonLoopbackStreamAt >= graceMs) {
+          return fromStream;
+        }
+      }
+
+      if (params.isAborted()) {
+        return readUrlFile() ?? params.getStreamUrl() ?? lastFallbackUrl;
+      }
       await new Promise((r) => setTimeout(r, 80));
     }
-    return params.getStreamUrl();
+    return readUrlFile() ?? params.getStreamUrl() ?? lastFallbackUrl;
   }
 
   async completeAuth(
@@ -934,31 +1141,24 @@ export class EngineAuthManager {
         const { localUrl } = buildSafeLocalCallbackUrl(rawInput, session.callbackPort, session.callbackPath);
         await this.relayAndWaitForAcpOAuth(session, localUrl);
       } else {
-        // AGY CLI login: supports either localhost callback URL OR raw authorization code via stdin
+        // CLI login (Claude Code / AGY): supports either localhost callback URL OR raw authorization code via stdin
         const looksLikeUrl = /^https?:\/\//i.test(rawInput);
         if (looksLikeUrl && session.callbackPort) {
           const { localUrl, code } = buildSafeLocalCallbackUrl(rawInput, session.callbackPort, session.callbackPath);
-          let forwarded = false;
-          try {
-            const controller = new AbortController();
-            const t = setTimeout(() => controller.abort(), 8_000);
-            await this.fetchImpl(localUrl, { method: "GET", redirect: "manual", signal: controller.signal });
-            clearTimeout(t);
-            forwarded = true;
-          } catch {
-            // Fallback to stdin code if CLI expects pasted code instead of HTTP callback
-          }
-          if (!forwarded && session.proc && !session.proc.killed) {
-            session.proc.stdin.write(`${code}\n`);
-          }
+          await this.relayAndWaitForAcpOAuth(session, localUrl, { fallbackStdinCode: code });
         } else {
-          if (!session.proc || session.proc.killed) {
-            throw new Error("Le processus de connexion AGY n'est plus actif.");
+          if (!this.hasFreshPersistedCredentials(session)) {
+            if (!session.proc || session.proc.killed || session.proc.exitCode !== null) {
+              throw new Error(`Le processus de connexion ${session.engineId.toUpperCase()} n'est plus actif.`);
+            }
+            session.proc.stdin.write(`${rawInput}\n`);
+            await this.waitForCompletionOrFreshCredentials(
+              session,
+              15_000,
+              `Timeout lors de la validation ${session.engineId.toUpperCase()}.`
+            );
           }
-          session.proc.stdin.write(`${rawInput}\n`);
         }
-
-        await this.awaitWithTimeout(session.completionPromise, 15_000, "Timeout lors de la validation AGY.");
       }
 
       await this.finalizeSuccess(session, activate);
@@ -993,13 +1193,19 @@ export class EngineAuthManager {
   }
 
   /**
-   * Relays the callback to the local ACP server while racing:
-   * 1) `session.completionPromise` (`authenticate` JSON-RPC response), AND
+   * Relays the callback to the local ACP/CLI server while racing:
+   * 1) `session.completionPromise` (`authenticate` JSON-RPC response or CLI exit 0), AND
    * 2) a lightweight 200ms watcher detecting freshly-written valid persisted credentials on disk
-   *    (with a 200ms flush-settle re-verification), so valid `auth.json` written at +1.2s finishes
-   *    immediately even if `codex-acp` stalls its HTTP response or `authenticate` RPC reply.
+   *    (with a 200ms flush-settle re-verification), so valid credentials written on disk finish
+   *    immediately even if the child stalls its HTTP response, RPC reply, or process exit.
+   * For CLI login sessions, optionally falls back to writing `fallbackStdinCode` on stdin if the
+   * loopback fetch fails while the CLI child is still alive.
    */
-  private async relayAndWaitForAcpOAuth(session: AuthSessionRecord, localUrl: string): Promise<void> {
+  private async relayAndWaitForAcpOAuth(
+    session: AuthSessionRecord,
+    localUrl: string,
+    opts?: { fallbackStdinCode?: string }
+  ): Promise<void> {
     const fetchController = new AbortController();
     const fetchTimer = setTimeout(() => fetchController.abort(), 5_000);
     fetchTimer.unref?.();
@@ -1073,7 +1279,7 @@ export class EngineAuthManager {
       }, 15_000);
       overallTimer.unref?.();
 
-      // Path A: `authenticate` JSON-RPC response resolves
+      // Path A: `authenticate` JSON-RPC response or CLI exit resolves
       void session.completionPromise.then(
         () => finish(),
         (err) => {
@@ -1085,12 +1291,21 @@ export class EngineAuthManager {
         }
       );
 
-      // Fail fast ONLY if fetch failed AND the child process is already dead AND no fresh auth file exists
+      // On loopback fetch failure: fallback to stdin code for CLI sessions if alive,
+      // or fail fast ONLY if the child process is already dead AND no fresh auth file exists.
       void fetchPromise.then(() => {
         if (settled) return;
         checkFreshFile();
         if (fetchErr) {
           const procAlive = Boolean(session.proc && !session.proc.killed && session.proc.exitCode === null);
+          if (procAlive && opts?.fallbackStdinCode && !this.hasFreshPersistedCredentials(session)) {
+            try {
+              session.proc?.stdin.write(`${opts.fallbackStdinCode}\n`);
+            } catch {
+              // Ignore broken pipe
+            }
+            return;
+          }
           if (!procAlive && !this.hasFreshPersistedCredentials(session)) {
             finish(
               new Error(`Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`)
@@ -1099,24 +1314,68 @@ export class EngineAuthManager {
         }
       });
 
-      // Check immediately in case auth.json was already written before completeAuth ran
+      // Check immediately in case credentials were already written before completeAuth ran
       checkFreshFile();
     });
   }
 
-  private async awaitWithTimeout(promise: Promise<void>, timeoutMs: number, timeoutMessage: string): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        promise,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+  private async waitForCompletionOrFreshCredentials(
+    session: AuthSessionRecord,
+    timeoutMs: number,
+    timeoutMessage: string
+  ): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let settleDelayTimer: NodeJS.Timeout | null = null;
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(pollTimer);
+        clearTimeout(overallTimer);
+        if (settleDelayTimer) clearTimeout(settleDelayTimer);
+        if (err) reject(err);
+        else resolve();
+      };
+
+      const checkFreshFile = () => {
+        if (settled || settleDelayTimer) return;
+        if (!this.hasFreshPersistedCredentials(session)) return;
+        settleDelayTimer = setTimeout(() => {
+          settleDelayTimer = null;
+          if (settled) return;
+          if (this.hasFreshPersistedCredentials(session)) {
+            finish();
+          }
+        }, 200);
+        settleDelayTimer.unref?.();
+      };
+
+      const pollTimer = setInterval(checkFreshFile, 200);
+      pollTimer.unref?.();
+
+      const overallTimer = setTimeout(() => {
+        if (this.hasFreshPersistedCredentials(session)) {
+          finish();
+          return;
+        }
+        finish(new Error(timeoutMessage));
+      }, timeoutMs);
+      overallTimer.unref?.();
+
+      void session.completionPromise.then(
+        () => finish(),
+        (err) => {
+          if (this.hasFreshPersistedCredentials(session)) {
+            finish();
+            return;
+          }
+          finish(err instanceof Error ? err : new Error(String(err)));
+        }
+      );
+
+      checkFreshFile();
+    });
   }
 
   getStatus(engineId: AcpEngineId, sessionId: string): EngineAuthStatusResult {

@@ -3910,8 +3910,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                                         engineAuthSession = st.engineAuthSession.copy(
                                                             loopbackRelayActive = false,
                                                             loopbackRelayError = L10n.tr(
-                                                                "Le relais local a expiré (10 min). Relance la connexion ou colle l'URL manuellement.",
-                                                                "Local relay timed out (10 min). Restart sign-in or paste the callback URL manually."
+                                                                "La session de connexion a expiré. Réessaie ou utilise « Passer par le navigateur du serveur ».",
+                                                                "Sign-in session timed out. Try again or choose \"Use server browser instead\"."
                                                             )
                                                         )
                                                     )
@@ -3943,8 +3943,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                                             loopbackRelayActive = false,
                                             loopbackRelayPort = loopbackTarget.port,
                                             loopbackRelayError = L10n.tr(
-                                                "Le port local ${loopbackTarget.port} est déjà utilisé sur ce téléphone. Utilise « Navigateur sécurisé (VM) » ci-dessus ou colle l'URL manuellement ci-dessous.",
-                                                "Local port ${loopbackTarget.port} is already busy on this phone. Use \"Secure browser (VM)\" above or paste the callback URL manually below."
+                                                "La connexion directe est indisponible sur ce téléphone. Utilise « Passer par le navigateur du serveur » ci-dessous.",
+                                                "Direct sign-in is unavailable on this phone right now. Choose \"Use server browser instead\" below."
                                             )
                                         )
                                     )

@@ -7,9 +7,9 @@ private struct SafariAuthItem: Identifiable {
     let url: URL
 }
 
-/// Zero-friction Guided ACP Engine Sign-In sheet supporting Subscription OAuth
-/// (natively on this iPhone via `SFSafariViewController` + strict loopback `LoopbackOAuthRelay`,
-/// or in Ruzu's VM Secure Browser) and encrypted API Key fallback.
+/// Zero-friction Guided ACP Engine Sign-In sheet with 1 clear primary phone sign-in CTA
+/// (`Continue with ChatGPT / Claude / Google` via `SFSafariViewController` + automatic loopback return),
+/// discreet collapsed `Other options` fallback (server browser & manual link), and API Key support.
 struct EngineAuthSheet: View {
     let engine: AcpEngineInfo
     @Bindable var viewModel: DotViewModel
@@ -21,6 +21,7 @@ struct EngineAuthSheet: View {
 
     @State private var callbackInput = ""
     @State private var apiKeyInput = ""
+    @State private var showOtherOptions = false
     @State private var showApiKeySection = false
     @State private var selectionTrigger = 0
     @State private var successTrigger = 0
@@ -38,8 +39,17 @@ struct EngineAuthSheet: View {
         return session
     }
 
-    private var oauthDisplayName: String {
-        liveEngine.oauthLabel ?? liveEngine.name
+    private var primaryOAuthButtonTitle: String {
+        switch liveEngine.id {
+        case "codex":
+            return tr("Continuer avec ChatGPT", "Continue with ChatGPT")
+        case "claude":
+            return tr("Continuer avec Claude", "Continue with Claude")
+        case "agy":
+            return tr("Continuer avec Google", "Continue with Google")
+        default:
+            return tr("Connexion rapide", "Quick sign-in")
+        }
     }
 
     private var browserAvailable: Bool {
@@ -120,6 +130,24 @@ struct EngineAuthSheet: View {
                 if !liveEngine.supportsOAuth {
                     showApiKeySection = true
                 }
+                if shouldAutoExpandOtherOptions {
+                    showOtherOptions = true
+                }
+            }
+            .onChange(of: viewModel.engineAuthError) { _, newErr in
+                if let newErr, !newErr.isEmpty {
+                    showOtherOptions = true
+                }
+            }
+            .onChange(of: viewModel.engineAuthShowManualFallback) { _, needsManual in
+                if needsManual {
+                    showOtherOptions = true
+                }
+            }
+            .onChange(of: viewModel.isEngineAuthInLiveBrowser) { _, inServerBrowser in
+                if inServerBrowser {
+                    showOtherOptions = true
+                }
             }
             .onDisappear {
                 if !viewModel.isEngineAuthInLiveBrowser {
@@ -135,6 +163,11 @@ struct EngineAuthSheet: View {
         }
         .preferredColorScheme(RuzuAppearanceMode(rawValue: appearanceModeRaw)?.colorScheme)
         .ruzuGlassSheet()
+    }
+
+    private var shouldAutoExpandOtherOptions: Bool {
+        let hasErr = !(viewModel.engineAuthError ?? "").isEmpty
+        return hasErr || viewModel.engineAuthShowManualFallback || viewModel.isEngineAuthInLiveBrowser
     }
 
     // MARK: - Subviews
@@ -199,23 +232,9 @@ struct EngineAuthSheet: View {
 
     private var oauthSection: some View {
         let isStartDisabled = viewModel.isStartingEngineAuth || viewModel.isCompletingEngineAuth || viewModel.isBusyEngine
+        let hasManualSession = activeSession != nil && !(activeSession?.openedInBrowser ?? false)
+
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "person.badge.shield.checkmark.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(RuzuTheme.jade)
-                Text(tr("Se connecter avec \(oauthDisplayName)", "Sign in with \(oauthDisplayName)"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(RuzuTheme.textHi)
-            }
-
-            Text(tr(
-                "Utilise directement ton abonnement existant, sans clé API ni coût supplémentaire au jeton.",
-                "Use your existing subscription directly with no API key or extra per-token markup."
-            ))
-            .font(.caption)
-            .foregroundStyle(RuzuTheme.textMuted)
-
             Button {
                 selectionTrigger += 1
                 Task {
@@ -227,17 +246,23 @@ struct EngineAuthSheet: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    if viewModel.isStartingEngineAuth || viewModel.isCompletingEngineAuth {
+                    if viewModel.isStartingEngineAuth {
                         RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
-                    } else {
-                        Image(systemName: "safari")
+                        Text(tr("Ouverture…", "Opening…"))
                             .font(.subheadline.weight(.semibold))
-                        Text(tr("Ouvrir sur cet iPhone", "Open on this iPhone"))
+                    } else if viewModel.isCompletingEngineAuth {
+                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                        Text(tr("Validation…", "Completing…"))
+                            .font(.subheadline.weight(.semibold))
+                    } else {
+                        Image(systemName: "arrow.up.right.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                        Text(primaryOAuthButtonTitle)
                             .font(.subheadline.weight(.semibold))
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .padding(.vertical, 7)
                 .foregroundStyle(isStartDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
             }
             .buttonStyle(.borderedProminent)
@@ -245,57 +270,77 @@ struct EngineAuthSheet: View {
             .disabled(isStartDisabled)
             .accessibilityIdentifier("ruzu.engineAuth.safariButton")
 
-            if browserAvailable {
-                Button {
-                    selectionTrigger += 1
-                    viewModel.stopLoopbackRelay()
-                    Task {
-                        let resp = await viewModel.startEngineOAuth(engineId: liveEngine.id, openInBrowser: true)
-                        if let resp, resp.ok, resp.openedInBrowser {
-                            onLaunchLiveBrowser()
-                        } else if let resp, resp.ok, resp.status == "completed" {
-                            successTrigger += 1
-                            dismiss()
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "globe")
-                            .font(.subheadline.weight(.medium))
-                        Text(tr("Navigateur sécurisé (VM)", "Secure Browser (VM)"))
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                }
-                .buttonStyle(.bordered)
-                .tint(RuzuTheme.jade)
-                .disabled(isStartDisabled)
-                .accessibilityIdentifier("ruzu.engineAuth.autoBrowserButton")
-            }
+            Text(tr(
+                "Connexion directe depuis ton iPhone · retour automatique dans Ruzu.",
+                "Sign in directly on your iPhone · automatic return to Ruzu."
+            ))
+            .font(.caption)
+            .foregroundStyle(RuzuTheme.textMuted)
 
             if viewModel.isLoopbackRelayActive {
                 HStack(spacing: 8) {
                     RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 3.5)
                     Text(tr(
-                        "Capture automatique active — retour immédiat après connexion.",
-                        "Auto-capture active — you'll return here automatically after sign-in."
+                        "Termine la connexion dans ton navigateur — Ruzu reprend automatiquement.",
+                        "Finish signing in in your browser — Ruzu will resume automatically."
                     ))
                     .font(.caption2)
                     .foregroundStyle(RuzuTheme.jade)
                 }
             }
 
-            if let session = activeSession, !session.openedInBrowser {
+            if browserAvailable || hasManualSession {
                 DisclosureGroup(
-                    tr("Saisie manuelle du lien de retour", "Paste callback URL manually"),
-                    isExpanded: $viewModel.engineAuthShowManualFallback
+                    tr("Autre méthode", "Other options"),
+                    isExpanded: $showOtherOptions
                 ) {
-                    callbackPastePanel(session: session)
-                        .padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if browserAvailable {
+                            Button {
+                                selectionTrigger += 1
+                                viewModel.stopLoopbackRelay()
+                                Task {
+                                    let resp = await viewModel.startEngineOAuth(engineId: liveEngine.id, openInBrowser: true)
+                                    if let resp, resp.ok, resp.openedInBrowser {
+                                        onLaunchLiveBrowser()
+                                    } else if let resp, resp.ok, resp.status == "completed" {
+                                        successTrigger += 1
+                                        dismiss()
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "globe")
+                                        .font(.caption.weight(.medium))
+                                    Text(tr("Passer par le navigateur du serveur", "Use server browser instead"))
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(RuzuTheme.jade)
+                            .disabled(isStartDisabled)
+                            .accessibilityIdentifier("ruzu.engineAuth.autoBrowserButton")
+                        }
+
+                        if let session = activeSession, !session.openedInBrowser {
+                            DisclosureGroup(
+                                tr("Saisie manuelle du lien de retour", "Paste callback URL manually"),
+                                isExpanded: $viewModel.engineAuthShowManualFallback
+                            ) {
+                                callbackPastePanel(session: session)
+                                    .padding(.top, 8)
+                            }
+                            .font(.caption.weight(.medium))
+                            .tint(RuzuTheme.textMuted)
+                        }
+                    }
+                    .padding(.top, 8)
                 }
                 .font(.caption.weight(.medium))
                 .tint(RuzuTheme.textMuted)
+                .accessibilityIdentifier("ruzu.engineAuth.otherOptionsDisclosure")
             }
         }
         .padding(14)
@@ -310,8 +355,8 @@ struct EngineAuthSheet: View {
             Text(
                 session.instructions
                     ?? tr(
-                        "Si la redirection automatique ne s'est pas déclenchée, colle l'URL de retour (http://localhost:1455/…) ci-dessous :",
-                        "If auto-capture did not trigger, paste the callback URL (http://localhost:1455/…) below:"
+                        "Si le retour automatique ne s'est pas déclenché, colle le lien affiché par ton navigateur ci-dessous :",
+                        "If automatic return did not trigger, paste the link shown in your browser below:"
                     )
             )
             .font(.caption)

@@ -1382,21 +1382,8 @@ private fun EngineSignInDialog(
     var callbackInput by remember(engine.id, session?.sessionId) { mutableStateOf("") }
     var apiKeyInput by remember(engine.id) { mutableStateOf("") }
     var showApiKeySection by remember(engine.id) { mutableStateOf(!engine.supportsOAuth) }
-    var manualPasteExpanded by remember(engine.id, session?.sessionId) {
-        mutableStateOf(false)
-    }
-
-    LaunchedEffect(session?.status) {
-        if (session?.status == "failed" && engine.envKeyName != null) {
-            showApiKeySection = true
-        }
-    }
-
-    LaunchedEffect(session?.loopbackRelayActive, session?.loopbackRelayError) {
-        if (session != null && !session.openedInBrowser && (!session.loopbackRelayActive || !session.loopbackRelayError.isNullOrBlank())) {
-            manualPasteExpanded = true
-        }
-    }
+    var otherOptionsExpanded by remember(engine.id, session?.sessionId) { mutableStateOf(false) }
+    var manualPasteExpanded by remember(engine.id, session?.sessionId) { mutableStateOf(false) }
 
     val hasApiKeyOption = engine.envKeyName != null || !engine.supportsOAuth
     val canAutoBrowser = (browserReady && (session?.browserAvailable != false)) || isDemoMode
@@ -1410,6 +1397,31 @@ private fun EngineSignInDialog(
         session.status == "pending"
     val relayActive = waitingManualCallback && session?.loopbackRelayActive == true
     val relayError = session?.loopbackRelayError?.takeIf { it.isNotBlank() }
+
+    LaunchedEffect(session?.status) {
+        if (session?.status == "failed" && engine.envKeyName != null) {
+            showApiKeySection = true
+        }
+    }
+
+    LaunchedEffect(relayError, waitingBrowserAuto, isStartingOAuth, session?.openedInBrowser) {
+        if (relayError != null || waitingBrowserAuto || (isStartingOAuth && session?.openedInBrowser == true)) {
+            otherOptionsExpanded = true
+        }
+    }
+
+    LaunchedEffect(session?.loopbackRelayActive, session?.loopbackRelayError) {
+        if (session != null && !session.openedInBrowser && (!session.loopbackRelayActive || !session.loopbackRelayError.isNullOrBlank())) {
+            manualPasteExpanded = true
+        }
+    }
+
+    val primarySignInLabel = when (engine.id) {
+        "codex" -> tr("Continuer avec ChatGPT", "Continue with ChatGPT")
+        "claude" -> tr("Continuer avec Claude", "Continue with Claude")
+        "agy" -> tr("Continuer avec Google", "Continue with Google")
+        else -> tr("Connexion rapide", "Quick sign-in")
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1472,7 +1484,7 @@ private fun EngineSignInDialog(
                     }
                 }
 
-                // ---- Primary Section: Guided Subscription OAuth ----
+                // ---- Primary Section: Direct 1-Tap Phone Sign-In (Zero Jargon) ----
                 if (engine.supportsOAuth) {
                     Surface(
                         color = DotSurfaceVariant,
@@ -1486,133 +1498,62 @@ private fun EngineSignInDialog(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            val oauthTitle = engine.oauthLabel?.takeIf { it.isNotBlank() } ?: engine.name
-                            Text(
-                                text = tr("Se connecter avec $oauthTitle", "Sign in with $oauthTitle"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RuzuTextHi
-                            )
-                            Text(
-                                text = tr(
-                                    "Utilise ton abonnement existant. Ta session reste chiffrée sur ton serveur privé.",
-                                    "Use your existing subscription. Your session stays encrypted on your private server."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DotTextMuted
-                            )
-
-                            if (canAutoBrowser) {
-                                Button(
-                                    onClick = {
-                                        haptics.confirm()
-                                        onStartOAuth(true)
-                                    },
-                                    enabled = !isStartingOAuth && !isCompletingOAuth && !isSavingCredentials,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = DotEmerald,
-                                        contentColor = RuzuOnInk,
-                                        disabledContainerColor = DotSurface,
-                                        disabledContentColor = DotTextMuted
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (isStartingOAuth && session?.openedInBrowser == true) {
-                                        RuzuInlineSpinner(size = 15.dp)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            tr("Ouverture du navigateur…", "Opening browser…"),
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Rounded.Language,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            tr("Navigateur sécurisé (VM)", "Secure browser (VM)"),
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (waitingBrowserAuto) {
-                                Surface(
-                                    color = RuzuPositiveTint,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.4f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                    ) {
-                                        RuzuInlineSpinner(size = 14.dp, color = DotEmerald)
-                                        Text(
-                                            text = tr(
-                                                "En attente de validation dans le navigateur…",
-                                                "Waiting for browser sign-in completion…"
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = RuzuTextHi,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(
-                                            onClick = onReopenLiveBrowser,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                tr("Rouvrir", "Reopen"),
-                                                color = DotEmerald,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            OutlinedButton(
+                            // Primary GREEN CTA: direct phone sign-in with automatic return to Ruzu
+                            Button(
                                 onClick = {
-                                    haptics.tap()
+                                    haptics.confirm()
                                     onStartOAuth(false)
                                 },
                                 enabled = !isStartingOAuth && !isCompletingOAuth && !isSavingCredentials,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
-                                border = BorderStroke(1.dp, DotBorder),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DotEmerald,
+                                    contentColor = RuzuOnInk,
+                                    disabledContainerColor = DotSurface,
+                                    disabledContentColor = DotTextMuted
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (isStartingOAuth && session?.openedInBrowser != true) {
                                     RuzuInlineSpinner(size = 15.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(tr("Préparation du relais…", "Preparing relay…"))
+                                    Text(
+                                        tr("Ouverture…", "Opening…"),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 } else if (isCompletingOAuth) {
                                     RuzuInlineSpinner(size = 15.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(tr("Activation en cours…", "Activating…"), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        tr("Activation…", "Activating…"),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 } else {
                                     Icon(
                                         Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        tr("Ouvrir sur mon téléphone", "Open on my phone"),
-                                        fontWeight = FontWeight.Medium
+                                        text = primarySignInLabel,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            // Calm live-relay status card when phone loopback relay is actively listening
+                            Text(
+                                text = tr(
+                                    "Connexion directe depuis ton téléphone · retour automatique dans Ruzu.",
+                                    "Sign in directly on your phone · automatic return to Ruzu."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DotTextMuted
+                            )
+
+                            // Calm waiting strip while user completes sign-in in phone browser
                             if (relayActive) {
                                 Surface(
                                     color = RuzuPositiveTint,
@@ -1628,8 +1569,8 @@ private fun EngineSignInDialog(
                                         RuzuInlineSpinner(size = 14.dp, color = DotEmerald)
                                         Text(
                                             text = tr(
-                                                "Relais local actif — termine la connexion dans le navigateur, Ruzu reprendra automatiquement.",
-                                                "Local relay active — finish sign-in in your browser and Ruzu will resume automatically."
+                                                "Termine la connexion dans ton navigateur — Ruzu reprend automatiquement.",
+                                                "Finish signing in in your browser — Ruzu will resume automatically."
                                             ),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = RuzuTextHi,
@@ -1677,6 +1618,119 @@ private fun EngineSignInDialog(
                                             color = RuzuTextHi,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+                                }
+                            }
+
+                            // Discreet collapsed-by-default "Autre méthode" accordion for server browser fallback
+                            if (canAutoBrowser) {
+                                HorizontalDivider(color = DotBorder)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics.tick()
+                                            otherOptionsExpanded = !otherOptionsExpanded
+                                        }
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("Autre méthode", "Other options"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = DotTextMuted,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        if (otherOptionsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = DotTextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = otherOptionsExpanded,
+                                    enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) +
+                                        fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                                    exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) +
+                                        fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                haptics.tap()
+                                                onStartOAuth(true)
+                                            },
+                                            enabled = !isStartingOAuth && !isCompletingOAuth && !isSavingCredentials,
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                                            border = BorderStroke(1.dp, DotBorder),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            if (isStartingOAuth && session?.openedInBrowser == true) {
+                                                RuzuInlineSpinner(size = 15.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    tr("Ouverture…", "Opening…"),
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.Language,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    tr("Passer par le navigateur du serveur", "Use server browser instead"),
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        if (waitingBrowserAuto) {
+                                            Surface(
+                                                color = RuzuPositiveTint,
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.4f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                                ) {
+                                                    RuzuInlineSpinner(size = 14.dp, color = DotEmerald)
+                                                    Text(
+                                                        text = tr(
+                                                            "Termine la connexion dans le navigateur — Ruzu reprend automatiquement.",
+                                                            "Finish signing in in the browser — Ruzu will resume automatically."
+                                                        ),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RuzuTextHi,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    TextButton(
+                                                        onClick = onReopenLiveBrowser,
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            tr("Rouvrir", "Reopen"),
+                                                            color = DotEmerald,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
