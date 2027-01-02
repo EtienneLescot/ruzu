@@ -88,15 +88,19 @@ android {
             isReturnDefaultValues = true
             all {
                 it.maxHeapSize = "2048m"
+                val captureVisuals = project.findProperty("ruzuVisualCapture")?.toString() == "true"
                 it.systemProperty(
                     "ruzu.visual.capture",
-                    project.findProperty("ruzuVisualCapture")?.toString() ?: "false"
+                    if (captureVisuals) "true" else "false"
                 )
                 it.systemProperty(
                     "ruzu.visual.outputDir",
                     project.findProperty("ruzuVisualOutputDir")?.toString()
                         ?: layout.buildDirectory.dir("outputs/ruzu-visual-snapshots").get().asFile.absolutePath
                 )
+                if (!captureVisuals) {
+                    it.exclude("**/VisualSnapshotTest*.class")
+                }
             }
         }
     }

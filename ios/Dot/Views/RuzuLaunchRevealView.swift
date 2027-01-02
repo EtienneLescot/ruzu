@@ -15,7 +15,7 @@ struct RuzuLaunchRevealView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var startDate: Date?
+    @State private var startDate: Date? = nil
     @State private var isSkipping = false
     @State private var skipOpacity: Double = 1.0
     @State private var didComplete = false

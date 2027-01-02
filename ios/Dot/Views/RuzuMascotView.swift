@@ -848,92 +848,143 @@ struct RuzuKawaiiAccentsLayer: View, Animatable {
         }
     }
 
+    private struct StarMetrics {
+        let radius: CGFloat
+        let color: Color
+        let x: CGFloat
+        let y: CGFloat
+        let rotationDeg: Double
+        let scale: CGFloat
+        let alpha: Double
+    }
+
+    private var clampedProgress: Double {
+        min(max(Double(progress), 0.0), 1.0)
+    }
+
+    private var easeOutProgress: Double {
+        let inv = 1.0 - clampedProgress
+        return 1.0 - inv * inv * inv
+    }
+
+    private var effectiveAlpha: Double {
+        let p = clampedProgress
+        let fade = p < 0.55 ? 1.0 : max(0.0, 1.0 - (p - 0.55) / 0.45)
+        return burstOpacity * fade
+    }
+
+    private func starScale(base: Double, gain: Double, speed: Double, taper: Double, p: Double) -> CGFloat {
+        let ramp = min(1.0, p * speed)
+        let decay = 1.0 - taper * p
+        return CGFloat(base + gain * ramp * decay)
+    }
+
+    private var leftStar: StarMetrics {
+        let p = clampedProgress
+        let e = easeOutProgress
+        return StarMetrics(
+            radius: max(5.5, size * 0.13),
+            color: RuzuTheme.jade,
+            x: -size * CGFloat(0.42 + 0.26 * e),
+            y: -size * CGFloat(0.32 + 0.22 * e),
+            rotationDeg: 52.0 * p,
+            scale: starScale(base: 0.45, gain: 0.65, speed: 3.0, taper: 0.18, p: p),
+            alpha: effectiveAlpha
+        )
+    }
+
+    private var topRightStar: StarMetrics {
+        let p = clampedProgress
+        let e = easeOutProgress
+        return StarMetrics(
+            radius: max(5.0, size * 0.115),
+            color: RuzuTheme.accent,
+            x: size * CGFloat(0.42 + 0.24 * e),
+            y: -size * CGFloat(0.34 + 0.20 * e),
+            rotationDeg: -48.0 * p,
+            scale: starScale(base: 0.40, gain: 0.68, speed: 2.8, taper: 0.16, p: p),
+            alpha: effectiveAlpha
+        )
+    }
+
+    private var sideRightStar: StarMetrics {
+        let p = clampedProgress
+        let e = easeOutProgress
+        return StarMetrics(
+            radius: max(4.2, size * 0.09),
+            color: RuzuTheme.jade,
+            x: size * CGFloat(0.50 + 0.16 * e),
+            y: size * CGFloat(0.02 + 0.06 * e),
+            rotationDeg: 38.0 * p,
+            scale: starScale(base: 0.38, gain: 0.66, speed: 2.6, taper: 0.18, p: p),
+            alpha: effectiveAlpha * 0.92
+        )
+    }
+
     var body: some View {
-        let p = min(max(progress, 0), 1)
-        let easeOut = 1.0 - pow(1.0 - Double(p), 3.0)
-        let fade = Double(p) < 0.55 ? 1.0 : max(0.0, 1.0 - (Double(p) - 0.55) / 0.45)
-        let effectiveAlpha = burstOpacity * fade
-
+        let alpha = effectiveAlpha
         Group {
-            if effectiveAlpha > 0.005 {
+            if alpha > 0.005 {
                 ZStack {
-                    // 3 crisp 4-point kawaii stars (✦) popping outward around the peaked roof
-                    kawaiiStar(
-                        radius: max(5.5, size * 0.13),
-                        color: RuzuTheme.jade,
-                        x: -size * CGFloat(0.42 + 0.26 * easeOut),
-                        y: -size * CGFloat(0.32 + 0.22 * easeOut),
-                        rotationDeg: 52.0 * Double(p),
-                        scale: CGFloat(0.45 + 0.65 * min(1.0, Double(p) * 3.0) * (1.0 - 0.18 * Double(p))),
-                        alpha: effectiveAlpha
-                    )
-                    kawaiiStar(
-                        radius: max(5.0, size * 0.115),
-                        color: RuzuTheme.accent,
-                        x: size * CGFloat(0.42 + 0.24 * easeOut),
-                        y: -size * CGFloat(0.34 + 0.20 * easeOut),
-                        rotationDeg: -48.0 * Double(p),
-                        scale: CGFloat(0.40 + 0.68 * min(1.0, Double(p) * 2.8) * (1.0 - 0.16 * Double(p))),
-                        alpha: effectiveAlpha
-                    )
-                    kawaiiStar(
-                        radius: max(4.2, size * 0.09),
-                        color: RuzuTheme.jade,
-                        x: size * CGFloat(0.50 + 0.16 * easeOut),
-                        y: size * CGFloat(0.02 + 0.06 * easeOut),
-                        rotationDeg: 38.0 * Double(p),
-                        scale: CGFloat(0.38 + 0.66 * min(1.0, Double(p) * 2.6) * (1.0 - 0.18 * Double(p))),
-                        alpha: effectiveAlpha * 0.92
-                    )
-
-                    // 3 subtle radiating comic joy burst ticks cleanly above the peaked roof
-                    Canvas { ctx, canvasSize in
-                        let cx = canvasSize.width * 0.5
-                        let cy = canvasSize.height * 0.5
-                        let innerR = size * CGFloat(0.54 + 0.07 * easeOut)
-                        let outerR = size * CGFloat(0.67 + 0.09 * easeOut)
-                        let lw = max(1.8, size * 0.036)
-                        let anglesDeg: [(Double, Color)] = [
-                            (-118, RuzuTheme.accent),
-                            (-90, RuzuTheme.jade),
-                            (-62, RuzuTheme.accent)
-                        ]
-                        for (deg, color) in anglesDeg {
-                            let rad = deg * .pi / 180.0
-                            let p0 = CGPoint(x: cx + CGFloat(cos(rad)) * innerR, y: cy + CGFloat(sin(rad)) * innerR)
-                            let p1 = CGPoint(x: cx + CGFloat(cos(rad)) * outerR, y: cy + CGFloat(sin(rad)) * outerR)
-                            var tick = Path()
-                            tick.move(to: p0)
-                            tick.addLine(to: p1)
-                            ctx.stroke(
-                                tick,
-                                with: .color(color.opacity(effectiveAlpha * 0.85)),
-                                style: StrokeStyle(lineWidth: lw, lineCap: .round)
-                            )
-                        }
-                    }
-                    .frame(width: size * 1.65, height: size * 1.65)
+                    kawaiiStar(leftStar)
+                    kawaiiStar(topRightStar)
+                    kawaiiStar(sideRightStar)
+                    roofTicksCanvas(easeOut: easeOutProgress, alpha: alpha)
                 }
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func kawaiiStar(
-        radius: CGFloat,
-        color: Color,
-        x: CGFloat,
-        y: CGFloat,
-        rotationDeg: Double,
-        scale: CGFloat,
+    private func kawaiiStar(_ spec: StarMetrics) -> some View {
+        let diameter = spec.radius * 2.0
+        return RuzuFourPointStarShape()
+            .fill(spec.color.opacity(spec.alpha))
+            .frame(width: diameter, height: diameter)
+            .scaleEffect(spec.scale)
+            .rotationEffect(.degrees(spec.rotationDeg))
+            .offset(x: spec.x, y: spec.y)
+    }
+
+    private func roofTicksCanvas(easeOut: Double, alpha: Double) -> some View {
+        let canvasSide = size * 1.65
+        return Canvas { ctx, canvasSize in
+            drawRoofTicks(in: &ctx, canvasSize: canvasSize, easeOut: easeOut, alpha: alpha)
+        }
+        .frame(width: canvasSide, height: canvasSide)
+    }
+
+    private func drawRoofTicks(
+        in ctx: inout GraphicsContext,
+        canvasSize: CGSize,
+        easeOut: Double,
         alpha: Double
-    ) -> some View {
-        RuzuFourPointStarShape()
-            .fill(color.opacity(alpha))
-            .frame(width: radius * 2, height: radius * 2)
-            .scaleEffect(scale)
-            .rotationEffect(.degrees(rotationDeg))
-            .offset(x: x, y: y)
+    ) {
+        let cx = canvasSize.width * 0.5
+        let cy = canvasSize.height * 0.5
+        let innerR = size * CGFloat(0.54 + 0.07 * easeOut)
+        let outerR = size * CGFloat(0.67 + 0.09 * easeOut)
+        let lw = max(1.8, size * 0.036)
+        let tickAlpha = alpha * 0.85
+        let strokeStyle = StrokeStyle(lineWidth: lw, lineCap: .round)
+
+        let ticks: [(Double, Color)] = [
+            (-118.0, RuzuTheme.accent),
+            (-90.0, RuzuTheme.jade),
+            (-62.0, RuzuTheme.accent)
+        ]
+
+        for (deg, color) in ticks {
+            let rad = deg * Double.pi / 180.0
+            let cosVal = CGFloat(cos(rad))
+            let sinVal = CGFloat(sin(rad))
+            let p0 = CGPoint(x: cx + cosVal * innerR, y: cy + sinVal * innerR)
+            let p1 = CGPoint(x: cx + cosVal * outerR, y: cy + sinVal * outerR)
+            var tick = Path()
+            tick.move(to: p0)
+            tick.addLine(to: p1)
+            ctx.stroke(tick, with: .color(color.opacity(tickAlpha)), style: strokeStyle)
+        }
     }
 }
 
