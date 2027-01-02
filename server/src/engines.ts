@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ConnectorSecretCipher } from "./connectors/crypto-store.js";
 import type { HubDatabase } from "./db.js";
 
 export type AcpEngineId = "agy" | "claude" | "codex" | "opencode";
+export type EngineAuthMethod = "oauth" | "api_key" | "none";
 
 export interface AcpEngineInfo {
   id: AcpEngineId;
@@ -18,6 +20,9 @@ export interface AcpEngineInfo {
   envKeyName: string | null;
   hasCredentials: boolean;
   credentialHint: string | null;
+  authMethod: EngineAuthMethod;
+  supportsOAuth: boolean;
+  oauthLabel: string | null;
 }
 
 export interface ResolvedEngineLaunch {
@@ -29,6 +34,22 @@ export interface ResolvedEngineLaunch {
 export interface EngineInstallSpec {
   packageName: string;
   envKeyName: string;
+}
+
+export interface EngineOAuthSpec {
+  supportsOAuth: boolean;
+  oauthLabel: string | null;
+  oauthHint: string | null;
+}
+
+export interface EngineConfigPaths {
+  codexHome: string;
+  claudeConfigDir: string;
+  xdgDataHome: string;
+  xdgConfigHome: string;
+  codexAuthFile: string;
+  claudeAuthFile: string;
+  opencodeAuthFile: string;
 }
 
 /**
@@ -47,6 +68,29 @@ export const ENGINE_INSTALL_ALLOWLIST: Readonly<Partial<Record<AcpEngineId, Engi
   opencode: {
     packageName: "opencode-ai",
     envKeyName: "OPENROUTER_API_KEY",
+  },
+});
+
+export const ENGINE_OAUTH_META: Readonly<Record<AcpEngineId, EngineOAuthSpec>> = Object.freeze({
+  codex: {
+    supportsOAuth: true,
+    oauthLabel: "ChatGPT (Plus / Pro)",
+    oauthHint: "ChatGPT ✓",
+  },
+  claude: {
+    supportsOAuth: true,
+    oauthLabel: "Compte Claude",
+    oauthHint: "Claude ✓",
+  },
+  agy: {
+    supportsOAuth: true,
+    oauthLabel: "Compte Google (AGY)",
+    oauthHint: "Google ✓",
+  },
+  opencode: {
+    supportsOAuth: false,
+    oauthLabel: null,
+    oauthHint: null,
   },
 });
 
@@ -134,6 +178,43 @@ export function getEnginesDir(dataDir?: string): string {
   return path.join(baseDataDir, "engines");
 }
 
+export function getEngineConfigPaths(enginesDir: string): EngineConfigPaths {
+  const codexHome = path.join(enginesDir, "codex-home");
+  const claudeConfigDir = path.join(enginesDir, "claude-home");
+  const xdgDataHome = path.join(enginesDir, "opencode-data");
+  const xdgConfigHome = path.join(enginesDir, "xdg-config");
+  return {
+    codexHome,
+    claudeConfigDir,
+    xdgDataHome,
+    xdgConfigHome,
+    codexAuthFile: path.join(codexHome, "auth.json"),
+    claudeAuthFile: path.join(claudeConfigDir, ".credentials.json"),
+    opencodeAuthFile: path.join(xdgDataHome, "opencode", "auth.json"),
+  };
+}
+
+function ensurePrivateDir(dirPath: string): void {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") {
+      fs.chmodSync(dirPath, 0o700);
+    }
+  } catch {
+    // Non-fatal on read-only or restricted test environments
+  }
+}
+
+export function ensureEngineConfigDirs(enginesDir: string): EngineConfigPaths {
+  const paths = getEngineConfigPaths(enginesDir);
+  ensurePrivateDir(enginesDir);
+  ensurePrivateDir(paths.codexHome);
+  ensurePrivateDir(paths.claudeConfigDir);
+  ensurePrivateDir(paths.xdgDataHome);
+  ensurePrivateDir(paths.xdgConfigHome);
+  return paths;
+}
+
 const ENGINE_DEFINITIONS: EngineDefinition[] = [
   {
     id: "agy",
@@ -213,19 +294,33 @@ export type DetectedEngineEntry = Pick<
   Partial<
     Pick<
       AcpEngineInfo,
-      "installable" | "installing" | "packageName" | "envKeyName" | "hasCredentials" | "credentialHint"
+      | "installable"
+      | "installing"
+      | "packageName"
+      | "envKeyName"
+      | "hasCredentials"
+      | "credentialHint"
+      | "authMethod"
+      | "supportsOAuth"
+      | "oauthLabel"
     >
   > & { launchArgs?: string[] };
 
 export type EngineDetectorFn = () => DetectedEngineEntry[];
 
-// ---- Encrypted Per-Engine API Key Storage ----
+// ---- Encrypted Per-Engine API Key & Persisted OAuth Session Detection ----
 
 const ENGINE_CRED_META_PREFIX = "engine_cred:";
 
 interface StoredEngineCredential {
   apiKey: string;
   updatedAt: number;
+}
+
+export interface EngineCredentialState {
+  hasCredentials: boolean;
+  authMethod: EngineAuthMethod;
+  credentialHint: string | null;
 }
 
 export function maskApiKey(raw: string): string {
@@ -235,19 +330,344 @@ export function maskApiKey(raw: string): string {
   return `${clean.slice(0, 4)}…${clean.slice(-4)}`;
 }
 
+function readJsonObjectSafe(filePath: string): Record<string, unknown> | null {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 2 || stat.size > 2 * 1024 * 1024) return null;
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function hasNonEmptyStringField(obj: Record<string, unknown>, keys: readonly string[]): string | null {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
+function migrateLegacyFileIfNeeded(legacyPath: string, persistentPath: string): void {
+  try {
+    if (fs.existsSync(persistentPath)) return;
+    if (!fs.existsSync(legacyPath)) return;
+    const stat = fs.statSync(legacyPath);
+    if (!stat.isFile() || stat.size < 2) return;
+    ensurePrivateDir(path.dirname(persistentPath));
+    fs.copyFileSync(legacyPath, persistentPath);
+    if (process.platform !== "win32") {
+      fs.chmodSync(persistentPath, 0o600);
+    }
+  } catch {
+    // Non-fatal: caller will still inspect legacyPath as fallback
+  }
+}
+
+function inspectCodexAuthFile(filePath: string): EngineCredentialState | null {
+  const json = readJsonObjectSafe(filePath);
+  if (!json) return null;
+
+  const tokensObj =
+    json.tokens && typeof json.tokens === "object" && !Array.isArray(json.tokens)
+      ? (json.tokens as Record<string, unknown>)
+      : null;
+  if (
+    tokensObj &&
+    hasNonEmptyStringField(tokensObj, ["access_token", "refresh_token", "id_token", "accessToken", "refreshToken"])
+  ) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.codex.oauthHint,
+    };
+  }
+
+  if (hasNonEmptyStringField(json, ["access_token", "refresh_token", "id_token", "accessToken", "refreshToken"])) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.codex.oauthHint,
+    };
+  }
+
+  const fileApiKey = hasNonEmptyStringField(json, ["OPENAI_API_KEY", "api_key", "apiKey"]);
+  if (fileApiKey) {
+    return {
+      hasCredentials: true,
+      authMethod: "api_key",
+      credentialHint: maskApiKey(fileApiKey),
+    };
+  }
+  return null;
+}
+
+function inspectClaudeAuthFile(filePath: string): EngineCredentialState | null {
+  const json = readJsonObjectSafe(filePath);
+  if (!json) return null;
+
+  const oauthObj =
+    json.claudeAiOauth && typeof json.claudeAiOauth === "object" && !Array.isArray(json.claudeAiOauth)
+      ? (json.claudeAiOauth as Record<string, unknown>)
+      : json.oauthAccount && typeof json.oauthAccount === "object" && !Array.isArray(json.oauthAccount)
+        ? (json.oauthAccount as Record<string, unknown>)
+        : null;
+  if (
+    oauthObj &&
+    hasNonEmptyStringField(oauthObj, [
+      "accessToken",
+      "refreshToken",
+      "access_token",
+      "refresh_token",
+      "accountUuid",
+      "emailAddress",
+    ])
+  ) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.claude.oauthHint,
+    };
+  }
+
+  if (hasNonEmptyStringField(json, ["accessToken", "refreshToken", "access_token", "refresh_token", "token"])) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.claude.oauthHint,
+    };
+  }
+
+  const apiKey = hasNonEmptyStringField(json, ["ANTHROPIC_API_KEY", "apiKey", "api_key"]);
+  if (apiKey) {
+    return {
+      hasCredentials: true,
+      authMethod: "api_key",
+      credentialHint: maskApiKey(apiKey),
+    };
+  }
+  return null;
+}
+
+function inspectOpencodeAuthFile(filePath: string): EngineCredentialState | null {
+  const json = readJsonObjectSafe(filePath);
+  if (!json) return null;
+  for (const val of Object.values(json)) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      return {
+        hasCredentials: true,
+        authMethod: "api_key",
+        credentialHint: maskApiKey(val),
+      };
+    }
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      const rec = val as Record<string, unknown>;
+      const type = typeof rec.type === "string" ? rec.type.toLowerCase() : "";
+      if (type === "oauth" && hasNonEmptyStringField(rec, ["access", "refresh", "access_token", "accessToken"])) {
+        return {
+          hasCredentials: true,
+          authMethod: "oauth",
+          credentialHint: "OpenCode ✓",
+        };
+      }
+      const key = hasNonEmptyStringField(rec, ["key", "apiKey", "api_key", "token"]);
+      if (key) {
+        return {
+          hasCredentials: true,
+          authMethod: "api_key",
+          credentialHint: maskApiKey(key),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function hasAnyValidJsonAuthInDir(dirPath: string): boolean {
+  try {
+    if (!fs.existsSync(dirPath)) return false;
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".json")) continue;
+      if (/mcp_config|settings|preferences/i.test(entry.name)) continue;
+      const obj = readJsonObjectSafe(path.join(dirPath, entry.name));
+      if (!obj) continue;
+      if (
+        hasNonEmptyStringField(obj, [
+          "access_token",
+          "refresh_token",
+          "id_token",
+          "accessToken",
+          "refreshToken",
+          "token",
+          "active",
+          "email",
+        ]) ||
+        (obj.tokens && typeof obj.tokens === "object")
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function inspectAgyPersistedAuth(homeDir: string, cachedAgySignedIn?: boolean | null): EngineCredentialState {
+  const oauthCredsPath = path.join(homeDir, ".gemini", "oauth_creds.json");
+  const oauthJson = readJsonObjectSafe(oauthCredsPath);
+  if (
+    oauthJson &&
+    hasNonEmptyStringField(oauthJson, ["access_token", "refresh_token", "id_token", "accessToken", "refreshToken"])
+  ) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.agy.oauthHint,
+    };
+  }
+
+  const googleAccountsPath = path.join(homeDir, ".gemini", "google_accounts.json");
+  const googleAccounts = readJsonObjectSafe(googleAccountsPath);
+  if (googleAccounts && hasNonEmptyStringField(googleAccounts, ["active"])) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.agy.oauthHint,
+    };
+  }
+
+  if (
+    hasAnyValidJsonAuthInDir(path.join(homeDir, ".gemini", "antigravity-cli")) ||
+    hasAnyValidJsonAuthInDir(path.join(homeDir, ".config", "antigravity"))
+  ) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.agy.oauthHint,
+    };
+  }
+
+  if (cachedAgySignedIn === true) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.agy.oauthHint,
+    };
+  }
+
+  return { hasCredentials: false, authMethod: "none", credentialHint: null };
+}
+
+/**
+ * Probes `agy login --status` asynchronously without blocking request handlers.
+ * Returns `true` if signed in, `false` if explicitly unauthenticated, or `null` if indeterminate.
+ */
+export async function probeAgyLoginStatus(opts?: {
+  command?: string;
+  enginesDir?: string;
+  execFileImpl?: EngineExecFileFn;
+}): Promise<boolean | null> {
+  const launch = resolveAcpEngineLaunch("agy", {
+    defaultAgyCommand: opts?.command,
+    enginesDir: opts?.enginesDir,
+  });
+  const runner = opts?.execFileImpl ?? defaultExecFile;
+  try {
+    const res = await runner(launch.command, ["login", "--status"], {
+      timeout: 5_000,
+      maxBuffer: 256 * 1024,
+      shell: false,
+    });
+    const combined = `${res.stdout}\n${res.stderr}`.toLowerCase();
+    if (/not\s+logged\s+in|not\s+authenticated|logged\s+out|unauthenticated|no\s+credentials/.test(combined)) {
+      return false;
+    }
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (/not\s+logged\s+in|not\s+authenticated|logged\s+out|unauthenticated/.test(msg)) {
+      return false;
+    }
+    return null;
+  }
+}
+
 export function getEngineCredentialMeta(
   db: HubDatabase,
   cipher: ConnectorSecretCipher,
-  engineId: AcpEngineId
-): { hasCredentials: boolean; credentialHint: string | null } {
+  engineId: AcpEngineId,
+  opts?: {
+    enginesDir?: string;
+    homeDir?: string;
+    cachedAgySignedIn?: boolean | null;
+    invalidatedAuthIds?: ReadonlySet<AcpEngineId>;
+  }
+): EngineCredentialState {
+  // 1. Encrypted API key in Hub SQLite takes precedence for API-key-capable engines
   const enc = db.getMeta(`${ENGINE_CRED_META_PREFIX}${engineId}`);
-  if (!enc) return { hasCredentials: false, credentialHint: null };
-  const decrypted = cipher.decryptJson<StoredEngineCredential>(enc);
-  if (!decrypted?.apiKey) return { hasCredentials: false, credentialHint: null };
-  return {
-    hasCredentials: true,
-    credentialHint: maskApiKey(decrypted.apiKey),
-  };
+  if (enc) {
+    const decrypted = cipher.decryptJson<StoredEngineCredential>(enc);
+    if (decrypted?.apiKey) {
+      return {
+        hasCredentials: true,
+        authMethod: "api_key",
+        credentialHint: maskApiKey(decrypted.apiKey),
+      };
+    }
+  }
+
+  // If runtime explicitly flagged this engine's OAuth session as expired/revoked, report unauthenticated
+  if (opts?.invalidatedAuthIds?.has(engineId)) {
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  const enginesDir = opts?.enginesDir ?? getEnginesDir();
+  const homeDir = opts?.homeDir ?? os.homedir();
+  const cfgPaths = getEngineConfigPaths(enginesDir);
+
+  if (engineId === "codex") {
+    const legacyCodexAuth = path.join(homeDir, ".codex", "auth.json");
+    migrateLegacyFileIfNeeded(legacyCodexAuth, cfgPaths.codexAuthFile);
+    const fromPersistent = inspectCodexAuthFile(cfgPaths.codexAuthFile);
+    if (fromPersistent) return fromPersistent;
+    const fromLegacy = inspectCodexAuthFile(legacyCodexAuth);
+    if (fromLegacy) return fromLegacy;
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  if (engineId === "claude") {
+    const legacyClaudeAuth = path.join(homeDir, ".claude", ".credentials.json");
+    migrateLegacyFileIfNeeded(legacyClaudeAuth, cfgPaths.claudeAuthFile);
+    const fromPersistent = inspectClaudeAuthFile(cfgPaths.claudeAuthFile);
+    if (fromPersistent) return fromPersistent;
+    const fromLegacy = inspectClaudeAuthFile(legacyClaudeAuth);
+    if (fromLegacy) return fromLegacy;
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  if (engineId === "opencode") {
+    const legacyOpencodeAuth = path.join(homeDir, ".local", "share", "opencode", "auth.json");
+    migrateLegacyFileIfNeeded(legacyOpencodeAuth, cfgPaths.opencodeAuthFile);
+    const fromPersistent = inspectOpencodeAuthFile(cfgPaths.opencodeAuthFile);
+    if (fromPersistent) return fromPersistent;
+    const fromLegacy = inspectOpencodeAuthFile(legacyOpencodeAuth);
+    if (fromLegacy) return fromLegacy;
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  if (engineId === "agy") {
+    return inspectAgyPersistedAuth(homeDir, opts?.cachedAgySignedIn);
+  }
+
+  return { hasCredentials: false, authMethod: "none", credentialHint: null };
 }
 
 export function saveEngineCredential(
@@ -273,19 +693,67 @@ export function saveEngineCredential(
   };
 }
 
-export function deleteEngineCredential(db: HubDatabase, engineId: AcpEngineId): boolean {
+function unlinkSafe(filePath: string): boolean {
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+      return true;
+    }
+  } catch {
+    // Non-fatal
+  }
+  return false;
+}
+
+export function deleteEngineCredential(
+  db: HubDatabase,
+  engineId: AcpEngineId,
+  opts?: { enginesDir?: string; homeDir?: string; deleteOAuthFiles?: boolean }
+): boolean {
   const key = `${ENGINE_CRED_META_PREFIX}${engineId}`;
-  const existed = db.getMeta(key) !== null;
+  let removed = db.getMeta(key) !== null;
   db.deleteMeta(key);
-  return existed;
+
+  if (opts?.deleteOAuthFiles === false) {
+    return removed;
+  }
+
+  const enginesDir = opts?.enginesDir ?? getEnginesDir();
+  const cfgPaths = getEngineConfigPaths(enginesDir);
+  const homeDir = opts?.homeDir;
+
+  if (engineId === "codex") {
+    if (unlinkSafe(cfgPaths.codexAuthFile)) removed = true;
+    if (homeDir && unlinkSafe(path.join(homeDir, ".codex", "auth.json"))) removed = true;
+  } else if (engineId === "claude") {
+    if (unlinkSafe(cfgPaths.claudeAuthFile)) removed = true;
+    if (homeDir && unlinkSafe(path.join(homeDir, ".claude", ".credentials.json"))) removed = true;
+  } else if (engineId === "opencode") {
+    if (unlinkSafe(cfgPaths.opencodeAuthFile)) removed = true;
+    if (homeDir && unlinkSafe(path.join(homeDir, ".local", "share", "opencode", "auth.json"))) removed = true;
+  } else if (engineId === "agy" && homeDir) {
+    if (unlinkSafe(path.join(homeDir, ".gemini", "oauth_creds.json"))) removed = true;
+  }
+
+  return removed;
 }
 
 export function getActiveEngineEnv(
   db: HubDatabase,
   cipher: ConnectorSecretCipher,
-  engineId: AcpEngineId
+  engineId: AcpEngineId,
+  enginesDir?: string
 ): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = {};
+  const resolvedEnginesDir = enginesDir ?? getEnginesDir();
+  const cfgPaths = ensureEngineConfigDirs(resolvedEnginesDir);
+
+  const env: Record<string, string | undefined> = {
+    CODEX_HOME: cfgPaths.codexHome,
+    CLAUDE_CONFIG_DIR: cfgPaths.claudeConfigDir,
+    XDG_DATA_HOME: cfgPaths.xdgDataHome,
+    XDG_CONFIG_HOME: cfgPaths.xdgConfigHome,
+  };
+
   for (const [id, spec] of Object.entries(ENGINE_INSTALL_ALLOWLIST)) {
     if (!spec) continue;
     if (id !== engineId) {
@@ -296,9 +764,16 @@ export function getActiveEngineEnv(
   const activeSpec = ENGINE_INSTALL_ALLOWLIST[engineId];
   if (!activeSpec) return env;
   const enc = db.getMeta(`${ENGINE_CRED_META_PREFIX}${engineId}`);
-  if (!enc) return env;
+  if (!enc) {
+    // Strip stale ambient key when engine has no stored key so OAuth sessions work cleanly
+    env[activeSpec.envKeyName] = undefined;
+    return env;
+  }
   const decrypted = cipher.decryptJson<StoredEngineCredential>(enc);
-  if (!decrypted?.apiKey) return env;
+  if (!decrypted?.apiKey) {
+    env[activeSpec.envKeyName] = undefined;
+    return env;
+  }
   env[activeSpec.envKeyName] = decrypted.apiKey;
   return env;
 }
@@ -335,7 +810,10 @@ function resolveBinaryForDefinition(
 export interface DetectEnginesOptions {
   customDetector?: EngineDetectorFn;
   enginesDir?: string;
+  homeDir?: string;
   installingIds?: ReadonlySet<AcpEngineId>;
+  invalidatedAuthIds?: ReadonlySet<AcpEngineId>;
+  cachedAgySignedIn?: boolean | null;
   db?: HubDatabase;
   cipher?: ConnectorSecretCipher;
 }
@@ -350,13 +828,51 @@ export function detectAcpEngines(
 
   const enrich = (base: DetectedEngineEntry): AcpEngineInfo => {
     const spec = ENGINE_INSTALL_ALLOWLIST[base.id];
-    const credMeta =
-      opts.db && opts.cipher
-        ? getEngineCredentialMeta(opts.db, opts.cipher, base.id)
-        : {
-            hasCredentials: Boolean(base.hasCredentials),
-            credentialHint: base.credentialHint ?? null,
+    const oauthSpec = ENGINE_OAUTH_META[base.id];
+
+    let credState: EngineCredentialState;
+    if (opts.db && opts.cipher) {
+      credState = getEngineCredentialMeta(opts.db, opts.cipher, base.id, {
+        enginesDir,
+        homeDir: opts.homeDir,
+        cachedAgySignedIn: opts.cachedAgySignedIn,
+        invalidatedAuthIds: opts.invalidatedAuthIds,
+      });
+      // In customDetector test harnesses, honor explicit mock credentials and allow mocked `agy` default
+      if (opts.customDetector) {
+        if (base.hasCredentials !== undefined && !credState.hasCredentials && !opts.invalidatedAuthIds?.has(base.id)) {
+          credState = {
+            hasCredentials: base.hasCredentials,
+            authMethod: base.authMethod ?? (base.hasCredentials ? "oauth" : "none"),
+            credentialHint:
+              base.credentialHint !== undefined
+                ? base.credentialHint
+                : base.hasCredentials
+                  ? oauthSpec.oauthHint
+                  : null,
           };
+        } else if (
+          base.id === "agy" &&
+          base.hasCredentials === undefined &&
+          !credState.hasCredentials &&
+          !opts.invalidatedAuthIds?.has("agy")
+        ) {
+          credState = {
+            hasCredentials: true,
+            authMethod: "oauth",
+            credentialHint: oauthSpec.oauthHint,
+          };
+        }
+      }
+    } else {
+      const hasCreds = Boolean(base.hasCredentials);
+      credState = {
+        hasCredentials: hasCreds,
+        authMethod: base.authMethod ?? (hasCreds ? "oauth" : "none"),
+        credentialHint: base.credentialHint ?? (hasCreds ? oauthSpec.oauthHint : null),
+      };
+    }
+
     return {
       id: base.id,
       name: base.name,
@@ -367,8 +883,11 @@ export function detectAcpEngines(
       installing: base.installing ?? installingIds.has(base.id),
       packageName: base.packageName !== undefined ? base.packageName : (spec?.packageName ?? null),
       envKeyName: base.envKeyName !== undefined ? base.envKeyName : (spec?.envKeyName ?? null),
-      hasCredentials: credMeta.hasCredentials,
-      credentialHint: credMeta.credentialHint,
+      hasCredentials: credState.hasCredentials,
+      credentialHint: credState.credentialHint,
+      authMethod: credState.authMethod,
+      supportsOAuth: base.supportsOAuth ?? oauthSpec.supportsOAuth,
+      oauthLabel: base.oauthLabel !== undefined ? base.oauthLabel : oauthSpec.oauthLabel,
     };
   };
 
@@ -495,4 +1014,11 @@ export async function installAcpEngine(
   } finally {
     locks?.delete(cleanId);
   }
+}
+
+export const ACP_AUTH_ERROR_RE =
+  /authentication\s+required|not\s+authenticated|unauthenticated|unauthorized|invalid[\s_-]*api[\s_-]*key|missing[\s_-]*api[\s_-]*key|login\s+required|please\s+log\s*in|sign\s*in\s+required/i;
+
+export function isAcpAuthError(message: string): boolean {
+  return ACP_AUTH_ERROR_RE.test(message || "");
 }

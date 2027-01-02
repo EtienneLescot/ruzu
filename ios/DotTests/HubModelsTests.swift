@@ -968,4 +968,127 @@ final class HubModelsTests: XCTestCase {
         XCTAssertEqual(store.consumePendingIntentAction()?.deepLink, "ruzu://voice")
         XCTAssertNil(store.consumePendingIntentAction())
     }
+
+    func testDecodesGuidedEngineAuthModelsAndWsEvents() throws {
+        // 1. Enriched AcpEngineInfo + backward-compatible legacy entry
+        let enginesJson = """
+        {
+          "active": "agy",
+          "engines": [
+            {
+              "id": "agy",
+              "name": "Gemini / AGY",
+              "command": "agy",
+              "installed": true,
+              "description": "Default"
+            },
+            {
+              "id": "codex",
+              "name": "OpenAI Codex",
+              "command": "codex-acp",
+              "installed": true,
+              "description": "OpenAI Codex",
+              "installable": true,
+              "envKeyName": "OPENAI_API_KEY",
+              "hasCredentials": false,
+              "authMethod": "none",
+              "supportsOAuth": true,
+              "oauthLabel": "ChatGPT (Plus / Pro)"
+            }
+          ]
+        }
+        """
+        let enginesResp = try JSONDecoder().decode(EnginesResponse.self, from: Data(enginesJson.utf8))
+        XCTAssertEqual(enginesResp.engines.count, 2)
+        XCTAssertEqual(enginesResp.engines[0].authMethod, "none")
+        XCTAssertFalse(enginesResp.engines[0].supportsOAuth)
+        XCTAssertNil(enginesResp.engines[0].oauthLabel)
+        XCTAssertTrue(enginesResp.engines[1].supportsOAuth)
+        XCTAssertEqual(enginesResp.engines[1].oauthLabel, "ChatGPT (Plus / Pro)")
+        XCTAssertFalse(enginesResp.engines[1].hasCredentials)
+
+        // 2. HTTP 409 AUTH_REQUIRED payload on PATCH /api/engines/active
+        let conflictJson = """
+        {
+          "ok": false,
+          "code": "AUTH_REQUIRED",
+          "engineId": "codex",
+          "error": "Connecte ton compte OpenAI Codex avant de l'activer."
+        }
+        """
+        let conflict = try JSONDecoder().decode(SetActiveEngineResponse.self, from: Data(conflictJson.utf8))
+        XCTAssertFalse(conflict.ok)
+        XCTAssertEqual(conflict.code, "AUTH_REQUIRED")
+        XCTAssertEqual(conflict.engineId, "codex")
+        XCTAssertNotNil(conflict.error)
+
+        // 3. OAuth Start / Status / Complete payloads
+        let startJson = """
+        {
+          "ok": true,
+          "sessionId": "sess-oauth-1",
+          "engineId": "codex",
+          "authUrl": "https://auth.openai.com/oauth/authorize?client_id=test",
+          "openedInBrowser": true,
+          "browserAvailable": true,
+          "status": "pending",
+          "instructions": "Sign in to ChatGPT"
+        }
+        """
+        let startResp = try JSONDecoder().decode(EngineAuthStartResponse.self, from: Data(startJson.utf8))
+        XCTAssertTrue(startResp.ok)
+        XCTAssertEqual(startResp.sessionId, "sess-oauth-1")
+        XCTAssertTrue(startResp.openedInBrowser)
+        XCTAssertTrue(startResp.browserAvailable)
+        XCTAssertEqual(startResp.status, "pending")
+
+        let statusJson = """
+        {
+          "ok": true,
+          "sessionId": "sess-oauth-1",
+          "engineId": "codex",
+          "status": "completed",
+          "active": "codex"
+        }
+        """
+        let statusResp = try JSONDecoder().decode(EngineAuthStatusResponse.self, from: Data(statusJson.utf8))
+        XCTAssertTrue(statusResp.ok)
+        XCTAssertEqual(statusResp.status, "completed")
+        XCTAssertEqual(statusResp.active, "codex")
+
+        // 4. WebSocket engine:auth_required and engine:auth_completed
+        let wsReqRaw = """
+        {
+          "type": "engine:auth_required",
+          "engineId": "codex",
+          "engineName": "OpenAI Codex",
+          "supportsOAuth": true,
+          "oauthLabel": "ChatGPT (Plus / Pro)",
+          "envKeyName": "OPENAI_API_KEY"
+        }
+        """
+        if case let .engineAuthRequired(alert) = WsEvent.parse(from: wsReqRaw) {
+            XCTAssertEqual(alert.engineId, "codex")
+            XCTAssertEqual(alert.engineName, "OpenAI Codex")
+            XCTAssertTrue(alert.supportsOAuth)
+            XCTAssertEqual(alert.oauthLabel, "ChatGPT (Plus / Pro)")
+            XCTAssertEqual(alert.envKeyName, "OPENAI_API_KEY")
+        } else {
+            XCTFail("Expected engineAuthRequired WS event")
+        }
+
+        let wsDoneRaw = """
+        {
+          "type": "engine:auth_completed",
+          "engineId": "codex",
+          "active": "codex"
+        }
+        """
+        if case let .engineAuthCompleted(engineId, active, _, _) = WsEvent.parse(from: wsDoneRaw) {
+            XCTAssertEqual(engineId, "codex")
+            XCTAssertEqual(active, "codex")
+        } else {
+            XCTFail("Expected engineAuthCompleted WS event")
+        }
+    }
 }

@@ -19,6 +19,9 @@ import com.agydots.dot.data.ChannelPatchRequest
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.ClientDiagnosticRequest
 import com.agydots.dot.data.CrossThreadSearchHit
+import com.agydots.dot.data.EngineAuthRequiredNotice
+import com.agydots.dot.data.EngineAuthSessionUi
+import com.agydots.dot.data.EngineAuthStatusResponse
 import com.agydots.dot.data.ExternalChannelView
 import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubApiClient
@@ -136,6 +139,13 @@ data class DotUiState(
     val installingEngineId: String? = null,
     val isSavingEngineCredentials: Boolean = false,
     val engineStatusMessage: String? = null,
+    val engineAuthSheetEngineId: String? = null,
+    val engineAuthSession: EngineAuthSessionUi? = null,
+    val isStartingEngineAuth: Boolean = false,
+    val isCompletingEngineAuth: Boolean = false,
+    val isEngineAuthBrowserFlow: Boolean = false,
+    val engineAuthRequired: EngineAuthRequiredNotice? = null,
+    val engineAuthSuccessNonce: Int = 0,
     val autoReadAloud: Boolean = false,
     val pendingAutoReadMessage: ChatMessage? = null,
     val gpmConfig: GpmExtensionConfig = GpmExtensionConfig(),
@@ -227,6 +237,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     private val lastDiagnosticSentAt = mutableMapOf<String, Long>()
     private val richImageCache = LinkedHashMap<String, ByteArray>(24, 0.75f, true)
     private var pushPollJob: Job? = null
+    private var engineAuthPollJob: Job? = null
     private var crossThreadSearchJob: Job? = null
     private val demoMessagesByThread = mutableMapOf<String, List<ChatMessage>>()
     private val demoRoutineRunsById = mutableMapOf<String, RoutineRunsResponse>()
@@ -456,6 +467,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
             is WsEvent.ChatError -> {
                 if (event.threadId != _uiState.value.activeThreadId) return
+                val authNotice = if (isAuthErrorMessage(event.error)) {
+                    buildAuthRequiredNoticeForActiveEngine()
+                } else {
+                    null
+                }
                 _uiState.update {
                     it.copy(
                         streamingRunId = null,
@@ -464,8 +480,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         streamingTools = emptyList(),
                         streamingRichBlocks = emptyList(),
                         isSending = false,
-                        errorMessage = event.error
+                        errorMessage = if (authNotice != null) null else event.error,
+                        engineAuthRequired = authNotice ?: it.engineAuthRequired
                     )
+                }
+                if (authNotice != null) {
+                    refreshEngines()
                 }
             }
 
@@ -648,11 +668,64 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
             is WsEvent.EnginesUpdated -> {
                 _uiState.update { state ->
+                    val nextActive = event.active.ifBlank { state.activeEngineId }
+                    val nextEngines = event.engines.ifEmpty { state.engines }
+                    val activeObj = nextEngines.firstOrNull { it.id == nextActive }
+                    val clearRequired = state.engineAuthRequired != null &&
+                        (nextActive != state.engineAuthRequired.engineId || activeObj?.hasCredentials == true)
                     state.copy(
-                        activeEngineId = event.active.ifBlank { state.activeEngineId },
-                        engines = event.engines.ifEmpty { state.engines }
+                        activeEngineId = nextActive,
+                        engines = nextEngines,
+                        engineAuthRequired = if (clearRequired) null else state.engineAuthRequired
                     )
                 }
+            }
+
+            is WsEvent.EngineAuthRequired -> {
+                val targetId = event.engineId.ifBlank { _uiState.value.activeEngineId }
+                val known = _uiState.value.engines.firstOrNull { it.id == targetId }
+                val notice = EngineAuthRequiredNotice(
+                    engineId = targetId,
+                    engineName = event.engineName.ifBlank { known?.name ?: targetId },
+                    supportsOAuth = event.supportsOAuth || (known?.supportsOAuth == true),
+                    oauthLabel = event.oauthLabel ?: known?.oauthLabel,
+                    envKeyName = event.envKeyName ?: known?.envKeyName
+                )
+                _uiState.update { it.copy(engineAuthRequired = notice) }
+                refreshEngines()
+            }
+
+            is WsEvent.EngineAuthCompleted -> {
+                engineAuthPollJob?.cancel()
+                engineAuthPollJob = null
+                val targetId = event.engineId.ifBlank { event.active }
+                _uiState.update { state ->
+                    val nextActive = event.active.ifBlank { targetId.ifBlank { state.activeEngineId } }
+                    val nextEngines = event.engines.ifEmpty { state.engines }
+                    val completedName = nextEngines.firstOrNull { it.id == targetId }?.name
+                        ?: nextEngines.firstOrNull { it.id == nextActive }?.name
+                        ?: nextActive
+                    state.copy(
+                        activeEngineId = nextActive,
+                        engines = nextEngines,
+                        isLiveBrowserOpen = if (state.isEngineAuthBrowserFlow) false else state.isLiveBrowserOpen,
+                        isEngineAuthBrowserFlow = false,
+                        isStartingEngineAuth = false,
+                        isCompletingEngineAuth = false,
+                        engineAuthSheetEngineId = if (state.engineAuthSheetEngineId == targetId || targetId.isBlank()) null else state.engineAuthSheetEngineId,
+                        engineAuthSession = null,
+                        engineAuthRequired = null,
+                        engineAuthSuccessNonce = state.engineAuthSuccessNonce + 1,
+                        engineStatusMessage = L10n.tr(
+                            "$completedName connecté et activé.",
+                            "$completedName connected and active."
+                        )
+                    )
+                }
+                if (event.engines.isEmpty()) {
+                    refreshEngines()
+                }
+                refreshHealthAndMessages()
             }
 
             is WsEvent.ThreadReset -> {
@@ -1329,6 +1402,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isExtensionsOpen = false,
+                isSettingsOpen = false,
                 extensionStatusMessage = null
             )
         }
@@ -1546,7 +1620,8 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             gpmConfig = resp.gpm,
                             isConnectingGoogle = false,
-                            isExtensionsOpen = resp.mode == "authorized",
+                            isExtensionsOpen = if (resp.mode == "authorized") it.isExtensionsOpen else false,
+                            isSettingsOpen = if (resp.mode == "authorized") it.isSettingsOpen else false,
                             extensionStatusMessage = null
                         )
                     }
@@ -1605,6 +1680,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         gpmConfig = liveCfg,
                         isConnectingGoogle = false,
                         isExtensionsOpen = false,
+                        isSettingsOpen = false,
                         isLiveBrowserOpen = true,
                         isGoogleSignInFlow = true,
                         extensionStatusMessage = null
@@ -1633,6 +1709,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isExtensionsOpen = false,
+                    isSettingsOpen = false,
                     isLiveBrowserOpen = true,
                     isGoogleSignInFlow = true
                 )
@@ -1661,6 +1738,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isExtensionsOpen = false,
+                            isSettingsOpen = false,
                             activeVaultApproval = null,
                             mobileWebLoginApproval = approval,
                             approvalFeedbackMessage = null
@@ -2592,6 +2670,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 reportClientError("send_message", err.message ?: "sendMessage failed")
+                val authNotice = if (isAuthErrorMessage(err.message)) {
+                    buildAuthRequiredNoticeForActiveEngine()
+                } else {
+                    null
+                }
                 _uiState.update { state ->
                     val marked = state.messages.map { m ->
                         if (m.clientMessageId == clientMessageId) m.copy(deliveryStatus = "cancelled") else m
@@ -2599,9 +2682,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         messages = marked,
                         isSending = if (wasAlreadySending) state.isSending else false,
-                        errorMessage = err.message
-                            ?: L10n.tr("Impossible d'envoyer le message", "Unable to send message")
+                        errorMessage = if (authNotice != null) {
+                            null
+                        } else {
+                            err.message ?: L10n.tr("Impossible d'envoyer le message", "Unable to send message")
+                        },
+                        engineAuthRequired = authNotice ?: state.engineAuthRequired
                     )
+                }
+                if (authNotice != null) {
+                    refreshEngines()
                 }
             }
         }
@@ -2706,6 +2796,11 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         val wasGoogleFlow = _uiState.value.isGoogleSignInFlow
         if (!open && wasGoogleFlow) {
             finishGoogleSignIn()
+            return
+        }
+        val wasEngineAuthFlow = _uiState.value.isEngineAuthBrowserFlow
+        if (!open && wasEngineAuthFlow) {
+            finishEngineAuthBrowserFlow()
             return
         }
         _uiState.update { it.copy(isLiveBrowserOpen = open) }
@@ -3521,10 +3616,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { apiClient.getEngines() }
                 .onSuccess { resp ->
-                    _uiState.update {
-                        it.copy(
-                            activeEngineId = resp.active.ifBlank { it.activeEngineId },
-                            engines = resp.engines.ifEmpty { it.engines }
+                    _uiState.update { state ->
+                        val nextActive = resp.active.ifBlank { state.activeEngineId }
+                        val nextEngines = resp.engines.ifEmpty { state.engines }
+                        val activeObj = nextEngines.firstOrNull { it.id == nextActive }
+                        val clearRequired = state.engineAuthRequired != null &&
+                            (nextActive != state.engineAuthRequired.engineId || activeObj?.hasCredentials == true)
+                        state.copy(
+                            activeEngineId = nextActive,
+                            engines = nextEngines,
+                            engineAuthRequired = if (clearRequired) null else state.engineAuthRequired
                         )
                     }
                 }
@@ -3532,13 +3633,24 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectEngine(id: String) {
+        val target = _uiState.value.engines.firstOrNull { it.id == id }
+        val isSelectable = target == null || target.installed || target.id == "agy"
+        if (!isSelectable) return
+
+        // Never silently switch to an installed engine that has no credentials — guide sign-in instead.
+        if (target != null && !target.hasCredentials) {
+            openEngineAuth(id)
+            return
+        }
         if (id == _uiState.value.activeEngineId) return
+
         if (_uiState.value.config.isDemoMode) {
-            val chosen = _uiState.value.engines.firstOrNull { it.id == id }
-            if (chosen == null || (!chosen.installed && chosen.id != "agy")) return
+            val chosen = target ?: return
             _uiState.update {
                 it.copy(
                     activeEngineId = id,
+                    engineAuthRequired = null,
+                    engineAuthSuccessNonce = it.engineAuthSuccessNonce + 1,
                     engineStatusMessage = L10n.tr(
                         "IA basculée sur ${chosen.name} (mode démo).",
                         "Switched AI to ${chosen.name} (demo mode)."
@@ -3556,15 +3668,42 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { apiClient.setActiveEngine(id) }
                 .onSuccess { resp ->
-                    val activeName = resp.engines.firstOrNull { it.id == resp.active }?.name ?: resp.active
+                    if (!resp.ok && resp.code == "AUTH_REQUIRED") {
+                        val targetId = resp.engineId?.takeIf { it.isNotBlank() } ?: id
+                        _uiState.update { state ->
+                            state.copy(
+                                isSwitchingEngine = false,
+                                engines = resp.engines.ifEmpty { state.engines },
+                                engineStatusMessage = null
+                            )
+                        }
+                        openEngineAuth(targetId)
+                        return@onSuccess
+                    }
+                    if (!resp.ok) {
+                        _uiState.update {
+                            it.copy(
+                                isSwitchingEngine = false,
+                                engineStatusMessage = resp.error
+                                    ?: L10n.tr("Impossible de changer d'IA.", "Unable to switch AI.")
+                            )
+                        }
+                        return@onSuccess
+                    }
+                    val nextActive = resp.active.ifBlank { id }
+                    val nextEngines = resp.engines.ifEmpty { _uiState.value.engines }
+                    val activeName = nextEngines.firstOrNull { it.id == nextActive }?.name ?: nextActive
                     _uiState.update {
                         it.copy(
                             isSwitchingEngine = false,
-                            activeEngineId = resp.active.ifBlank { id },
-                            engines = resp.engines.ifEmpty { it.engines },
+                            activeEngineId = nextActive,
+                            engines = nextEngines,
+                            engineAuthRequired = null,
+                            engineAuthSuccessNonce = it.engineAuthSuccessNonce + 1,
                             engineStatusMessage = L10n.tr("IA active : $activeName.", "Active AI: $activeName.")
                         )
                     }
+                    refreshHealthAndMessages()
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -3576,6 +3715,422 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+    }
+
+    fun openEngineAuth(engineId: String) {
+        val currentSession = _uiState.value.engineAuthSession
+        if (currentSession != null && currentSession.engineId != engineId && currentSession.status == "pending") {
+            engineAuthPollJob?.cancel()
+            engineAuthPollJob = null
+            if (canCallLiveHub() && !currentSession.sessionId.isNullOrBlank()) {
+                viewModelScope.launch {
+                    apiClient.cancelEngineAuth(currentSession.engineId, currentSession.sessionId)
+                }
+            }
+        }
+        _uiState.update { state ->
+            val keepSession = state.engineAuthSession?.takeIf { it.engineId == engineId && it.status == "pending" }
+            state.copy(
+                engineAuthSheetEngineId = engineId,
+                engineAuthSession = keepSession,
+                isStartingEngineAuth = false,
+                isCompletingEngineAuth = false
+            )
+        }
+    }
+
+    fun dismissEngineAuth() {
+        engineAuthPollJob?.cancel()
+        engineAuthPollJob = null
+        val pending = _uiState.value.engineAuthSession
+        if (pending != null && pending.status == "pending" && !pending.sessionId.isNullOrBlank() && canCallLiveHub()) {
+            viewModelScope.launch {
+                apiClient.cancelEngineAuth(pending.engineId, pending.sessionId)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                engineAuthSheetEngineId = null,
+                engineAuthSession = null,
+                isStartingEngineAuth = false,
+                isCompletingEngineAuth = false,
+                isEngineAuthBrowserFlow = false
+            )
+        }
+    }
+
+    fun startEngineOAuth(engineId: String, openInBrowser: Boolean) {
+        if (_uiState.value.config.isDemoMode) {
+            val target = _uiState.value.engines.firstOrNull { it.id == engineId } ?: return
+            val hint = when (engineId) {
+                "codex" -> "ChatGPT ✓"
+                "claude" -> "Claude ✓"
+                "agy" -> "Google ✓"
+                else -> L10n.tr("Connecté ✓", "Signed in ✓")
+            }
+            _uiState.update { state ->
+                state.copy(
+                    activeEngineId = engineId,
+                    engines = state.engines.map {
+                        if (it.id == engineId) {
+                            it.copy(
+                                installed = true,
+                                hasCredentials = true,
+                                authMethod = "oauth",
+                                credentialHint = hint
+                            )
+                        } else it
+                    },
+                    engineAuthSheetEngineId = null,
+                    engineAuthSession = null,
+                    engineAuthRequired = null,
+                    engineAuthSuccessNonce = state.engineAuthSuccessNonce + 1,
+                    engineStatusMessage = L10n.tr(
+                        "${target.name} connecté et activé ($hint · démo).",
+                        "${target.name} connected and active ($hint · demo)."
+                    )
+                )
+            }
+            return
+        }
+
+        engineAuthPollJob?.cancel()
+        engineAuthPollJob = null
+        _uiState.update {
+            it.copy(
+                isStartingEngineAuth = true,
+                engineAuthSession = EngineAuthSessionUi(
+                    engineId = engineId,
+                    openedInBrowser = openInBrowser,
+                    browserAvailable = it.health?.browserReady != false,
+                    status = "starting"
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.startEngineAuth(engineId, openInBrowser = openInBrowser) }
+                .onSuccess { resp ->
+                    if (!resp.ok || resp.sessionId.isNullOrBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                isStartingEngineAuth = false,
+                                engineAuthSession = EngineAuthSessionUi(
+                                    engineId = engineId,
+                                    openedInBrowser = false,
+                                    browserAvailable = resp.browserAvailable,
+                                    status = "failed",
+                                    error = resp.error
+                                        ?: L10n.tr(
+                                            "Impossible de démarrer la connexion. Utilise une clé API ci-dessous.",
+                                            "Unable to start sign-in. Use an API key below."
+                                        )
+                                )
+                            )
+                        }
+                        return@onSuccess
+                    }
+                    val sessionUi = EngineAuthSessionUi(
+                        engineId = engineId,
+                        sessionId = resp.sessionId,
+                        authUrl = resp.authUrl,
+                        openedInBrowser = openInBrowser && resp.openedInBrowser,
+                        browserAvailable = resp.browserAvailable,
+                        instructions = resp.instructions,
+                        status = resp.status.ifBlank { "pending" },
+                        error = null
+                    )
+                    if (openInBrowser && resp.openedInBrowser) {
+                        _uiState.update {
+                            it.copy(
+                                isStartingEngineAuth = false,
+                                engineAuthSession = sessionUi,
+                                isLiveBrowserOpen = true,
+                                isEngineAuthBrowserFlow = true
+                            )
+                        }
+                        refreshBrowserTabs()
+                        startEngineAuthPolling(engineId, resp.sessionId)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isStartingEngineAuth = false,
+                                engineAuthSession = sessionUi,
+                                pendingOAuthLaunchUrl = resp.authUrl?.takeIf { u -> u.isNotBlank() }
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isStartingEngineAuth = false,
+                            engineAuthSession = EngineAuthSessionUi(
+                                engineId = engineId,
+                                status = "failed",
+                                error = err.message
+                                    ?: L10n.tr("Connexion impossible.", "Sign-in failed.")
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun reopenEngineAuthUrl() {
+        val url = _uiState.value.engineAuthSession?.authUrl?.takeIf { it.isNotBlank() } ?: return
+        _uiState.update { it.copy(pendingOAuthLaunchUrl = url) }
+    }
+
+    fun reopenEngineAuthLiveBrowser() {
+        val session = _uiState.value.engineAuthSession ?: return
+        val sessionId = session.sessionId?.takeIf { it.isNotBlank() } ?: return
+        _uiState.update {
+            it.copy(
+                isLiveBrowserOpen = true,
+                isEngineAuthBrowserFlow = true
+            )
+        }
+        refreshBrowserTabs()
+        if (engineAuthPollJob?.isActive != true) {
+            startEngineAuthPolling(session.engineId, sessionId)
+        }
+    }
+
+    fun finishEngineAuthBrowserFlow() {
+        val session = _uiState.value.engineAuthSession
+        _uiState.update {
+            it.copy(
+                isLiveBrowserOpen = false,
+                isEngineAuthBrowserFlow = false
+            )
+        }
+        if (session != null && !session.sessionId.isNullOrBlank() && canCallLiveHub()) {
+            viewModelScope.launch {
+                runCatching { apiClient.getEngineAuthStatus(session.engineId, session.sessionId) }
+                    .onSuccess { statusResp ->
+                        handleEngineAuthStatusResponse(session.engineId, statusResp)
+                    }
+            }
+        }
+    }
+
+    fun completeEngineOAuth(engineId: String, callbackUrlOrCode: String) {
+        val cleanInput = callbackUrlOrCode.trim()
+        val sessionId = _uiState.value.engineAuthSession?.sessionId?.takeIf { it.isNotBlank() }
+        if (cleanInput.isEmpty() || sessionId == null) return
+
+        _uiState.update { state ->
+            state.copy(
+                isCompletingEngineAuth = true,
+                engineAuthSession = state.engineAuthSession?.copy(error = null)
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.completeEngineAuth(
+                    engineId = engineId,
+                    sessionId = sessionId,
+                    callbackUrlOrCode = cleanInput,
+                    activate = true
+                )
+            }.onSuccess { resp ->
+                if (!resp.ok) {
+                    _uiState.update { state ->
+                        state.copy(
+                            isCompletingEngineAuth = false,
+                            engineAuthSession = state.engineAuthSession?.copy(
+                                error = resp.error
+                                    ?: L10n.tr(
+                                        "Lien ou code invalide. Vérifie l'URL copiée puis réessaie.",
+                                        "Invalid link or code. Check the copied URL and try again."
+                                    )
+                            )
+                        )
+                    }
+                    return@onSuccess
+                }
+                engineAuthPollJob?.cancel()
+                engineAuthPollJob = null
+                val nextActive = resp.active?.takeIf { it.isNotBlank() } ?: engineId
+                val nextEngines = resp.engines.ifEmpty { _uiState.value.engines }
+                val activeName = resp.engine?.name
+                    ?: nextEngines.firstOrNull { it.id == nextActive }?.name
+                    ?: nextActive
+                _uiState.update { state ->
+                    state.copy(
+                        isCompletingEngineAuth = false,
+                        isLiveBrowserOpen = if (state.isEngineAuthBrowserFlow) false else state.isLiveBrowserOpen,
+                        isEngineAuthBrowserFlow = false,
+                        activeEngineId = nextActive,
+                        engines = nextEngines,
+                        engineAuthSheetEngineId = null,
+                        engineAuthSession = null,
+                        engineAuthRequired = null,
+                        engineAuthSuccessNonce = state.engineAuthSuccessNonce + 1,
+                        engineStatusMessage = L10n.tr(
+                            "$activeName connecté et activé.",
+                            "$activeName connected and active."
+                        )
+                    )
+                }
+                refreshHealthAndMessages()
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        isCompletingEngineAuth = false,
+                        engineAuthSession = state.engineAuthSession?.copy(
+                            error = err.message
+                                ?: L10n.tr("Validation impossible.", "Verification failed.")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startEngineAuthPolling(engineId: String, sessionId: String) {
+        engineAuthPollJob?.cancel()
+        engineAuthPollJob = viewModelScope.launch {
+            repeat(400) {
+                delay(1500L)
+                if (!canCallLiveHub()) return@launch
+                val activeSession = _uiState.value.engineAuthSession
+                if (activeSession?.sessionId != sessionId) return@launch
+                val resp = runCatching { apiClient.getEngineAuthStatus(engineId, sessionId) }.getOrNull()
+                if (resp != null && handleEngineAuthStatusResponse(engineId, resp)) {
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun handleEngineAuthStatusResponse(
+        engineId: String,
+        resp: EngineAuthStatusResponse
+    ): Boolean {
+        return when (resp.status.lowercase()) {
+            "completed" -> {
+                engineAuthPollJob?.cancel()
+                engineAuthPollJob = null
+                val nextActive = resp.active?.takeIf { it.isNotBlank() } ?: engineId
+                val nextEngines = resp.engines.ifEmpty { _uiState.value.engines }
+                val activeName = resp.engine?.name
+                    ?: nextEngines.firstOrNull { it.id == nextActive }?.name
+                    ?: nextActive
+                _uiState.update { state ->
+                    state.copy(
+                        activeEngineId = nextActive,
+                        engines = nextEngines,
+                        isLiveBrowserOpen = if (state.isEngineAuthBrowserFlow) false else state.isLiveBrowserOpen,
+                        isEngineAuthBrowserFlow = false,
+                        isStartingEngineAuth = false,
+                        isCompletingEngineAuth = false,
+                        engineAuthSheetEngineId = null,
+                        engineAuthSession = null,
+                        engineAuthRequired = null,
+                        engineAuthSuccessNonce = state.engineAuthSuccessNonce + 1,
+                        engineStatusMessage = L10n.tr(
+                            "$activeName connecté et activé.",
+                            "$activeName connected and active."
+                        )
+                    )
+                }
+                refreshHealthAndMessages()
+                true
+            }
+            "failed", "expired" -> {
+                engineAuthPollJob?.cancel()
+                engineAuthPollJob = null
+                _uiState.update { state ->
+                    state.copy(
+                        isLiveBrowserOpen = if (state.isEngineAuthBrowserFlow) false else state.isLiveBrowserOpen,
+                        isEngineAuthBrowserFlow = false,
+                        isStartingEngineAuth = false,
+                        engineAuthSession = state.engineAuthSession?.copy(
+                            status = resp.status,
+                            error = resp.error ?: if (resp.status.equals("expired", ignoreCase = true)) {
+                                L10n.tr("Session de connexion expirée. Réessaie.", "Sign-in session expired. Try again.")
+                            } else {
+                                L10n.tr("La connexion a échoué. Réessaie ou utilise une clé API.", "Sign-in failed. Retry or use an API key.")
+                            }
+                        )
+                    )
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun openEngineSignInFromBanner(engineId: String) {
+        val cleanId = engineId.ifBlank { _uiState.value.activeEngineId }
+        openSettings(focusEngines = true, initialTab = 0)
+        openEngineAuth(cleanId)
+    }
+
+    fun fallbackToAgyEngine() {
+        _uiState.update { it.copy(engineAuthRequired = null) }
+        if (_uiState.value.config.isDemoMode) {
+            _uiState.update {
+                it.copy(
+                    activeEngineId = "agy",
+                    engineStatusMessage = L10n.tr("IA active : AGY (mode démo).", "Active AI: AGY (demo mode).")
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isSwitchingEngine = true) }
+        viewModelScope.launch {
+            runCatching { apiClient.setActiveEngine("agy") }
+                .onSuccess { resp ->
+                    if (!resp.ok && resp.code == "AUTH_REQUIRED") {
+                        _uiState.update { it.copy(isSwitchingEngine = false, engines = resp.engines.ifEmpty { it.engines }) }
+                        openSettings(focusEngines = true, initialTab = 0)
+                        openEngineAuth("agy")
+                        return@onSuccess
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            isSwitchingEngine = false,
+                            activeEngineId = resp.active.ifBlank { "agy" },
+                            engines = resp.engines.ifEmpty { state.engines },
+                            engineAuthRequired = null,
+                            engineStatusMessage = L10n.tr("Retour sur AGY.", "Switched back to AGY.")
+                        )
+                    }
+                    refreshHealthAndMessages()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSwitchingEngine = false,
+                            errorMessage = err.message
+                                ?: L10n.tr("Impossible de revenir sur AGY.", "Unable to switch back to AGY.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun dismissEngineAuthBanner() {
+        _uiState.update { it.copy(engineAuthRequired = null) }
+    }
+
+    private fun isAuthErrorMessage(msg: String?): Boolean {
+        if (msg.isNullOrBlank()) return false
+        return ENGINE_AUTH_ERROR_REGEX.containsMatchIn(msg)
+    }
+
+    private fun buildAuthRequiredNoticeForActiveEngine(): EngineAuthRequiredNotice {
+        val state = _uiState.value
+        val active = state.engines.firstOrNull { it.id == state.activeEngineId }
+        return EngineAuthRequiredNotice(
+            engineId = state.activeEngineId,
+            engineName = active?.name ?: state.activeEngineId,
+            supportsOAuth = active?.supportsOAuth == true,
+            oauthLabel = active?.oauthLabel,
+            envKeyName = active?.envKeyName
+        )
     }
 
     fun installEngine(id: String) {
@@ -3594,17 +4149,28 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             }
             viewModelScope.launch {
                 delay(750L)
+                val needsSignIn = !target.hasCredentials
                 _uiState.update { state ->
                     state.copy(
                         installingEngineId = null,
                         engines = state.engines.map {
                             if (it.id == id) it.copy(installed = true, installing = false) else it
                         },
-                        engineStatusMessage = L10n.tr(
-                            "${target.name} installé (mode démo). Tu peux maintenant l'activer.",
-                            "${target.name} installed (demo mode). You can now activate it."
-                        )
+                        engineStatusMessage = if (needsSignIn) {
+                            L10n.tr(
+                                "${target.name} installé. Connecte ton compte pour l'activer.",
+                                "${target.name} installed. Sign in to activate it."
+                            )
+                        } else {
+                            L10n.tr(
+                                "${target.name} installé (mode démo). Tu peux maintenant l'activer.",
+                                "${target.name} installed (demo mode). You can now activate it."
+                            )
+                        }
                     )
+                }
+                if (needsSignIn) {
+                    openEngineAuth(id)
                 }
             }
             return
@@ -3624,21 +4190,34 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { apiClient.installEngine(id) }
                 .onSuccess { resp ->
+                    val nextEngines = resp.engines.ifEmpty {
+                        _uiState.value.engines.map {
+                            if (it.id == id) it.copy(installed = true, installing = false) else it
+                        }
+                    }
+                    val installedTarget = nextEngines.firstOrNull { it.id == id }
+                    val needsSignIn = installedTarget != null && !installedTarget.hasCredentials
                     _uiState.update { state ->
                         state.copy(
                             installingEngineId = null,
                             activeEngineId = resp.active.ifBlank { state.activeEngineId },
-                            engines = resp.engines.ifEmpty {
-                                state.engines.map {
-                                    if (it.id == id) it.copy(installed = true, installing = false) else it
-                                }
-                            },
+                            engines = nextEngines,
                             engineStatusMessage = resp.message
-                                ?: L10n.tr(
-                                    "$targetName installé sur ton serveur privé.",
-                                    "$targetName installed on your private server."
-                                )
+                                ?: if (needsSignIn) {
+                                    L10n.tr(
+                                        "$targetName installé. Connecte ton compte pour l'activer.",
+                                        "$targetName installed. Sign in to activate it."
+                                    )
+                                } else {
+                                    L10n.tr(
+                                        "$targetName installé sur ton serveur privé.",
+                                        "$targetName installed on your private server."
+                                    )
+                                }
                         )
+                    }
+                    if (needsSignIn) {
+                        openEngineAuth(id)
                     }
                 }
                 .onFailure { err ->
@@ -3654,21 +4233,37 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveEngineCredentials(id: String, apiKey: String) {
+    fun saveEngineCredentials(id: String, apiKey: String, activate: Boolean = true) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) return
         if (_uiState.value.config.isDemoMode) {
             val hint = maskApiKeyHint(cleanKey)
-            val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
+            val target = _uiState.value.engines.firstOrNull { it.id == id }
+            val targetName = target?.name ?: id
+            val canActivate = activate && (target == null || target.installed || id == "agy")
             _uiState.update { state ->
                 state.copy(
+                    activeEngineId = if (canActivate) id else state.activeEngineId,
                     engines = state.engines.map {
-                        if (it.id == id) it.copy(hasCredentials = true, credentialHint = hint) else it
+                        if (it.id == id) {
+                            it.copy(hasCredentials = true, authMethod = "api_key", credentialHint = hint)
+                        } else it
                     },
-                    engineStatusMessage = L10n.tr(
-                        "Clé API enregistrée pour $targetName ($hint · démo).",
-                        "API key saved for $targetName ($hint · demo)."
-                    )
+                    engineAuthSheetEngineId = if (state.engineAuthSheetEngineId == id) null else state.engineAuthSheetEngineId,
+                    engineAuthSession = if (state.engineAuthSession?.engineId == id) null else state.engineAuthSession,
+                    engineAuthRequired = if (state.engineAuthRequired?.engineId == id || canActivate) null else state.engineAuthRequired,
+                    engineAuthSuccessNonce = state.engineAuthSuccessNonce + 1,
+                    engineStatusMessage = if (canActivate) {
+                        L10n.tr(
+                            "$targetName activé avec ta clé API ($hint · démo).",
+                            "$targetName activated with your API key ($hint · demo)."
+                        )
+                    } else {
+                        L10n.tr(
+                            "Clé API enregistrée pour $targetName ($hint · démo).",
+                            "API key saved for $targetName ($hint · demo)."
+                        )
+                    }
                 )
             }
             return
@@ -3685,29 +4280,59 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            runCatching { apiClient.saveEngineCredentials(id, cleanKey) }
+            runCatching { apiClient.saveEngineCredentials(id, cleanKey, activate = activate) }
                 .onSuccess { resp ->
+                    engineAuthPollJob?.cancel()
+                    engineAuthPollJob = null
+                    val nextActive = resp.active.ifBlank { _uiState.value.activeEngineId }
+                    val activatedNow = nextActive == id
                     _uiState.update { state ->
                         state.copy(
                             isSavingEngineCredentials = false,
+                            activeEngineId = nextActive,
                             engines = resp.engines.ifEmpty {
                                 state.engines.map {
-                                    if (it.id == id) it.copy(hasCredentials = true, credentialHint = maskApiKeyHint(cleanKey)) else it
+                                    if (it.id == id) {
+                                        it.copy(
+                                            hasCredentials = true,
+                                            authMethod = "api_key",
+                                            credentialHint = resp.credentialHint ?: maskApiKeyHint(cleanKey)
+                                        )
+                                    } else it
                                 }
                             },
-                            engineStatusMessage = L10n.tr(
-                                "Clé API chiffrée et enregistrée pour $targetName.",
-                                "API key encrypted and saved for $targetName."
-                            )
+                            engineAuthSheetEngineId = if (state.engineAuthSheetEngineId == id) null else state.engineAuthSheetEngineId,
+                            engineAuthSession = if (state.engineAuthSession?.engineId == id) null else state.engineAuthSession,
+                            engineAuthRequired = if (state.engineAuthRequired?.engineId == id || activatedNow) null else state.engineAuthRequired,
+                            engineAuthSuccessNonce = state.engineAuthSuccessNonce + 1,
+                            engineStatusMessage = if (activatedNow) {
+                                L10n.tr(
+                                    "$targetName connecté et activé.",
+                                    "$targetName connected and active."
+                                )
+                            } else {
+                                L10n.tr(
+                                    "Clé API chiffrée et enregistrée pour $targetName.",
+                                    "API key encrypted and saved for $targetName."
+                                )
+                            }
                         )
                     }
+                    refreshHealthAndMessages()
                 }
                 .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
+                    val errText = err.message
+                        ?: L10n.tr("Impossible d'enregistrer la clé API.", "Unable to save API key.")
+                    _uiState.update { state ->
+                        state.copy(
                             isSavingEngineCredentials = false,
-                            engineStatusMessage = err.message
-                                ?: L10n.tr("Impossible d'enregistrer la clé API.", "Unable to save API key.")
+                            engineStatusMessage = errText,
+                            engineAuthSession = if (state.engineAuthSheetEngineId == id) {
+                                (state.engineAuthSession ?: EngineAuthSessionUi(engineId = id))
+                                    .copy(status = "failed", error = errText)
+                            } else {
+                                state.engineAuthSession
+                            }
                         )
                     }
                 }
@@ -3719,12 +4344,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             val targetName = _uiState.value.engines.firstOrNull { it.id == id }?.name ?: id
             _uiState.update { state ->
                 state.copy(
+                    activeEngineId = if (state.activeEngineId == id && id != "agy") "agy" else state.activeEngineId,
                     engines = state.engines.map {
-                        if (it.id == id) it.copy(hasCredentials = false, credentialHint = null) else it
+                        if (it.id == id) {
+                            it.copy(hasCredentials = false, authMethod = "none", credentialHint = null)
+                        } else it
                     },
+                    engineAuthSheetEngineId = if (state.engineAuthSheetEngineId == id) null else state.engineAuthSheetEngineId,
                     engineStatusMessage = L10n.tr(
-                        "Clé API supprimée pour $targetName (démo).",
-                        "API key removed for $targetName (demo)."
+                        "Identifiants supprimés pour $targetName (démo).",
+                        "Credentials removed for $targetName (demo)."
                     )
                 )
             }
@@ -3739,24 +4368,35 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { state ->
                         state.copy(
                             isSavingEngineCredentials = false,
+                            activeEngineId = resp.active.ifBlank { state.activeEngineId },
                             engines = resp.engines.ifEmpty {
                                 state.engines.map {
-                                    if (it.id == id) it.copy(hasCredentials = false, credentialHint = null) else it
+                                    if (it.id == id) {
+                                        it.copy(hasCredentials = false, authMethod = "none", credentialHint = null)
+                                    } else it
                                 }
                             },
+                            engineAuthSheetEngineId = if (state.engineAuthSheetEngineId == id) null else state.engineAuthSheetEngineId,
                             engineStatusMessage = L10n.tr(
-                                "Clé API supprimée pour $targetName.",
-                                "API key removed for $targetName."
+                                "Identifiants supprimés pour $targetName.",
+                                "Credentials removed for $targetName."
                             )
                         )
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
+                    val errText = err.message
+                        ?: L10n.tr("Suppression impossible.", "Unable to remove credentials.")
+                    _uiState.update { state ->
+                        state.copy(
                             isSavingEngineCredentials = false,
-                            engineStatusMessage = err.message
-                                ?: L10n.tr("Suppression de la clé impossible.", "Unable to remove API key.")
+                            engineStatusMessage = errText,
+                            engineAuthSession = if (state.engineAuthSheetEngineId == id) {
+                                (state.engineAuthSession ?: EngineAuthSessionUi(engineId = id))
+                                    .copy(status = "failed", error = errText)
+                            } else {
+                                state.engineAuthSession
+                            }
                         )
                     }
                 }
@@ -4555,6 +5195,9 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         if (open) {
             openSettings(focusEngines = false, initialTab = 0)
         } else {
+            if (!_uiState.value.isEngineAuthBrowserFlow) {
+                dismissEngineAuth()
+            }
             _uiState.update {
                 it.copy(
                     isSettingsOpen = false,
@@ -4781,6 +5424,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exitToOnboarding() {
+        engineAuthPollJob?.cancel()
+        engineAuthPollJob = null
+        pushPollJob?.cancel()
+        pushPollJob = null
         wsClient.stop()
         configStore.clearToOnboarding()
         viewModelScope.launch(Dispatchers.IO) { messageCache.clear() }
@@ -5030,7 +5677,12 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     "IA par défaut · navigation, connecteurs et tâches autonomes",
                     "Default AI · browsing, connected apps, and autonomous tasks"
                 ),
-                installable = false
+                installable = false,
+                hasCredentials = true,
+                credentialHint = "Google ✓",
+                authMethod = "oauth",
+                supportsOAuth = true,
+                oauthLabel = L10n.tr("Compte Google (AGY)", "Google Account (AGY)")
             ),
             AcpEngineInfo(
                 id = "claude",
@@ -5045,7 +5697,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 packageName = "@zed-industries/claude-code-acp",
                 envKeyName = "ANTHROPIC_API_KEY",
                 hasCredentials = true,
-                credentialHint = "sk-a…9f2b"
+                credentialHint = "sk-a…9f2b",
+                authMethod = "api_key",
+                supportsOAuth = true,
+                oauthLabel = L10n.tr("Compte Claude", "Claude Account")
             ),
             AcpEngineInfo(
                 id = "codex",
@@ -5059,7 +5714,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 installable = true,
                 packageName = "@zed-industries/codex-acp",
                 envKeyName = "OPENAI_API_KEY",
-                hasCredentials = false
+                hasCredentials = false,
+                authMethod = "none",
+                supportsOAuth = true,
+                oauthLabel = "ChatGPT (Plus / Pro)"
             ),
             AcpEngineInfo(
                 id = "opencode",
@@ -5073,7 +5731,10 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 installable = true,
                 packageName = "opencode-ai",
                 envKeyName = "OPENROUTER_API_KEY",
-                hasCredentials = false
+                hasCredentials = false,
+                authMethod = "none",
+                supportsOAuth = false,
+                oauthLabel = null
             )
         )
 
@@ -6266,11 +6927,17 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        engineAuthPollJob?.cancel()
+        pushPollJob?.cancel()
         wsClient.stop()
         super.onCleared()
     }
 
     companion object {
         private const val MESSAGES_PAGE_SIZE = 40
+        private val ENGINE_AUTH_ERROR_REGEX = Regex(
+            "authentication required|unauthorized|invalid.*api.*key|not authenticated|login required",
+            RegexOption.IGNORE_CASE
+        )
     }
 }

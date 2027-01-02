@@ -1,0 +1,772 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import { createHubServer, type HubServerHandle } from "../src/index.js";
+import {
+  getActiveEngineEnv,
+  getEngineConfigPaths,
+  isAcpAuthError,
+  type AcpEngineInfo,
+} from "../src/engines.js";
+
+function createMockCodexOAuthAcpScript(filePath: string): void {
+  fs.writeFileSync(
+    filePath,
+    `
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import readline from "node:readline";
+
+let callbackServer = null;
+const rl = readline.createInterface({ input: process.stdin });
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\\n");
+}
+
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        authMethods: [
+          { id: "chatgpt", name: "Login with ChatGPT" },
+          { id: "codex-api-key", name: "Codex API Key" },
+          { id: "openai-api-key", name: "OpenAI API Key" }
+        ]
+      }
+    });
+    return;
+  }
+
+  if (msg.method === "authenticate") {
+    const methodId = msg.params?.methodId;
+    if (methodId !== "chatgpt") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unsupported method" } });
+      return;
+    }
+    const authId = msg.id;
+    callbackServer = http.createServer((req, res) => {
+      const u = new URL(req.url || "/", "http://127.0.0.1");
+      if (u.pathname === "/auth/callback" && u.searchParams.get("code")) {
+        const codexHome = process.env.CODEX_HOME;
+        if (codexHome) {
+          fs.mkdirSync(codexHome, { recursive: true });
+          fs.writeFileSync(
+            path.join(codexHome, "auth.json"),
+            JSON.stringify({
+              auth_mode: "chatgpt",
+              tokens: {
+                access_token: "chatgpt_access_" + u.searchParams.get("code"),
+                refresh_token: "chatgpt_refresh_token",
+                id_token: "chatgpt_id_token"
+              }
+            }),
+            "utf8"
+          );
+        }
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("Signed in");
+        callbackServer.close();
+        send({ jsonrpc: "2.0", id: authId, result: { ok: true } });
+        return;
+      }
+      res.writeHead(400);
+      res.end("Missing code");
+    });
+
+    callbackServer.listen(0, "127.0.0.1", () => {
+      const addr = callbackServer.address();
+      const port = typeof addr === "object" && addr ? addr.port : 1455;
+      const redirectUri = encodeURIComponent("http://localhost:" + port + "/auth/callback");
+      const authUrl = "https://auth.openai.com/oauth/authorize?client_id=app_codex_test&state=state123&redirect_uri=" + redirectUri;
+      // If SIMULATE_SHARED_LOOPBACK_RACE flag file exists, close callback port immediately
+      // and finish async token exchange 350ms later (reproduces real shared-loopback ECONNREFUSED race).
+      const raceFlag = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, "simulate-shared-loopback-race") : "";
+      if (raceFlag && fs.existsSync(raceFlag)) {
+        fs.rmSync(raceFlag, { force: true });
+        setTimeout(() => {
+          callbackServer.close();
+          setTimeout(() => {
+            const codexHome = process.env.CODEX_HOME;
+            if (codexHome) {
+              fs.mkdirSync(codexHome, { recursive: true });
+              fs.writeFileSync(
+                path.join(codexHome, "auth.json"),
+                JSON.stringify({
+                  auth_mode: "chatgpt",
+                  tokens: {
+                    access_token: "chatgpt_shared_loopback_ok",
+                    refresh_token: "chatgpt_refresh_shared",
+                    id_token: "chatgpt_id_shared"
+                  }
+                }),
+                "utf8"
+              );
+            }
+            send({ jsonrpc: "2.0", id: authId, result: { ok: true } });
+          }, 350);
+        }, 60);
+      }
+      // Invoke the xdg-open / BROWSER capture shim just like real codex-acp
+      const browserBin = process.env.BROWSER || "xdg-open";
+      const isWinCmd = process.platform === "win32" && browserBin.toLowerCase().endsWith(".cmd");
+      const child = spawn(
+        isWinCmd ? '"' + browserBin + '"' : browserBin,
+        [isWinCmd ? '"' + authUrl + '"' : authUrl],
+        {
+          stdio: "ignore",
+          shell: isWinCmd,
+        }
+      );
+      child.on("error", () => {
+        if (process.env.RUZU_AUTH_URL_FILE) {
+          fs.writeFileSync(process.env.RUZU_AUTH_URL_FILE, authUrl + "\\n", "utf8");
+        }
+      });
+    });
+    return;
+  }
+
+  if (msg.method === "session/load") {
+    send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } });
+    return;
+  }
+
+  if (msg.method === "session/new") {
+    const authFile = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, "auth.json") : "";
+    const hasFile = authFile && fs.existsSync(authFile);
+    const hasKey = Boolean(process.env.OPENAI_API_KEY);
+    if (!hasFile && !hasKey) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } });
+      return;
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "codex-sess-1" } });
+    return;
+  }
+
+  if (msg.method === "session/prompt") {
+    const text = msg.params?.prompt?.[0]?.text || "";
+    if (text.includes("SIMULATE_EXPIRED_OAUTH")) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32001, message: "Authentication required: OAuth token expired" } });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params?.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Codex OK (" + (process.env.CODEX_HOME || "no-home") + ")" }
+        }
+      }
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    "utf8"
+  );
+}
+
+function createMockClaudeApiOnlyAcpScript(filePath: string): void {
+  fs.writeFileSync(
+    filePath,
+    `
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        authMethods: [{ id: "anthropic-api-key", name: "Anthropic API Key" }]
+      }
+    }) + "\\n");
+  }
+});
+`,
+    "utf8"
+  );
+}
+
+function createMockAgyAcpScript(filePath: string): void {
+  fs.writeFileSync(
+    filePath,
+    `
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } }) + "\\n");
+  } else if (msg.method === "session/new") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-sess-1" } }) + "\\n");
+  } else if (msg.method === "session/prompt") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params?.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "AGY OK" } }
+      }
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }) + "\\n");
+  }
+});
+`,
+    "utf8"
+  );
+}
+
+describe("Multi-ACP Engine Authentication, Persistence & Guided OAuth", () => {
+  let tmpDir: string;
+  let enginesDir: string;
+  let homeDir: string;
+  let hub: HubServerHandle;
+  let baseUrl: string;
+  const ADMIN_TOKEN = "engine-auth-test-token";
+  const AUTH = { Authorization: `Bearer ${ADMIN_TOKEN}` };
+
+  let openedBrowserUrls: string[] = [];
+  let closedTabIds: string[] = [];
+  let mockBrowserTabs: Array<{ id: string; url: string; type?: string }> = [];
+
+  beforeAll(async () => {
+    process.env.AGY_SKIP_WARMUP = "1";
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-engine-auth-"));
+    enginesDir = path.join(tmpDir, "engines");
+    homeDir = path.join(tmpDir, "home");
+    fs.mkdirSync(enginesDir, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    const mockAgyScript = path.join(tmpDir, "mock-agy.mjs");
+    const mockCodexScript = path.join(tmpDir, "mock-codex.mjs");
+    const mockClaudeScript = path.join(tmpDir, "mock-claude.mjs");
+    createMockAgyAcpScript(mockAgyScript);
+    createMockCodexOAuthAcpScript(mockCodexScript);
+    createMockClaudeApiOnlyAcpScript(mockClaudeScript);
+
+    hub = await createHubServer({
+      port: 0,
+      host: "127.0.0.1",
+      dbPath: path.join(tmpDir, "hub.sqlite"),
+      workspaceDir: path.join(tmpDir, "workspace"),
+      acpCommand: process.execPath,
+      acpArgs: [mockAgyScript],
+      authMode: "token",
+      token: ADMIN_TOKEN,
+      enginesDir,
+      engineHomeDir: homeDir,
+      engineDetector: () => [
+        {
+          id: "agy",
+          name: "AGY (Antigravity)",
+          command: process.execPath,
+          installed: true,
+          description: "AGY",
+          launchArgs: [mockAgyScript],
+        },
+        {
+          id: "claude",
+          name: "Claude Code",
+          command: process.execPath,
+          installed: true,
+          description: "Claude",
+          launchArgs: [mockClaudeScript],
+        },
+        {
+          id: "codex",
+          name: "OpenAI Codex",
+          command: process.execPath,
+          installed: true,
+          description: "Codex",
+          launchArgs: [mockCodexScript],
+        },
+        {
+          id: "opencode",
+          name: "OpenCode",
+          command: "opencode",
+          installed: true,
+          description: "OpenCode",
+        },
+      ],
+      engineAuthOptions: {
+        cdpPollIntervalMs: 80,
+        urlCaptureTimeoutMs: 8_000,
+        probeBrowserAvailable: async () => true,
+        openBrowserUrl: async (url) => {
+          openedBrowserUrls.push(url);
+          return true;
+        },
+        listBrowserTabs: async () => mockBrowserTabs,
+        closeBrowserTab: async (tabId) => {
+          closedTabIds.push(tabId);
+        },
+      },
+    });
+    baseUrl = `http://127.0.0.1:${hub.port}`;
+  });
+
+  afterAll(async () => {
+    await hub?.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  it("returns enriched AcpEngineInfo fields, blocks unauthenticated switch with 409 AUTH_REQUIRED, and supports activate: true on API key save", async () => {
+    const listRes = await fetch(`${baseUrl}/api/engines`, { headers: AUTH });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { active: string; engines: AcpEngineInfo[] };
+    expect(listJson.active).toBe("agy");
+
+    const agy = listJson.engines.find((e) => e.id === "agy")!;
+    const codex = listJson.engines.find((e) => e.id === "codex")!;
+    const claude = listJson.engines.find((e) => e.id === "claude")!;
+    const opencode = listJson.engines.find((e) => e.id === "opencode")!;
+
+    expect(agy.hasCredentials).toBe(true);
+    expect(agy.authMethod).toBe("oauth");
+    expect(agy.credentialHint).toBe("Google ✓");
+    expect(agy.supportsOAuth).toBe(true);
+    expect(agy.oauthLabel).toBe("Compte Google (AGY)");
+
+    expect(codex.hasCredentials).toBe(false);
+    expect(codex.authMethod).toBe("none");
+    expect(codex.supportsOAuth).toBe(true);
+    expect(codex.oauthLabel).toBe("ChatGPT (Plus / Pro)");
+
+    expect(claude.hasCredentials).toBe(false);
+    expect(claude.supportsOAuth).toBe(true);
+    expect(claude.oauthLabel).toBe("Compte Claude");
+
+    expect(opencode.hasCredentials).toBe(false);
+    expect(opencode.supportsOAuth).toBe(false);
+    expect(opencode.oauthLabel).toBeNull();
+
+    // Switching to unauthenticated `codex` returns HTTP 409 AUTH_REQUIRED without mutating active engine!
+    const guardRes = await fetch(`${baseUrl}/api/engines/active`, {
+      method: "PATCH",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "codex" }),
+    });
+    expect(guardRes.status).toBe(409);
+    const guardJson = (await guardRes.json()) as {
+      ok: boolean;
+      code: string;
+      engineId: string;
+      engine: AcpEngineInfo;
+      engines: AcpEngineInfo[];
+      error: string;
+    };
+    expect(guardJson.ok).toBe(false);
+    expect(guardJson.code).toBe("AUTH_REQUIRED");
+    expect(guardJson.engineId).toBe("codex");
+    expect(guardJson.engine.id).toBe("codex");
+    expect(guardJson.engines).toHaveLength(4);
+    expect(guardJson.error).toContain("OpenAI Codex");
+
+    // Verify active engine is STILL `agy`
+    const afterGuard = (await (await fetch(`${baseUrl}/api/engines`, { headers: AUTH })).json()) as { active: string };
+    expect(afterGuard.active).toBe("agy");
+
+    // Saving API key with `activate: true` immediately switches active engine to `codex`
+    const saveRes = await fetch(`${baseUrl}/api/engines/codex/credentials`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey: "sk-proj-activate-test9a1f", activate: true }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saveJson = (await saveRes.json()) as {
+      ok: boolean;
+      active: string;
+      hasCredentials: boolean;
+      credentialHint: string;
+      engine: AcpEngineInfo;
+    };
+    expect(saveJson.ok).toBe(true);
+    expect(saveJson.active).toBe("codex");
+    expect(saveJson.hasCredentials).toBe(true);
+    expect(saveJson.credentialHint).toBe("sk-p…9a1f");
+    expect(saveJson.engine.authMethod).toBe("api_key");
+
+    // Deleting active `codex` credentials cleans up and falls back to authenticated `agy`
+    const delRes = await fetch(`${baseUrl}/api/engines/codex/credentials`, {
+      method: "DELETE",
+      headers: AUTH,
+    });
+    expect(delRes.status).toBe(200);
+    const delJson = (await delRes.json()) as { ok: boolean; active: string; engine: AcpEngineInfo };
+    expect(delJson.ok).toBe(true);
+    expect(delJson.active).toBe("agy");
+    expect(delJson.engine.hasCredentials).toBe(false);
+    expect(delJson.engine.authMethod).toBe("none");
+  });
+
+  it("auto-migrates legacy ~/.codex/auth.json into persistent CODEX_HOME and injects persistent config dirs in getActiveEngineEnv", async () => {
+    const cfgPaths = getEngineConfigPaths(enginesDir);
+    const legacyDir = path.join(homeDir, ".codex");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    // Empty/null auth.json must NOT be treated as valid credentials
+    fs.writeFileSync(path.join(legacyDir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: null, tokens: null }), "utf8");
+
+    const beforeValid = (await (await fetch(`${baseUrl}/api/engines`, { headers: AUTH })).json()) as {
+      engines: AcpEngineInfo[];
+    };
+    expect(beforeValid.engines.find((e) => e.id === "codex")?.hasCredentials).toBe(false);
+
+    // Clean empty migrated file, write real legacy OAuth session
+    fs.rmSync(cfgPaths.codexAuthFile, { force: true });
+    fs.writeFileSync(
+      path.join(legacyDir, "auth.json"),
+      JSON.stringify({ tokens: { access_token: "legacy_oauth_tok", refresh_token: "legacy_ref" } }),
+      "utf8"
+    );
+
+    const afterValid = (await (await fetch(`${baseUrl}/api/engines`, { headers: AUTH })).json()) as {
+      engines: AcpEngineInfo[];
+    };
+    const codex = afterValid.engines.find((e) => e.id === "codex")!;
+    expect(codex.hasCredentials).toBe(true);
+    expect(codex.authMethod).toBe("oauth");
+    expect(codex.credentialHint).toBe("ChatGPT ✓");
+    expect(fs.existsSync(cfgPaths.codexAuthFile)).toBe(true);
+
+    // Verify persistent config dirs injected into child env
+    const env = getActiveEngineEnv(hub.db, (hub as unknown as { secretCipher?: never }).secretCipher ?? ({ decryptJson: () => null } as never), "codex", enginesDir);
+    expect(env.CODEX_HOME).toBe(cfgPaths.codexHome);
+    expect(env.CLAUDE_CONFIG_DIR).toBe(cfgPaths.claudeConfigDir);
+    expect(env.XDG_DATA_HOME).toBe(cfgPaths.xdgDataHome);
+    expect(env.XDG_CONFIG_HOME).toBe(cfgPaths.xdgConfigHome);
+
+    // Clean up both persistent and legacy files via DELETE endpoint
+    const delRes = await fetch(`${baseUrl}/api/engines/codex/credentials`, {
+      method: "DELETE",
+      headers: AUTH,
+    });
+    expect(delRes.status).toBe(200);
+    expect(fs.existsSync(cfgPaths.codexAuthFile)).toBe(false);
+    expect(fs.existsSync(path.join(legacyDir, "auth.json"))).toBe(false);
+  });
+
+  it("completes guided Codex OAuth flow (start -> status -> SSRF reject -> complete -> persisted CODEX_HOME/auth.json & auto-activate)", async () => {
+    const startRes = await fetch(`${baseUrl}/api/engines/codex/auth/start`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ openInBrowser: false }),
+    });
+    expect(startRes.status).toBe(200);
+    const started = (await startRes.json()) as {
+      ok: boolean;
+      sessionId: string;
+      engineId: string;
+      authUrl: string;
+      openedInBrowser: boolean;
+      browserAvailable: boolean;
+      status: string;
+      instructions: string;
+    };
+    expect(started.ok).toBe(true);
+    expect(started.engineId).toBe("codex");
+    expect(started.status).toBe("pending");
+    expect(started.openedInBrowser).toBe(false);
+    expect(started.browserAvailable).toBe(true);
+    expect(started.authUrl).toMatch(/^https:\/\/auth\.openai\.com\/oauth\/authorize\?/);
+
+    // Status reports pending
+    const statusPending = (await (
+      await fetch(`${baseUrl}/api/engines/codex/auth/status?sessionId=${encodeURIComponent(started.sessionId)}`, {
+        headers: AUTH,
+      })
+    ).json()) as { status: string };
+    expect(statusPending.status).toBe("pending");
+
+    // SSRF guard: reject non-localhost callback URL
+    const ssrfRes = await fetch(`${baseUrl}/api/engines/codex/auth/complete`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: started.sessionId,
+        callbackUrlOrCode: "https://evil.example/auth/callback?code=steal",
+      }),
+    });
+    expect(ssrfRes.status).toBe(400);
+
+    // Extract captured redirect_uri from authUrl and submit valid callback URL
+    const redirectUri = new URL(started.authUrl).searchParams.get("redirect_uri")!;
+    const completeRes = await fetch(`${baseUrl}/api/engines/codex/auth/complete`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: started.sessionId,
+        callbackUrlOrCode: `${redirectUri}?code=codex_manual_ok&state=state123`,
+        activate: true,
+      }),
+    });
+    expect(completeRes.status).toBe(200);
+    const completed = (await completeRes.json()) as {
+      ok: boolean;
+      active: string;
+      engine: AcpEngineInfo;
+      engines: AcpEngineInfo[];
+    };
+    expect(completed.ok).toBe(true);
+    expect(completed.active).toBe("codex");
+    expect(completed.engine.hasCredentials).toBe(true);
+    expect(completed.engine.authMethod).toBe("oauth");
+    expect(completed.engine.credentialHint).toBe("ChatGPT ✓");
+    expect(fs.existsSync(getEngineConfigPaths(enginesDir).codexAuthFile)).toBe(true);
+
+    // Status now reports completed
+    const statusDone = (await (
+      await fetch(`${baseUrl}/api/engines/codex/auth/status?sessionId=${encodeURIComponent(started.sessionId)}`, {
+        headers: AUTH,
+      })
+    ).json()) as { status: string; active: string };
+    expect(statusDone.status).toBe("completed");
+    expect(statusDone.active).toBe("codex");
+
+    // Verify a real chat turn works on the newly authenticated `codex` engine!
+    const chatRes = await fetch(`${baseUrl}/api/messages`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Bonjour Codex" }),
+    });
+    expect(chatRes.status).toBe(200);
+    const chatJson = (await chatRes.json()) as { assistantMessage: { text: string } };
+    expect(chatJson.assistantMessage.text).toContain("Codex OK");
+  });
+
+  it("auto-completes Codex OAuth via VM Chrome CDP tab watcher when openInBrowser: true and supports cancel", async () => {
+    // Delete credentials first to start clean
+    await fetch(`${baseUrl}/api/engines/codex/credentials`, { method: "DELETE", headers: AUTH });
+    openedBrowserUrls = [];
+    closedTabIds = [];
+    mockBrowserTabs = [];
+
+    const wsEvents: Array<Record<string, unknown>> = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws?token=${encodeURIComponent(ADMIN_TOKEN)}`);
+    await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+    ws.on("message", (raw) => {
+      try {
+        wsEvents.push(JSON.parse(String(raw)) as Record<string, unknown>);
+      } catch {
+        // Ignore
+      }
+    });
+
+    try {
+      const startRes = await fetch(`${baseUrl}/api/engines/codex/auth/start`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ openInBrowser: true }),
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as {
+        sessionId: string;
+        authUrl: string;
+        openedInBrowser: boolean;
+      };
+      expect(started.openedInBrowser).toBe(true);
+      expect(openedBrowserUrls).toEqual([started.authUrl]);
+
+      // Simulate VM Chrome navigating to the localhost callback URL
+      const redirectUri = new URL(started.authUrl).searchParams.get("redirect_uri")!;
+      mockBrowserTabs = [
+        { id: "tab-oauth-1", type: "page", url: `${redirectUri}?code=cdp_auto_code&state=state123` },
+      ];
+
+      // Poll status until auto-completed
+      let finalStatus = "pending";
+      for (let i = 0; i < 40; i++) {
+        const s = (await (
+          await fetch(`${baseUrl}/api/engines/codex/auth/status?sessionId=${encodeURIComponent(started.sessionId)}`, {
+            headers: AUTH,
+          })
+        ).json()) as { status: string; active: string };
+        finalStatus = s.status;
+        if (finalStatus === "completed") break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      expect(finalStatus).toBe("completed");
+      expect(closedTabIds).toContain("tab-oauth-1");
+      expect(wsEvents.some((e) => e.type === "engine:auth_completed" && e.engineId === "codex")).toBe(true);
+
+      // Verify cancel cleans up a pending session cleanly
+      const cancelStart = (await (
+        await fetch(`${baseUrl}/api/engines/codex/auth/start`, {
+          method: "POST",
+          headers: { ...AUTH, "Content-Type": "application/json" },
+          body: JSON.stringify({ openInBrowser: false }),
+        })
+      ).json()) as { sessionId: string };
+      const cancelRes = await fetch(`${baseUrl}/api/engines/codex/auth/cancel`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: cancelStart.sessionId }),
+      });
+      expect(cancelRes.status).toBe(200);
+      const afterCancel = (await (
+        await fetch(`${baseUrl}/api/engines/codex/auth/status?sessionId=${encodeURIComponent(cancelStart.sessionId)}`, {
+          headers: AUTH,
+        })
+      ).json()) as { status: string };
+      expect(afterCancel.status).toBe("expired");
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("survives shared-loopback ECONNREFUSED race mid-token-exchange without killing codex-acp and coalesces finalizeSuccess once", async () => {
+    await fetch(`${baseUrl}/api/engines/codex/credentials`, { method: "DELETE", headers: AUTH });
+    openedBrowserUrls = [];
+    closedTabIds = [];
+    mockBrowserTabs = [];
+
+    const cfgPaths = getEngineConfigPaths(enginesDir);
+    fs.mkdirSync(cfgPaths.codexHome, { recursive: true });
+    // Instruct mock codex-acp to close its callback port immediately after emitting authUrl,
+    // then resolve `authenticate` + write auth.json 350ms later while CDP watcher sees the callback tab.
+    fs.writeFileSync(path.join(cfgPaths.codexHome, "simulate-shared-loopback-race"), "1", "utf8");
+
+    const wsEvents: Array<Record<string, unknown>> = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws?token=${encodeURIComponent(ADMIN_TOKEN)}`);
+    await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+    ws.on("message", (raw) => {
+      try {
+        wsEvents.push(JSON.parse(String(raw)) as Record<string, unknown>);
+      } catch {
+        // Ignore
+      }
+    });
+
+    try {
+      const startRes = await fetch(`${baseUrl}/api/engines/codex/auth/start`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ openInBrowser: true }),
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as { sessionId: string; authUrl: string };
+      const redirectUri = new URL(started.authUrl).searchParams.get("redirect_uri")!;
+
+      // Wait briefly so mock codex-acp has closed its callback port -> CDP fetch hits ECONNREFUSED!
+      await new Promise((r) => setTimeout(r, 120));
+      mockBrowserTabs = [
+        { id: "tab-race-1", type: "page", url: `${redirectUri}?code=shared_loopback_code&state=state123` },
+      ];
+
+      let finalStatus = "pending";
+      for (let i = 0; i < 40; i++) {
+        const s = (await (
+          await fetch(`${baseUrl}/api/engines/codex/auth/status?sessionId=${encodeURIComponent(started.sessionId)}`, {
+            headers: AUTH,
+          })
+        ).json()) as { status: string };
+        finalStatus = s.status;
+        if (finalStatus === "completed" || finalStatus === "failed") break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      expect(finalStatus).toBe("completed");
+      expect(fs.existsSync(cfgPaths.codexAuthFile)).toBe(true);
+      // Coalescing check: engine:auth_completed must be broadcast EXACTLY once!
+      await new Promise((r) => setTimeout(r, 120));
+      const completedEvents = wsEvents.filter((e) => e.type === "engine:auth_completed" && e.engineId === "codex");
+      expect(completedEvents).toHaveLength(1);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("handles API-key-only Claude ACP cleanly and rejects OAuth on OpenCode", async () => {
+    const claudeStart = await fetch(`${baseUrl}/api/engines/claude/auth/start`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ openInBrowser: false }),
+    });
+    expect(claudeStart.status).toBe(400);
+    const claudeJson = (await claudeStart.json()) as { ok: boolean; error: string };
+    expect(claudeJson.ok).toBe(false);
+    expect(claudeJson.error).toContain("ANTHROPIC_API_KEY");
+
+    const opencodeStart = await fetch(`${baseUrl}/api/engines/opencode/auth/start`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ openInBrowser: false }),
+    });
+    expect(opencodeStart.status).toBe(400);
+  });
+
+  it("recovers gracefully from ACP auth errors during chat, broadcasts engine:auth_required, and flips hasCredentials to false", async () => {
+    expect(isAcpAuthError("Authentication required")).toBe(true);
+    expect(isAcpAuthError("Invalid API key provided")).toBe(true);
+    expect(isAcpAuthError("Network timeout")).toBe(false);
+
+    const wsEvents: Array<Record<string, unknown>> = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws?token=${encodeURIComponent(ADMIN_TOKEN)}`);
+    await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+    ws.on("message", (raw) => {
+      try {
+        wsEvents.push(JSON.parse(String(raw)) as Record<string, unknown>);
+      } catch {
+        // Ignore
+      }
+    });
+
+    try {
+      // Codex is currently active with OAuth from previous test; trigger expired OAuth auth error during chat
+      const res = await fetch(`${baseUrl}/api/messages`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "SIMULATE_EXPIRED_OAUTH" }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { assistantMessage: { text: string } };
+      expect(body.assistantMessage.text).toContain("OpenAI Codex");
+      expect(body.assistantMessage.text).toContain("Connecter");
+      expect(body.assistantMessage.text).toContain("AGY");
+
+      // Give WS event a brief tick to arrive
+      await new Promise((r) => setTimeout(r, 80));
+      const authEvent = wsEvents.find((e) => e.type === "engine:auth_required") as
+        | {
+            type: string;
+            engineId: string;
+            engineName: string;
+            supportsOAuth: boolean;
+            oauthLabel: string | null;
+            envKeyName: string | null;
+          }
+        | undefined;
+      expect(authEvent).toBeDefined();
+      expect(authEvent?.engineId).toBe("codex");
+      expect(authEvent?.engineName).toBe("OpenAI Codex");
+      expect(authEvent?.supportsOAuth).toBe(true);
+      expect(authEvent?.oauthLabel).toBe("ChatGPT (Plus / Pro)");
+      expect(authEvent?.envKeyName).toBe("OPENAI_API_KEY");
+
+      // Verify hasCredentials flipped to false immediately after runtime OAuth expiration
+      const enginesAfter = (await (await fetch(`${baseUrl}/api/engines`, { headers: AUTH })).json()) as {
+        engines: AcpEngineInfo[];
+      };
+      expect(enginesAfter.engines.find((e) => e.id === "codex")?.hasCredentials).toBe(false);
+    } finally {
+      ws.close();
+    }
+  });
+});

@@ -9,8 +9,18 @@ import type {
   ToolEventRecord,
 } from "./db.js";
 import { sendPushNotification, type SendPushOptions } from "./push.js";
+import { isAcpAuthError } from "./engines.js";
 
 export type DeliveryOutcome = "started" | "steered" | "queued" | "held_approval" | "cancelled";
+
+export interface ChatAuthErrorRecovery {
+  engineId: string;
+  engineName: string;
+  supportsOAuth: boolean;
+  oauthLabel: string | null;
+  envKeyName: string | null;
+  recoveryMessage: string;
+}
 
 export interface ActiveRunSnapshot {
   runId: string;
@@ -48,6 +58,7 @@ export interface ChatOrchestratorOptions {
   getActiveEngineId: () => string;
   hasPendingApproval: () => boolean;
   broadcast: (event: Record<string, unknown>) => void;
+  onAuthError?: (engineId: string, errorMessage: string) => ChatAuthErrorRecovery | null;
   pushOptions?: SendPushOptions;
 }
 
@@ -806,6 +817,27 @@ export class ChatOrchestrator {
           });
         } catch {
           // Non-fatal
+        }
+        if (isAcpAuthError(errorMsg) && this.opts.onAuthError) {
+          const recovery = this.opts.onAuthError(this.opts.getActiveEngineId(), errorMsg);
+          if (recovery) {
+            const assistantMessage = this.db.addMessage({
+              threadId,
+              role: "assistant",
+              text: recovery.recoveryMessage,
+            });
+            this.opts.broadcast({
+              type: "engine:auth_required",
+              engineId: recovery.engineId,
+              engineName: recovery.engineName,
+              supportsOAuth: recovery.supportsOAuth,
+              oauthLabel: recovery.oauthLabel,
+              envKeyName: recovery.envKeyName,
+            });
+            this.opts.broadcast({ type: "chat:done", runId, threadId, message: assistantMessage });
+            this.opts.broadcast({ type: "threads:updated", threads: this.db.listThreads() });
+            return { userMessage, assistantMessage };
+          }
         }
         this.opts.broadcast({ type: "chat:error", runId, threadId, error: errorMsg });
         throw err;

@@ -427,27 +427,113 @@ data class AcpEngineInfo(
     val packageName: String? = null,
     val envKeyName: String? = null,
     val hasCredentials: Boolean = false,
-    val credentialHint: String? = null
+    val credentialHint: String? = null,
+    val authMethod: String = "none",
+    val supportsOAuth: Boolean = false,
+    val oauthLabel: String? = null
 )
 
 @Serializable
 data class EnginesResponse(
     val ok: Boolean = true,
-    val active: String = "agy",
+    val code: String? = null,
+    val engineId: String? = null,
+    val active: String = "",
     val engines: List<AcpEngineInfo> = emptyList(),
     val engine: AcpEngineInfo? = null,
+    val hasCredentials: Boolean? = null,
+    val credentialHint: String? = null,
+    val envKeyName: String? = null,
     val message: String? = null,
     val error: String? = null
 )
 
 @Serializable
 data class SetActiveEngineRequest(
-    val id: String
+    val id: String,
+    val force: Boolean = false
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class EngineCredentialsRequest(
+    val apiKey: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val activate: Boolean = true
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class EngineAuthStartRequest(
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val openInBrowser: Boolean = false
 )
 
 @Serializable
-data class EngineCredentialsRequest(
-    val apiKey: String
+data class EngineAuthStartResponse(
+    val ok: Boolean = false,
+    val sessionId: String? = null,
+    val engineId: String? = null,
+    val authUrl: String? = null,
+    val openedInBrowser: Boolean = false,
+    val browserAvailable: Boolean = false,
+    val status: String = "pending",
+    val instructions: String? = null,
+    val error: String? = null
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class EngineAuthCompleteRequest(
+    val sessionId: String,
+    val callbackUrlOrCode: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val activate: Boolean = true
+)
+
+@Serializable
+data class EngineAuthCompleteResponse(
+    val ok: Boolean = false,
+    val active: String? = null,
+    val engine: AcpEngineInfo? = null,
+    val engines: List<AcpEngineInfo> = emptyList(),
+    val error: String? = null
+)
+
+@Serializable
+data class EngineAuthStatusResponse(
+    val ok: Boolean = false,
+    val sessionId: String? = null,
+    val engineId: String? = null,
+    val status: String = "pending",
+    val error: String? = null,
+    val active: String? = null,
+    val engine: AcpEngineInfo? = null,
+    val engines: List<AcpEngineInfo> = emptyList()
+)
+
+@Serializable
+data class EngineAuthCancelRequest(
+    val sessionId: String? = null
+)
+
+data class EngineAuthRequiredNotice(
+    val engineId: String,
+    val engineName: String,
+    val supportsOAuth: Boolean = false,
+    val oauthLabel: String? = null,
+    val envKeyName: String? = null
+)
+
+data class EngineAuthSessionUi(
+    val engineId: String,
+    val sessionId: String? = null,
+    val authUrl: String? = null,
+    val openedInBrowser: Boolean = false,
+    val browserAvailable: Boolean = true,
+    val instructions: String? = null,
+    val status: String = "idle",
+    val error: String? = null
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -777,6 +863,18 @@ sealed interface WsEvent {
     data class ThreadsUpdated(val threads: List<ThreadRecord>) : WsEvent
     data class ArtifactsUpdated(val artifacts: List<ArtifactRecord>) : WsEvent
     data class EnginesUpdated(val active: String, val engines: List<AcpEngineInfo>) : WsEvent
+    data class EngineAuthRequired(
+        val engineId: String,
+        val engineName: String,
+        val supportsOAuth: Boolean = false,
+        val oauthLabel: String? = null,
+        val envKeyName: String? = null
+    ) : WsEvent
+    data class EngineAuthCompleted(
+        val engineId: String,
+        val active: String = "",
+        val engines: List<AcpEngineInfo> = emptyList()
+    ) : WsEvent
     data class ThreadReset(val threadId: String = "main") : WsEvent
     data class Unknown(val type: String) : WsEvent
 }
@@ -905,6 +1003,19 @@ fun parseWsEvent(raw: String): WsEvent {
         "engines:updated" -> WsEvent.EnginesUpdated(
             active = obj["active"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             engines = hubJson.decodeFromJsonElement<List<AcpEngineInfo>>(obj.getValue("engines"))
+        )
+        "engine:auth_required" -> WsEvent.EngineAuthRequired(
+            engineId = obj["engineId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            engineName = obj["engineName"]?.jsonPrimitive?.contentOrNull
+                ?: obj["engineId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            supportsOAuth = obj["supportsOAuth"]?.jsonPrimitive?.booleanOrNull ?: false,
+            oauthLabel = obj["oauthLabel"]?.jsonPrimitive?.contentOrNull,
+            envKeyName = obj["envKeyName"]?.jsonPrimitive?.contentOrNull
+        )
+        "engine:auth_completed" -> WsEvent.EngineAuthCompleted(
+            engineId = obj["engineId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            active = obj["active"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            engines = obj["engines"]?.let { hubJson.decodeFromJsonElement<List<AcpEngineInfo>>(it) } ?: emptyList()
         )
         "thread:reset" -> WsEvent.ThreadReset(threadId = threadIdField ?: "main")
         else -> WsEvent.Unknown(type)

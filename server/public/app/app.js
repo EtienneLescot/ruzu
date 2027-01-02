@@ -197,8 +197,11 @@ const state = {
 
   engines: [],
   activeEngine: "agy",
+  settingsTab: "ai", // ai | permissions | server
   installingEngines: new Set(),
   openEngineCreds: new Set(),
+  engineAuthRequired: null, // { engineId, engineName, supportsOAuth, oauthLabel, envKeyName }
+  engineAuthModal: null, // { engineId, sessionId, authUrl, status, instructions, openedInBrowser, browserAvailable, pollTimer, error, busy }
   pairedDevices: [],
 
   webPushSubscribed: false,
@@ -728,7 +731,10 @@ async function apiFetch(url, opts = {}) {
   }
 
   if (!res.ok) {
-    throw new Error(data?.error || `Erreur HTTP ${res.status}`);
+    const err = new Error(data?.error || `Erreur HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -944,6 +950,7 @@ function updateConnectionIndicators() {
     dot.className = "status-dot err";
     txt.textContent = "Hors ligne";
   }
+  renderHealthCards();
 }
 
 function generateClientMessageId() {
@@ -1287,9 +1294,44 @@ function handleWsEvent(evt) {
         else state.installingEngines.delete(eng.id);
       }
     }
+    const activeInfo = state.engines.find((e) => e.id === state.activeEngine);
+    if (state.engineAuthRequired && activeInfo?.hasCredentials) {
+      state.engineAuthRequired = null;
+      renderEngineAuthBanner();
+    }
     renderEngines();
     updateSidebarEnginePill();
     updateTopbar();
+    return;
+  }
+
+  if (type === "engine:auth_required") {
+    state.engineAuthRequired = {
+      engineId: String(evt.engineId || state.activeEngine || "codex"),
+      engineName: String(evt.engineName || evt.engineId || "Moteur IA"),
+      supportsOAuth: Boolean(evt.supportsOAuth),
+      oauthLabel: evt.oauthLabel ? String(evt.oauthLabel) : null,
+      envKeyName: evt.envKeyName ? String(evt.envKeyName) : null,
+    };
+    renderEngineAuthBanner();
+    return;
+  }
+
+  if (type === "engine:auth_completed") {
+    if (typeof evt.active === "string") state.activeEngine = evt.active;
+    if (Array.isArray(evt.engines)) state.engines = evt.engines;
+    if (state.engineAuthRequired?.engineId === evt.engineId) {
+      state.engineAuthRequired = null;
+      renderEngineAuthBanner();
+    }
+    if (state.engineAuthModal?.engineId === evt.engineId) {
+      closeEngineAuthModal(false);
+      if (state.currentView === "browser") navigateTo("settings", { settingsTab: "ai" });
+    }
+    renderEngines();
+    updateSidebarEnginePill();
+    updateTopbar();
+    showToast(`${evt.engine?.name || evt.engineId} connecté et activé !`, "positive");
     return;
   }
 
@@ -1664,13 +1706,24 @@ function updateNavBadges() {
 
 const VIEW_META = {
   chat: { title: "Fil principal", subtitle: "Assistant autonome souverain" },
-  connectors: { title: "Connecteurs & MCP", subtitle: "APIs natives et serveurs MCP distants protégés par Sentinel" },
-  routines: { title: "Veille & Routines", subtitle: "Veilles silencieuses, briefs récurrents et rappels ponctuels" },
-  memory: { title: "Mémoire & Activité", subtitle: "Souvenirs persistants et journal chronologique Sentinel" },
+  connectors: { title: "Comptes & MCP", subtitle: "Services connectés et serveurs MCP protégés par Sentinel" },
   files: { title: "Fichiers & Livrables", subtitle: "Documents et exports générés sur ta VM" },
   browser: { title: "Navigateur Live", subtitle: "Chrome isolé de ta VM · Reprise en main directe" },
-  settings: { title: "Réglages", subtitle: "Moteur ACP, santé VM, apparence et session" },
+  settings: { title: "Réglages", subtitle: "Ton IA, autorisations et serveur privé" },
 };
+
+function setSettingsTab(tab) {
+  const clean = tab === "permissions" || tab === "server" ? tab : "ai";
+  state.settingsTab = clean;
+  $("settings-tabs")?.querySelectorAll("[data-stab]").forEach((btn) => {
+    const active = btn.dataset.stab === clean;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  $("settings-panel-ai")?.classList.toggle("hidden", clean !== "ai");
+  $("settings-panel-permissions")?.classList.toggle("hidden", clean !== "permissions");
+  $("settings-panel-server")?.classList.toggle("hidden", clean !== "server");
+}
 
 function navigateTo(view, opts = {}) {
   const valid = VIEW_META[view] ? view : "chat";
@@ -1701,26 +1754,18 @@ function navigateTo(view, opts = {}) {
   } else if (valid === "connectors") {
     void loadConnectors();
     void loadChannels();
-  } else if (valid === "routines") {
-    void loadRoutines();
-    void loadNotificationPreferences();
-  } else if (valid === "memory") {
-    if (opts.subtab === "activity" || opts.subtab === "memories") {
-      setMemorySubTab(opts.subtab);
-    }
-    void loadProfile();
-    void loadMemories();
-    void loadActivity();
   } else if (valid === "files") {
     void loadArtifacts();
   } else if (valid === "browser") {
     void ensureLiveBrowserLoaded();
     void loadBrowserTabs();
   } else if (valid === "settings") {
+    if (opts.settingsTab) {
+      setSettingsTab(opts.settingsTab);
+    }
     void loadEngines();
     void loadHealth();
     void loadPairedDevices();
-    void loadNotificationPreferences();
     void refreshPermissionsUi();
   }
 }
@@ -1771,7 +1816,7 @@ function parseDeepLink(rawInput) {
       return { kind: "thread", id, canonicalHash: `#thread/${encodeURIComponent(id)}` };
     }
     if (rawInput.channel === "watchers" || rawInput.channel === "routines") {
-      return { kind: "view", view: "routines", canonicalHash: "#routines" };
+      return { kind: "view", view: "chat", canonicalHash: "#chat" };
     }
     return null;
   }
@@ -1840,23 +1885,17 @@ function parseDeepLink(rawInput) {
     };
   }
   if (head === "browser") return { kind: "view", view: "browser", canonicalHash: "#browser" };
-  if (head === "routines" || head === "watchers") return { kind: "view", view: "routines", canonicalHash: "#routines" };
-  if (head === "quiet-hours") {
-    return { kind: "view", view: "routines", scrollTarget: "quiet-hours-section", canonicalHash: "#quiet-hours" };
+  if (head === "routines" || head === "watchers" || head === "quiet-hours" || head === "profile" || head === "memory" || head === "activity") {
+    return { kind: "view", view: "chat", canonicalHash: "#chat" };
   }
   if (head === "extensions" || head === "connectors") return { kind: "view", view: "connectors", canonicalHash: "#extensions" };
   if (head === "channels") {
     return { kind: "view", view: "connectors", scrollTarget: "external-channels-section", canonicalHash: "#channels" };
   }
-  if (head === "profile") {
-    return { kind: "view", view: "memory", subtab: "memories", scrollTarget: "profile-card-details", canonicalHash: "#profile" };
-  }
-  if (head === "memory") return { kind: "view", view: "memory", subtab: "memories", canonicalHash: "#memory" };
-  if (head === "activity") return { kind: "view", view: "memory", subtab: "activity", canonicalHash: "#activity" };
   if (head === "artifacts" || head === "files") return { kind: "view", view: "files", canonicalHash: "#artifacts" };
   if (head === "settings") return { kind: "view", view: "settings", canonicalHash: "#settings" };
   if (head === "permissions") {
-    return { kind: "view", view: "settings", scrollTarget: "permissions-section", canonicalHash: "#permissions" };
+    return { kind: "view", view: "settings", settingsTab: "permissions", scrollTarget: "permissions-section", canonicalHash: "#permissions" };
   }
   if (head === "voice") return { kind: "view", view: "chat", canonicalHash: "#chat" };
   if (head === "chat" || head === "home") return { kind: "view", view: "chat", canonicalHash: "#chat" };
@@ -1928,7 +1967,7 @@ async function handleDeepLink(rawTarget, opts = {}) {
   }
 
   if (parsed.kind === "view") {
-    navigateTo(parsed.view, { skipHash: true, subtab: parsed.subtab });
+    navigateTo(parsed.view, { skipHash: true, subtab: parsed.subtab, settingsTab: parsed.settingsTab });
     if (!opts.skipHash && parsed.canonicalHash && location.hash !== parsed.canonicalHash) {
       history.replaceState(null, "", parsed.canonicalHash);
     }
@@ -4843,6 +4882,317 @@ function updateSidebarEnginePill() {
   el.textContent = eng?.name || state.activeEngine.toUpperCase();
 }
 
+function renderEngineAuthBanner() {
+  const banner = $("engine-auth-banner");
+  if (!banner) return;
+  const info = state.engineAuthRequired;
+  if (!info) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+  const showFallbackAgy = info.engineId !== "agy";
+  banner.classList.remove("hidden");
+  banner.innerHTML =
+    `<div class="engine-auth-banner-inner">` +
+      `<div class="engine-auth-banner-text">` +
+        `<span class="pill-badge warn">Connexion requise</span>` +
+        `<span><strong>${escapeHtml(info.engineName)}</strong> nécessite une connexion avant de répondre.</span>` +
+      `</div>` +
+      `<div class="engine-auth-banner-actions">` +
+        `<button type="button" class="btn btn-primary btn-sm" data-banner-connect-engine="${escapeHtml(info.engineId)}">Connecter ${escapeHtml(info.engineName)}</button>` +
+        (showFallbackAgy
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-banner-fallback-agy="1">Revenir sur AGY</button>`
+          : "") +
+      `</div>` +
+    `</div>`;
+}
+
+function renderBrowserEngineAuthBar() {
+  const bar = $("browser-engine-auth-bar");
+  if (!bar) return;
+  const flow = state.engineAuthModal;
+  if (!flow || flow.status !== "pending" || !flow.openedInBrowser) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  const eng = state.engines.find((e) => e.id === flow.engineId);
+  const name = eng?.name || flow.engineId.toUpperCase();
+  bar.classList.remove("hidden");
+  bar.innerHTML =
+    `<div class="engine-auth-banner-inner">` +
+      `<div class="engine-auth-banner-text">` +
+        `<span class="spinner-inline"></span>` +
+        `<span>Connexion <strong>${escapeHtml(name)}</strong> en cours — connecte-toi ci-dessous, Ruzu finalise automatiquement.</span>` +
+      `</div>` +
+      `<div class="engine-auth-banner-actions">` +
+        `<button type="button" class="btn btn-secondary btn-sm" data-browser-auth-resume="1">Options / Coller URL</button>` +
+        `<button type="button" class="btn btn-danger btn-sm" data-browser-auth-cancel="1">Annuler</button>` +
+      `</div>` +
+    `</div>`;
+}
+
+function hideEngineAuthModalKeepPolling() {
+  $("engine-auth-modal")?.classList.add("hidden");
+  renderBrowserEngineAuthBar();
+}
+
+function stopEngineAuthPolling() {
+  if (state.engineAuthModal?.pollTimer) {
+    clearInterval(state.engineAuthModal.pollTimer);
+    state.engineAuthModal.pollTimer = null;
+  }
+}
+
+function closeEngineAuthModal(cancelRemote = true) {
+  const flow = state.engineAuthModal;
+  stopEngineAuthPolling();
+  if (cancelRemote && flow?.sessionId && flow.status === "pending") {
+    void apiFetch(`/api/engines/${encodeURIComponent(flow.engineId)}/auth/cancel`, {
+      method: "POST",
+      body: { sessionId: flow.sessionId },
+    }).catch(() => undefined);
+  }
+  state.engineAuthModal = null;
+  $("engine-auth-modal")?.classList.add("hidden");
+  renderBrowserEngineAuthBar();
+}
+
+function openEngineAuthModal(engineId) {
+  const prev = state.engineAuthModal;
+  if (prev && prev.engineId === engineId && prev.status === "pending") {
+    // Preserve active pending session & pollTimer cleanly (e.g., resuming from Live Browser)
+    $("engine-auth-modal")?.classList.remove("hidden");
+    renderEngineAuthModal();
+    return;
+  }
+  if (prev) {
+    closeEngineAuthModal(true);
+  }
+  state.engineAuthModal = {
+    engineId,
+    sessionId: null,
+    authUrl: null,
+    status: "idle",
+    instructions: "",
+    openedInBrowser: false,
+    browserAvailable: true,
+    pollTimer: null,
+    error: "",
+    busy: false,
+  };
+  $("engine-auth-modal")?.classList.remove("hidden");
+  renderEngineAuthModal();
+}
+
+function renderEngineAuthModal() {
+  const flow = state.engineAuthModal;
+  const titleEl = $("engine-auth-modal-title");
+  const subEl = $("engine-auth-modal-sub");
+  const bodyEl = $("engine-auth-modal-body");
+  if (!flow || !bodyEl) return;
+
+  const eng = state.engines.find((e) => e.id === flow.engineId) || {
+    id: flow.engineId,
+    name: flow.engineId.toUpperCase(),
+    supportsOAuth: flow.engineId !== "opencode",
+    oauthLabel: flow.engineId === "codex" ? "ChatGPT (Plus / Pro)" : null,
+    envKeyName: flow.engineId === "codex" ? "OPENAI_API_KEY" : flow.engineId === "claude" ? "ANTHROPIC_API_KEY" : flow.engineId === "opencode" ? "OPENROUTER_API_KEY" : null,
+    hasCredentials: false,
+    credentialHint: null,
+  };
+
+  if (titleEl) titleEl.textContent = `Connecter ${eng.name}`;
+  if (subEl) {
+    subEl.textContent = eng.supportsOAuth
+      ? "Connecte ton abonnement (OAuth) ou une clé API chiffrée sur ta VM."
+      : "Configure ta clé API chiffrée (AES-256-GCM) sur ta VM.";
+  }
+
+  const parts = [];
+
+  if (flow.error) {
+    parts.push(`<div class="alert-error" role="alert">${escapeHtml(flow.error)}</div>`);
+  }
+
+  if (eng.supportsOAuth) {
+    const label = eng.oauthLabel || "Compte";
+    let oauthContent = "";
+    if (flow.status === "pending" && flow.sessionId) {
+      const safeUrl = safeHref(flow.authUrl || "");
+      oauthContent =
+        `<p class="muted small" style="margin:0">${escapeHtml(flow.instructions || "Termine la connexion puis valide ci-dessous.")}</p>` +
+        (flow.openedInBrowser
+          ? `<div class="engine-auth-status-row"><span class="spinner-inline"></span><span>En attente de connexion dans le Navigateur Live Ruzu (validation automatique)…</span></div>` +
+            `<div class="row-sm">` +
+              `<button type="button" class="btn btn-primary btn-sm" data-modal-open-live-browser="1">Ouvrir le Navigateur Live</button>` +
+              (safeUrl ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir dans un onglet ↗</a>` : "") +
+            `</div>`
+          : (safeUrl
+              ? `<div class="row-sm"><a class="btn btn-secondary btn-sm" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">Rouvrir la page de connexion ↗</a></div>`
+              : "")) +
+        `<form id="engine-auth-complete-form" class="stack-sm" autocomplete="off">` +
+          `<div class="field">` +
+            `<label for="engine-auth-callback-input">${eng.id === "agy" ? "Code d'autorisation ou URL de retour" : "URL de retour (http://localhost:1455/…)"}</label>` +
+            `<input id="engine-auth-callback-input" type="text" placeholder="${eng.id === "agy" ? "Colle le code ou l'URL…" : "http://localhost:1455/auth/callback?code=…"}" autocomplete="off" spellcheck="false" required />` +
+          `</div>` +
+          `<div class="row-end">` +
+            `<button type="button" class="btn btn-secondary btn-sm" data-modal-cancel-oauth="1">Annuler</button>` +
+            `<button type="submit" class="btn btn-primary btn-sm" ${flow.busy ? "disabled" : ""}>Valider et activer</button>` +
+          `</div>` +
+        `</form>`;
+    } else {
+      oauthContent =
+        `<p class="muted small" style="margin:0">Utilise ton abonnement <strong>${escapeHtml(label)}</strong> sans frais API supplémentaires.</p>` +
+        `<div class="row-sm" style="flex-wrap:wrap">` +
+          `<button type="button" class="btn btn-primary btn-sm" data-modal-start-oauth="browser" ${flow.busy ? "disabled" : ""}>` +
+            (flow.busy ? `<span class="spinner-inline"></span><span>Préparation…</span>` : `Connexion auto dans le navigateur Ruzu`) +
+          `</button>` +
+          `<button type="button" class="btn btn-secondary btn-sm" data-modal-start-oauth="external" ${flow.busy ? "disabled" : ""}>` +
+            `Ouvrir dans un nouvel onglet` +
+          `</button>` +
+        `</div>`;
+    }
+    parts.push(
+      `<div class="engine-auth-section">` +
+        `<h4>Abonnement · ${escapeHtml(label)}</h4>` +
+        oauthContent +
+      `</div>`
+    );
+  }
+
+  if (eng.envKeyName) {
+    parts.push(
+      `<div class="engine-auth-section">` +
+        `<h4>${eng.supportsOAuth ? "Ou par clé API" : "Clé API"} (${escapeHtml(eng.envKeyName)})</h4>` +
+        `<p class="muted small" style="margin:0">Stockée chiffrée (AES-256-GCM) uniquement sur ta VM.</p>` +
+        `<form id="engine-auth-apikey-form" class="engine-cred-form" autocomplete="off">` +
+          `<input id="engine-auth-apikey-input" type="password" placeholder="Coller ${escapeHtml(eng.envKeyName)}…" autocomplete="off" spellcheck="false" required />` +
+          `<button type="submit" class="btn btn-secondary btn-sm" ${flow.busy ? "disabled" : ""}>Enregistrer et activer</button>` +
+        `</form>` +
+      `</div>`
+    );
+  }
+
+  bodyEl.innerHTML = parts.join("");
+}
+
+async function startEngineOAuthFlow(openInBrowser) {
+  const flow = state.engineAuthModal;
+  if (!flow || flow.busy) return;
+  flow.busy = true;
+  flow.error = "";
+  renderEngineAuthModal();
+
+  try {
+    const data = await apiFetch(`/api/engines/${encodeURIComponent(flow.engineId)}/auth/start`, {
+      method: "POST",
+      body: { openInBrowser: Boolean(openInBrowser) },
+    });
+    if (!state.engineAuthModal || state.engineAuthModal.engineId !== flow.engineId) return;
+    flow.sessionId = data.sessionId;
+    flow.authUrl = data.authUrl;
+    flow.status = data.status || "pending";
+    flow.instructions = data.instructions || "";
+    flow.openedInBrowser = Boolean(data.openedInBrowser);
+    flow.browserAvailable = Boolean(data.browserAvailable);
+    flow.busy = false;
+    renderEngineAuthModal();
+
+    if (openInBrowser && data.openedInBrowser) {
+      hideEngineAuthModalKeepPolling();
+      navigateTo("browser");
+      showToast("Connecte-toi dans le Navigateur Live — Ruzu finalise automatiquement.");
+    } else if (data.authUrl) {
+      const safeUrl = safeHref(data.authUrl);
+      if (safeUrl) window.open(safeUrl, "_blank", "noopener,noreferrer");
+    }
+
+    stopEngineAuthPolling();
+    flow.pollTimer = setInterval(() => {
+      void pollEngineAuthStatus();
+    }, 1500);
+  } catch (err) {
+    if (!state.engineAuthModal) return;
+    flow.busy = false;
+    flow.error = err.message || "Impossible de démarrer la connexion.";
+    renderEngineAuthModal();
+  }
+}
+
+async function pollEngineAuthStatus() {
+  const flow = state.engineAuthModal;
+  if (!flow || !flow.sessionId || flow.status !== "pending") {
+    stopEngineAuthPolling();
+    return;
+  }
+  try {
+    const data = await apiFetch(
+      `/api/engines/${encodeURIComponent(flow.engineId)}/auth/status?sessionId=${encodeURIComponent(flow.sessionId)}`
+    );
+    if (!state.engineAuthModal || state.engineAuthModal.sessionId !== flow.sessionId) return;
+    if (data.status === "completed") {
+      if (typeof data.active === "string") state.activeEngine = data.active;
+      if (Array.isArray(data.engines)) state.engines = data.engines;
+      if (state.engineAuthRequired?.engineId === flow.engineId) {
+        state.engineAuthRequired = null;
+        renderEngineAuthBanner();
+      }
+      closeEngineAuthModal(false);
+      renderEngines();
+      updateSidebarEnginePill();
+      updateTopbar();
+      if (state.currentView === "browser") navigateTo("settings", { settingsTab: "ai" });
+      showToast(`${data.engine?.name || flow.engineId} connecté et activé !`, "positive");
+    } else if (data.status === "failed" || data.status === "expired") {
+      stopEngineAuthPolling();
+      flow.status = data.status;
+      flow.error = data.error || "La session de connexion a expiré.";
+      renderBrowserEngineAuthBar();
+      $("engine-auth-modal")?.classList.remove("hidden");
+      renderEngineAuthModal();
+    }
+  } catch {
+    // Non-fatal transient poll error
+  }
+}
+
+async function completeEngineOAuthFlow(callbackUrlOrCode) {
+  const flow = state.engineAuthModal;
+  if (!flow || !flow.sessionId || flow.busy) return;
+  flow.busy = true;
+  flow.error = "";
+  renderEngineAuthModal();
+
+  try {
+    const data = await apiFetch(`/api/engines/${encodeURIComponent(flow.engineId)}/auth/complete`, {
+      method: "POST",
+      body: {
+        sessionId: flow.sessionId,
+        callbackUrlOrCode,
+        activate: true,
+      },
+    });
+    if (typeof data.active === "string") state.activeEngine = data.active;
+    if (Array.isArray(data.engines)) state.engines = data.engines;
+    if (state.engineAuthRequired?.engineId === flow.engineId) {
+      state.engineAuthRequired = null;
+      renderEngineAuthBanner();
+    }
+    closeEngineAuthModal(false);
+    renderEngines();
+    updateSidebarEnginePill();
+    updateTopbar();
+    showToast(`${data.engine?.name || flow.engineId} connecté et activé !`, "positive");
+  } catch (err) {
+    if (!state.engineAuthModal) return;
+    flow.busy = false;
+    flow.error = err.message || "Validation OAuth impossible.";
+    renderEngineAuthModal();
+  }
+}
+
 function renderEngines() {
   const grid = $("engines-grid");
   if (!grid) return;
@@ -4858,34 +5208,43 @@ function renderEngines() {
       const isInstalling = Boolean(e.installing || state.installingEngines.has(e.id));
       const canActivate = Boolean(e.installed || e.id === "agy");
       const canInstall = Boolean(!e.installed && e.installable);
+      const needsAuth = Boolean(canActivate && !e.hasCredentials);
       const showCredSection = Boolean(e.envKeyName || e.hasCredentials || e.id !== "agy");
       const isCredOpen = state.openEngineCreds.has(e.id);
       const envLabel = e.envKeyName || "Clé API";
 
       const installBadge = isInstalling
         ? `<span class="pill-badge accent"><span class="spinner-inline"></span> Installation…</span>`
-        : `<span class="pill-badge ${e.installed ? "positive" : ""}">${e.installed ? "Installé" : "Non installé"}</span>`;
+        : !e.installed
+        ? `<span class="pill-badge">Non installé</span>`
+        : "";
 
       const credBadge = e.hasCredentials
-        ? `<span class="pill-badge positive" title="Clé API chiffrée AES-256-GCM sur ta VM">Clé · ${escapeHtml(e.credentialHint || "configurée")}</span>`
-        : e.envKeyName
-        ? `<span class="pill-badge accent">${escapeHtml(e.envKeyName)}</span>`
+        ? `<span class="pill-badge positive" title="Authentification configurée sur ta VM">${
+            e.authMethod === "oauth"
+              ? escapeHtml(e.credentialHint || "Connecté ✓")
+              : `Clé · ${escapeHtml(e.credentialHint || "configurée")}`
+          }</span>`
+        : needsAuth
+        ? `<span class="pill-badge warn">Connexion requise</span>`
         : "";
 
       const credDetailsHtml = showCredSection
         ? `<details class="engine-cred-details" data-engine-cred-details="${escapeHtml(e.id)}" ${isCredOpen ? "open" : ""}>` +
-            `<summary>Clé API (${escapeHtml(envLabel)})${e.hasCredentials ? " · Configurée" : ""}</summary>` +
+            `<summary>${e.hasCredentials ? `Connexion · ${escapeHtml(e.credentialHint || "Configurée")}` : `Clé API (${escapeHtml(envLabel)})`}</summary>` +
             `<div class="engine-cred-body">` +
               (e.hasCredentials
                 ? `<div class="engine-cred-hint-row">` +
-                    `<span>Enregistrée : <code>${escapeHtml(e.credentialHint || "••••")}</code></span>` +
-                    `<button type="button" class="btn btn-danger btn-sm" data-delete-engine-cred="${escapeHtml(e.id)}">Supprimer</button>` +
+                    `<span>Actif : <code>${escapeHtml(e.credentialHint || "••••")}</code></span>` +
+                    `<button type="button" class="btn btn-danger btn-sm" data-delete-engine-cred="${escapeHtml(e.id)}">Déconnecter</button>` +
                   `</div>`
                 : `<p class="muted small" style="margin:0">Stockée chiffrée (AES-256-GCM) sur ta VM, jamais exposée en clair.</p>`) +
-              `<form class="engine-cred-form" data-engine-cred-form="${escapeHtml(e.id)}" autocomplete="off">` +
-                `<input type="password" name="apiKey" placeholder="Coller ${escapeHtml(envLabel)}…" autocomplete="off" spellcheck="false" required />` +
-                `<button type="submit" class="btn btn-secondary btn-sm">Enregistrer</button>` +
-              `</form>` +
+              (e.envKeyName
+                ? `<form class="engine-cred-form" data-engine-cred-form="${escapeHtml(e.id)}" autocomplete="off">` +
+                    `<input type="password" name="apiKey" placeholder="Coller ${escapeHtml(envLabel)}…" autocomplete="off" spellcheck="false" required />` +
+                    `<button type="submit" class="btn btn-secondary btn-sm">Enregistrer</button>` +
+                  `</form>`
+                : "") +
             `</div>` +
           `</details>`
         : "";
@@ -4898,6 +5257,11 @@ function renderEngines() {
               ? `<span class="spinner-inline"></span><span>Installation sur ma VM…</span>`
               : `Installer sur ma VM`) +
           `</button>`;
+      } else if (needsAuth) {
+        primaryBtnHtml =
+          `<button type="button" class="btn btn-primary btn-sm btn-block" data-connect-engine="${escapeHtml(e.id)}" ${isInstalling ? "disabled" : ""}>` +
+            `Connecter ${escapeHtml(e.name)}` +
+          `</button>`;
       } else {
         primaryBtnHtml =
           `<button type="button" class="btn ${isActive ? "btn-positive" : "btn-primary"} btn-sm btn-block" data-select-engine="${escapeHtml(e.id)}" ${isActive || !canActivate || isInstalling ? "disabled" : ""}>` +
@@ -4906,19 +5270,18 @@ function renderEngines() {
       }
 
       return (
-        `<article class="engine-card ${isActive ? "active" : ""}">` +
+        `<article class="engine-card ${isActive && e.hasCredentials ? "active" : ""}">` +
           `<div class="card-head">` +
             `<div>` +
               `<h3>${escapeHtml(e.name)}</h3>` +
               `<div class="row-xs" style="margin-top:4px;flex-wrap:wrap">` +
-                (isActive ? `<span class="pill-badge positive">Actif</span>` : "") +
+                (isActive && e.hasCredentials ? `<span class="pill-badge positive">Actif ✓</span>` : "") +
                 installBadge +
                 credBadge +
-                `<span class="cap-tag">${escapeHtml(e.command || e.id)}</span>` +
               `</div>` +
             `</div>` +
           `</div>` +
-          `<p class="connector-desc">${escapeHtml(e.description || "")}${!e.installed && e.packageName ? ` <span class="muted">(${escapeHtml(e.packageName)})</span>` : ""}</p>` +
+          `<p class="connector-desc">${escapeHtml(e.description || "")}</p>` +
           credDetailsHtml +
           `<div class="engine-actions">${primaryBtnHtml}</div>` +
         `</article>`
@@ -5231,9 +5594,30 @@ async function requestMicPermission() {
 }
 
 function renderHealthCards() {
+  const h = state.health;
+  const isReady = Boolean(state.wsState === "connected" && h?.acpReady);
+  const isOnline = state.wsState === "connected";
+
+  const sumDot = $("server-summary-dot");
+  const sumHost = $("server-summary-host");
+  const sumText = $("server-summary-text");
+  const sumBadge = $("server-summary-badge");
+  if (sumHost) sumHost.textContent = location.host || "Serveur Ruzu";
+  if (sumDot) sumDot.className = `status-dot ${isReady ? "ok" : isOnline ? "warn" : "err"}`;
+  if (sumText) {
+    sumText.textContent = isReady
+      ? "Serveur connecté · Prêt"
+      : isOnline
+      ? "Serveur connecté · Initialisation…"
+      : "Reconnexion au serveur…";
+  }
+  if (sumBadge) {
+    sumBadge.textContent = isReady ? "Prêt" : isOnline ? "Initialisation…" : "Hors ligne";
+    sumBadge.className = `pill-badge ${isReady ? "positive" : isOnline ? "accent" : "err"}`;
+  }
+
   const grid = $("health-grid");
   if (!grid) return;
-  const h = state.health;
   const pushParts = [];
   if (h?.push?.apnsConfigured) pushParts.push("APNs");
   if (h?.push?.fcmConfigured) pushParts.push("FCM");
@@ -5429,6 +5813,120 @@ function bindEvents() {
     const btn = e.target.closest("[data-revoke-sentinel-session]");
     if (!btn) return;
     void revokeSentinelSession(btn.dataset.revokeSentinelSession, btn);
+  });
+
+  // Engine auth recovery banner in Chat view
+  $("engine-auth-banner")?.addEventListener("click", async (e) => {
+    const connectBtn = e.target.closest("[data-banner-connect-engine]");
+    if (connectBtn) {
+      const id = connectBtn.dataset.bannerConnectEngine;
+      await loadEngines();
+      openEngineAuthModal(id);
+      return;
+    }
+    const agyBtn = e.target.closest("[data-banner-fallback-agy]");
+    if (agyBtn) {
+      agyBtn.disabled = true;
+      try {
+        const data = await apiFetch("/api/engines/active", {
+          method: "PATCH",
+          body: { id: "agy" },
+        });
+        state.activeEngine = data?.active || "agy";
+        if (Array.isArray(data?.engines)) state.engines = data.engines;
+        state.engineAuthRequired = null;
+        renderEngineAuthBanner();
+        renderEngines();
+        updateSidebarEnginePill();
+        updateTopbar();
+        showToast("Moteur AGY réactivé.", "positive");
+      } catch (err) {
+        agyBtn.disabled = false;
+        showToast(err.message || "Impossible de revenir sur AGY.", "err");
+      }
+    }
+  });
+
+  // Guided Engine Auth modal
+  $("btn-close-engine-auth-modal")?.addEventListener("click", () => closeEngineAuthModal(true));
+  $("engine-auth-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("engine-auth-modal")) {
+      closeEngineAuthModal(true);
+      return;
+    }
+    const startBtn = e.target.closest("[data-modal-start-oauth]");
+    if (startBtn) {
+      void startEngineOAuthFlow(startBtn.dataset.modalStartOauth === "browser");
+      return;
+    }
+    const cancelBtn = e.target.closest("[data-modal-cancel-oauth]");
+    if (cancelBtn) {
+      const id = state.engineAuthModal?.engineId;
+      closeEngineAuthModal(true);
+      if (id) openEngineAuthModal(id);
+      return;
+    }
+    const openBrowserBtn = e.target.closest("[data-modal-open-live-browser]");
+    if (openBrowserBtn) {
+      hideEngineAuthModalKeepPolling();
+      navigateTo("browser");
+    }
+  });
+
+  // Non-blocking Live Browser auth progress bar
+  $("browser-engine-auth-bar")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-browser-auth-resume]")) {
+      const id = state.engineAuthModal?.engineId;
+      if (id) openEngineAuthModal(id);
+      return;
+    }
+    if (e.target.closest("[data-browser-auth-cancel]")) {
+      closeEngineAuthModal(true);
+      showToast("Connexion annulée.");
+    }
+  });
+
+  $("engine-auth-modal")?.addEventListener("submit", async (e) => {
+    const completeForm = e.target.closest("#engine-auth-complete-form");
+    if (completeForm) {
+      e.preventDefault();
+      const val = $("engine-auth-callback-input")?.value.trim() || "";
+      if (val) void completeEngineOAuthFlow(val);
+      return;
+    }
+    const apiKeyForm = e.target.closest("#engine-auth-apikey-form");
+    if (apiKeyForm && state.engineAuthModal) {
+      e.preventDefault();
+      const flow = state.engineAuthModal;
+      const key = $("engine-auth-apikey-input")?.value.trim() || "";
+      if (!key) return;
+      flow.busy = true;
+      flow.error = "";
+      renderEngineAuthModal();
+      try {
+        const data = await apiFetch(`/api/engines/${encodeURIComponent(flow.engineId)}/credentials`, {
+          method: "POST",
+          body: { apiKey: key, activate: true },
+        });
+        if (typeof data?.active === "string") state.activeEngine = data.active;
+        if (Array.isArray(data?.engines)) state.engines = data.engines;
+        else await loadEngines();
+        if (state.engineAuthRequired?.engineId === flow.engineId) {
+          state.engineAuthRequired = null;
+          renderEngineAuthBanner();
+        }
+        closeEngineAuthModal(true);
+        renderEngines();
+        updateSidebarEnginePill();
+        updateTopbar();
+        showToast(`Clé API enregistrée (${data?.credentialHint || "chiffrée"}) et moteur activé.`, "positive");
+      } catch (err) {
+        if (!state.engineAuthModal) return;
+        flow.busy = false;
+        flow.error = err.message || "Clé API invalide.";
+        renderEngineAuthModal();
+      }
+    }
   });
 
   $("threads-list").addEventListener("click", (e) => {
@@ -6637,22 +7135,23 @@ function bindEvents() {
   });
 
   // Settings events
-  $("btn-refresh-settings").addEventListener("click", () => {
+  $("settings-tabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-stab]");
+    if (!btn) return;
+    setSettingsTab(btn.dataset.stab);
+  });
+
+  $("btn-refresh-settings")?.addEventListener("click", () => {
     void loadEngines();
     void loadHealth();
     void loadPairedDevices();
-    void loadNotificationPreferences();
     void refreshPermissionsUi();
   });
 
-  $("btn-settings-open-qh")?.addEventListener("click", () => {
-    void handleDeepLink("#quiet-hours");
-  });
-
-  $("btn-enable-web-push").addEventListener("click", () => void enableWebPush());
-  $("btn-disable-web-push").addEventListener("click", () => void disableWebPush());
-  $("btn-test-push").addEventListener("click", () => void sendTestPushNotification());
-  $("btn-request-mic").addEventListener("click", () => void requestMicPermission());
+  $("btn-enable-web-push")?.addEventListener("click", () => void enableWebPush());
+  $("btn-disable-web-push")?.addEventListener("click", () => void disableWebPush());
+  $("btn-test-push")?.addEventListener("click", () => void sendTestPushNotification());
+  $("btn-request-mic")?.addEventListener("click", () => void requestMicPermission());
 
   $("engines-grid").addEventListener(
     "toggle",
@@ -6690,6 +7189,9 @@ function bindEvents() {
         updateSidebarEnginePill();
         if (updated?.installed) {
           showToast(`${updated.name} installé sur ta VM !`, "positive");
+          if (!updated.hasCredentials) {
+            openEngineAuthModal(updated.id);
+          }
         } else if (data?.installing) {
           showToast(`Installation de ${id} lancée en arrière-plan…`, "positive");
         } else {
@@ -6703,19 +7205,28 @@ function bindEvents() {
       return;
     }
 
+    const connectBtn = e.target.closest("[data-connect-engine]");
+    if (connectBtn) {
+      openEngineAuthModal(connectBtn.dataset.connectEngine);
+      return;
+    }
+
     const delCredBtn = e.target.closest("[data-delete-engine-cred]");
     if (delCredBtn) {
       const id = delCredBtn.dataset.deleteEngineCred;
-      if (!confirm("Supprimer la clé API chiffrée de ce moteur ?")) return;
+      if (!confirm("Déconnecter ce moteur et supprimer ses identifiants enregistrés ?")) return;
       delCredBtn.disabled = true;
       try {
         const data = await apiFetch(`/api/engines/${encodeURIComponent(id)}/credentials`, {
           method: "DELETE",
         });
+        if (typeof data?.active === "string") state.activeEngine = data.active;
         if (Array.isArray(data?.engines)) state.engines = data.engines;
         else await loadEngines();
         renderEngines();
-        showToast("Clé API supprimée.", "positive");
+        updateSidebarEnginePill();
+        updateTopbar();
+        showToast("Moteur déconnecté.", "positive");
       } catch (err) {
         showToast(err.message, "err");
         renderEngines();
@@ -6734,11 +7245,21 @@ function bindEvents() {
       });
       state.activeEngine = data?.active || id;
       if (Array.isArray(data?.engines)) state.engines = data.engines;
+      if (state.engineAuthRequired?.engineId === state.activeEngine) {
+        state.engineAuthRequired = null;
+        renderEngineAuthBanner();
+      }
       renderEngines();
       updateSidebarEnginePill();
       updateTopbar();
       showToast(`Moteur ${state.activeEngine} activé.`, "positive");
     } catch (err) {
+      if (err.status === 409 && err.data?.code === "AUTH_REQUIRED") {
+        if (Array.isArray(err.data?.engines)) state.engines = err.data.engines;
+        renderEngines();
+        openEngineAuthModal(err.data.engineId || id);
+        return;
+      }
       showToast(err.message, "err");
       renderEngines();
     }
@@ -6757,12 +7278,15 @@ function bindEvents() {
     try {
       const data = await apiFetch(`/api/engines/${encodeURIComponent(id)}/credentials`, {
         method: "POST",
-        body: { apiKey },
+        body: { apiKey, activate: true },
       });
       if (input) input.value = "";
+      if (typeof data?.active === "string") state.activeEngine = data.active;
       if (Array.isArray(data?.engines)) state.engines = data.engines;
       else await loadEngines();
       renderEngines();
+      updateSidebarEnginePill();
+      updateTopbar();
       showToast(`Clé API enregistrée (${data?.credentialHint || "chiffrée"}).`, "positive");
     } catch (err) {
       showToast(err.message, "err");

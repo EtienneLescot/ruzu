@@ -833,11 +833,38 @@ class HubApiClient {
         return executeJson(requestBuilder("/api/engines").get().build())
     }
 
-    suspend fun setActiveEngine(id: String): EnginesResponse {
-        val body = hubJson.encodeToString(SetActiveEngineRequest(id = id.trim()))
-            .toRequestBody(JSON_MEDIA_TYPE)
-        return executeJson(requestBuilder("/api/engines/active").patch(body).build())
-    }
+    suspend fun setActiveEngine(id: String, force: Boolean = false): EnginesResponse =
+        withContext(Dispatchers.IO) {
+            val cleanId = id.trim()
+            val body = hubJson.encodeToString(SetActiveEngineRequest(id = cleanId, force = force))
+                .toRequestBody(JSON_MEDIA_TYPE)
+            val request = requestBuilder("/api/engines/active").patch(body).build()
+            httpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    hubJson.decodeFromString<EnginesResponse>(raw)
+                } else if (response.code == 409) {
+                    val parsed = runCatching { hubJson.decodeFromString<EnginesResponse>(raw) }.getOrNull()
+                    if (parsed != null) {
+                        parsed.copy(
+                            ok = false,
+                            code = parsed.code?.takeIf { it.isNotBlank() } ?: "AUTH_REQUIRED",
+                            engineId = parsed.engineId?.takeIf { it.isNotBlank() } ?: cleanId,
+                            error = parsed.error?.takeIf { it.isNotBlank() } ?: extractError(response.code, raw)
+                        )
+                    } else {
+                        EnginesResponse(
+                            ok = false,
+                            code = "AUTH_REQUIRED",
+                            engineId = cleanId,
+                            error = extractError(response.code, raw)
+                        )
+                    }
+                } else {
+                    throw IOException(extractError(response.code, raw))
+                }
+            }
+        }
 
     suspend fun installEngine(id: String): EnginesResponse {
         val encoded = encodeQueryComponent(id.trim())
@@ -848,16 +875,123 @@ class HubApiClient {
         )
     }
 
-    suspend fun saveEngineCredentials(id: String, apiKey: String): EnginesResponse {
+    suspend fun saveEngineCredentials(
+        id: String,
+        apiKey: String,
+        activate: Boolean = true
+    ): EnginesResponse {
         val encoded = encodeQueryComponent(id.trim())
-        val body = hubJson.encodeToString(EngineCredentialsRequest(apiKey = apiKey.trim()))
-            .toRequestBody(JSON_MEDIA_TYPE)
+        val body = hubJson.encodeToString(
+            EngineCredentialsRequest(apiKey = apiKey.trim(), activate = activate)
+        ).toRequestBody(JSON_MEDIA_TYPE)
         return executeJson(requestBuilder("/api/engines/$encoded/credentials").post(body).build())
     }
 
     suspend fun deleteEngineCredentials(id: String): EnginesResponse {
         val encoded = encodeQueryComponent(id.trim())
         return executeJson(requestBuilder("/api/engines/$encoded/credentials").delete().build())
+    }
+
+    suspend fun startEngineAuth(
+        engineId: String,
+        openInBrowser: Boolean
+    ): EngineAuthStartResponse = withContext(Dispatchers.IO) {
+        val cleanId = engineId.trim()
+        val encoded = encodeQueryComponent(cleanId)
+        val body = hubJson.encodeToString(EngineAuthStartRequest(openInBrowser = openInBrowser))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = requestBuilder("/api/engines/$encoded/auth/start").post(body).build()
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val parsed = runCatching { hubJson.decodeFromString<EngineAuthStartResponse>(raw) }.getOrNull()
+            if (response.isSuccessful) {
+                parsed ?: EngineAuthStartResponse(
+                    ok = false,
+                    engineId = cleanId,
+                    error = L10n.tr("Réponse invalide du serveur.", "Invalid server response.")
+                )
+            } else {
+                parsed?.copy(
+                    ok = false,
+                    error = parsed.error?.takeIf { it.isNotBlank() } ?: extractError(response.code, raw)
+                ) ?: EngineAuthStartResponse(
+                    ok = false,
+                    engineId = cleanId,
+                    error = extractError(response.code, raw)
+                )
+            }
+        }
+    }
+
+    suspend fun completeEngineAuth(
+        engineId: String,
+        sessionId: String,
+        callbackUrlOrCode: String,
+        activate: Boolean = true
+    ): EngineAuthCompleteResponse = withContext(Dispatchers.IO) {
+        val encoded = encodeQueryComponent(engineId.trim())
+        val body = hubJson.encodeToString(
+            EngineAuthCompleteRequest(
+                sessionId = sessionId.trim(),
+                callbackUrlOrCode = callbackUrlOrCode.trim(),
+                activate = activate
+            )
+        ).toRequestBody(JSON_MEDIA_TYPE)
+        val request = requestBuilder("/api/engines/$encoded/auth/complete").post(body).build()
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val parsed = runCatching { hubJson.decodeFromString<EngineAuthCompleteResponse>(raw) }.getOrNull()
+            if (response.isSuccessful) {
+                parsed ?: EngineAuthCompleteResponse(
+                    ok = false,
+                    error = L10n.tr("Réponse invalide du serveur.", "Invalid server response.")
+                )
+            } else {
+                parsed?.copy(
+                    ok = false,
+                    error = parsed.error?.takeIf { it.isNotBlank() } ?: extractError(response.code, raw)
+                ) ?: EngineAuthCompleteResponse(
+                    ok = false,
+                    error = extractError(response.code, raw)
+                )
+            }
+        }
+    }
+
+    suspend fun getEngineAuthStatus(
+        engineId: String,
+        sessionId: String
+    ): EngineAuthStatusResponse = withContext(Dispatchers.IO) {
+        val encoded = encodeQueryComponent(engineId.trim())
+        val encodedSession = encodeQueryComponent(sessionId.trim())
+        val request = requestBuilder("/api/engines/$encoded/auth/status?sessionId=$encodedSession").get().build()
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val parsed = runCatching { hubJson.decodeFromString<EngineAuthStatusResponse>(raw) }.getOrNull()
+            if (response.isSuccessful) {
+                parsed ?: EngineAuthStatusResponse(ok = false, sessionId = sessionId, engineId = engineId, status = "failed")
+            } else {
+                parsed?.copy(
+                    ok = false,
+                    error = parsed.error?.takeIf { it.isNotBlank() } ?: extractError(response.code, raw)
+                ) ?: EngineAuthStatusResponse(
+                    ok = false,
+                    sessionId = sessionId,
+                    engineId = engineId,
+                    status = "failed",
+                    error = extractError(response.code, raw)
+                )
+            }
+        }
+    }
+
+    suspend fun cancelEngineAuth(engineId: String, sessionId: String? = null) {
+        val encoded = encodeQueryComponent(engineId.trim())
+        val body = hubJson.encodeToString(EngineAuthCancelRequest(sessionId = sessionId?.takeIf { it.isNotBlank() }))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        runCatching {
+            executeEmpty(requestBuilder("/api/engines/$encoded/auth/cancel").post(body).build())
+        }
     }
 
     // ---- Sovereign Diagnostics & Friction Reporting (100% local to user's VM) ----

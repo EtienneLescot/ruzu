@@ -100,48 +100,40 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         )
         attachScreenshot(app: app, name: "04_demo_elevenlabs_reply")
 
-        // (d) Open Settings -> navigate to Accounts, Connectors & Vault sheet without crashes
-        let accountsVaultButton = openSettingsSheet(in: app)
+        // (d) Open 3-tab Settings -> capture Mon IA tab -> switch inline to Comptes (Accounts & SafePass Vault)
+        let settingsTabPicker = openSettingsSheet(in: app)
         XCTAssertTrue(
-            accountsVaultButton.exists,
-            "Settings sheet should open with 'Accounts, Connectors & Vault' entry"
+            settingsTabPicker.exists,
+            "3-tab Settings sheet should open cleanly with segmented tab picker"
         )
         attachScreenshot(app: app, name: "05_settings_sheet")
 
-        accountsVaultButton.tap()
+        selectSettingsTab(in: app, identifier: "ruzu.settings.tab.accounts", index: 1)
 
-        let extensionsClose = waitForElement(in: app, identifier: "ruzu.extensions.closeButton", timeout: 8)
-        XCTAssertTrue(
-            extensionsClose.exists,
-            "Accounts & Vault sheet (ExtensionsSheet) should open cleanly"
-        )
         let gpmLabel = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Google Password Manager")).firstMatch
-        if !gpmLabel.exists {
-            scrollContainer(in: app).swipeUp()
+        if !(gpmLabel.waitForExistence(timeout: 2.0) && gpmLabel.isHittable) {
+            let accountsScroll = scrollContainer(in: app)
+            for _ in 0..<8 where !(gpmLabel.exists && gpmLabel.isHittable) {
+                accountsScroll.swipeUp()
+            }
         }
-        attachScreenshot(app: app, name: "06_accounts_vault_sheet")
-        extensionsClose.tap()
-
-        let extensionsDismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"),
-            object: extensionsClose
-        )
-        _ = XCTWaiter.wait(for: [extensionsDismissed], timeout: 5)
-
-        // (e) Return to Settings -> tap 'Switch server' -> verify clean return to Onboarding
         XCTAssertTrue(
-            openSettingsSheet(in: app).exists,
-            "Settings sheet should reopen cleanly after closing Accounts & Vault"
+            gpmLabel.exists,
+            "Inline Accounts & Vault tab should display Google Password Manager / SafePass"
         )
+        attachScreenshot(app: app, name: "06_accounts_vault_sheet")
+
+        // (e) Switch to Server tab -> tap 'Switch server' -> verify clean return to Onboarding
+        selectSettingsTab(in: app, identifier: "ruzu.settings.tab.server", index: 2)
 
         let switchServerButton = app.buttons["ruzu.settings.switchServerButton"].firstMatch
-        let container = scrollContainer(in: app)
-        for _ in 0..<10 where !(switchServerButton.exists && switchServerButton.isHittable) {
-            container.swipeUp()
+        let serverScroll = scrollContainer(in: app)
+        for _ in 0..<6 where !(switchServerButton.exists && switchServerButton.isHittable) {
+            serverScroll.swipeUp()
         }
         XCTAssertTrue(
             switchServerButton.waitForExistence(timeout: 5),
-            "'Switch server' button should be reachable in Settings"
+            "'Switch server' button should be reachable in Server tab"
         )
         switchServerButton.tap()
 
@@ -177,9 +169,9 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittablePred, object: settingsButton)], timeout: 4)
         settingsButton.tap()
 
-        let accountsVault = waitForElement(in: app, identifier: "ruzu.settings.accountsVaultButton", timeout: 3.5)
-        if accountsVault.exists {
-            return accountsVault
+        let picker = waitForSettingsReady(in: app, timeout: 3.5)
+        if picker.exists {
+            return picker
         }
 
         // Retry once if a prior sheet dismissal or QuickPath popover absorbed the first tap
@@ -187,7 +179,38 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         if settingsButton.exists && settingsButton.isHittable {
             settingsButton.tap()
         }
-        return waitForElement(in: app, identifier: "ruzu.settings.accountsVaultButton", timeout: 8)
+        return waitForSettingsReady(in: app, timeout: 8)
+    }
+
+    @MainActor
+    private func waitForSettingsReady(in app: XCUIApplication, timeout: TimeInterval) -> XCUIElement {
+        let picker = app.segmentedControls["ruzu.settings.tabPicker"].firstMatch
+        if picker.waitForExistence(timeout: timeout) {
+            return picker
+        }
+        let anySegmented = app.segmentedControls.firstMatch
+        if anySegmented.waitForExistence(timeout: 1.5) {
+            return anySegmented
+        }
+        let closeBtn = app.buttons["ruzu.settings.closeButton"].firstMatch
+        _ = closeBtn.waitForExistence(timeout: 1.5)
+        return closeBtn
+    }
+
+    /// Taps one of the 3 Settings tabs (`ai` = 0, `accounts` = 1, `server` = 2), resilient across iOS 17–26 UISegmentedControl.
+    @MainActor
+    private func selectSettingsTab(in app: XCUIApplication, identifier: String, index: Int) {
+        let directButton = app.buttons[identifier].firstMatch
+        if directButton.exists && directButton.isHittable {
+            directButton.tap()
+            return
+        }
+        let labeledPicker = app.segmentedControls["ruzu.settings.tabPicker"].firstMatch
+        let segmented = labeledPicker.waitForExistence(timeout: 2.5) ? labeledPicker : app.segmentedControls.firstMatch
+        XCTAssertTrue(segmented.waitForExistence(timeout: 5), "Settings segmented picker should exist")
+        let segment = segmented.buttons.element(boundBy: index)
+        XCTAssertTrue(segment.waitForExistence(timeout: 5), "Settings segment \(index) (\(identifier)) should exist")
+        segment.tap()
     }
 
     @MainActor

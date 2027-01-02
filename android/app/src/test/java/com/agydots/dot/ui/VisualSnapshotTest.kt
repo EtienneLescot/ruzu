@@ -32,12 +32,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.agydots.dot.data.AcpEngineInfo
 import com.agydots.dot.data.ChatMessage
 import com.agydots.dot.data.HealthResponse
 import com.agydots.dot.data.HubConfig
 import com.agydots.dot.data.SentinelSessionView
 import com.agydots.dot.data.ToolEventRecord
 import com.agydots.dot.data.WsConnectionState
+import com.agydots.dot.permissions.CapabilityStatus
+import com.agydots.dot.permissions.PermissionHealth
+import com.agydots.dot.permissions.PermissionsSnapshot
 import com.agydots.dot.ui.components.RuzuInlineSpinner
 import com.agydots.dot.ui.components.RuzuLaunchReveal
 import com.agydots.dot.ui.components.RuzuMascot
@@ -45,8 +49,11 @@ import com.agydots.dot.ui.components.RuzuMascotState
 import com.agydots.dot.ui.components.RuzuMorphingLoader
 import com.agydots.dot.ui.components.RuzuSealBadge
 import com.agydots.dot.ui.components.RuzuSentinelPulse
+import com.agydots.dot.ui.components.RuzuSheetDragHandle
+import com.agydots.dot.ui.components.RuzuSheetShape
 import com.agydots.dot.ui.components.RuzuWavyProgressBar
 import com.agydots.dot.ui.screens.OnboardingScreen
+import com.agydots.dot.ui.screens.SettingsSheetContent
 import com.agydots.dot.ui.screens.ThreadScreen
 import com.agydots.dot.ui.screens.VaultApprovalDialog
 import com.agydots.dot.ui.theme.DotBg
@@ -85,7 +92,9 @@ private enum class VisualScene {
     ThreadDarkCompletedHappy,
     VaultSentinelDark,
     MascotLoadersGallerySplit,
-    MascotLoadersGalleryDarkAnim
+    MascotLoadersGalleryDarkAnim,
+    SettingsAiLight,
+    SettingsServerDark
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -291,11 +300,84 @@ class VisualSnapshotTest {
             hubPublicKeySpkiB64 = ""
         )
 
+        val sampleEngines = listOf(
+            AcpEngineInfo(
+                id = "agy",
+                name = "AGY (Antigravity)",
+                command = "agy",
+                installed = true,
+                description = "Default AI · browsing and autonomous tasks",
+                hasCredentials = true,
+                credentialHint = "Google ✓",
+                authMethod = "oauth",
+                supportsOAuth = true,
+                oauthLabel = "Google Account (AGY)"
+            ),
+            AcpEngineInfo(
+                id = "codex",
+                name = "Codex CLI",
+                command = "codex",
+                installed = true,
+                description = "ChatGPT / Codex (OpenAI) · automation",
+                installable = true,
+                envKeyName = "OPENAI_API_KEY",
+                hasCredentials = false,
+                authMethod = "none",
+                supportsOAuth = true,
+                oauthLabel = "ChatGPT (Plus / Pro)"
+            ),
+            AcpEngineInfo(
+                id = "claude",
+                name = "Claude Code",
+                command = "claude",
+                installed = false,
+                description = "Claude (Anthropic) · analysis and coding",
+                installable = true,
+                envKeyName = "ANTHROPIC_API_KEY",
+                hasCredentials = false,
+                authMethod = "none",
+                supportsOAuth = true,
+                oauthLabel = "Claude Account"
+            ),
+            AcpEngineInfo(
+                id = "opencode",
+                name = "OpenCode",
+                command = "opencode",
+                installed = false,
+                description = "Open-source multi-model AI",
+                installable = true,
+                envKeyName = "OPENROUTER_API_KEY",
+                hasCredentials = false,
+                authMethod = "none",
+                supportsOAuth = false,
+                oauthLabel = null
+            )
+        )
+
+        fun sampleCap(id: String, active: Boolean) = CapabilityStatus(
+            id = id,
+            title = id,
+            subtitle = "",
+            detail = "",
+            stateLabel = if (active) "Active" else "Needed",
+            health = if (active) PermissionHealth.ACTIVE else PermissionHealth.ACTION_NEEDED
+        )
+
+        val samplePermissions = PermissionsSnapshot(
+            notifications = sampleCap("notifications", true),
+            microphone = sampleCap("microphone", true),
+            biometrics = sampleCap("biometrics", true),
+            appLinks = sampleCap("app_links", true),
+            battery = sampleCap("battery", true),
+            cameraQr = sampleCap("camera_qr", true)
+        )
+
         composeTestRule.setContent {
             val isDark = when (scene) {
                 VisualScene.OnboardingLight,
                 VisualScene.ThreadLightStreaming,
-                VisualScene.MascotLoadersGallerySplit -> false
+                VisualScene.MascotLoadersGallerySplit,
+                VisualScene.SettingsAiLight -> false
                 else -> true
             }
             RuzuTheme(darkTheme = isDark) {
@@ -424,6 +506,72 @@ class VisualSnapshotTest {
                         VisualScene.MascotLoadersGalleryDarkAnim -> {
                             MascotAndLoadersAnimatedStage(wavyProgress = wavyProgress)
                         }
+
+                        VisualScene.SettingsAiLight -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(DotBg)
+                                    .padding(top = 36.dp)
+                            ) {
+                                Surface(
+                                    color = DotSurface,
+                                    shape = RuzuSheetShape,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        RuzuSheetDragHandle()
+                                        SettingsSheetContent(
+                                            config = lightThreadState.config,
+                                            health = lightThreadState.health,
+                                            testStatus = null,
+                                            engines = sampleEngines,
+                                            activeEngineId = "agy",
+                                            isSwitchingEngine = false,
+                                            installingEngineId = null,
+                                            isSavingEngineCredentials = false,
+                                            engineStatusMessage = null,
+                                            permissionsSnapshot = samplePermissions,
+                                            initialTab = 0,
+                                            activeConnectorsCount = 2
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        VisualScene.SettingsServerDark -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(DotBg)
+                                    .padding(top = 36.dp)
+                            ) {
+                                Surface(
+                                    color = DotSurface,
+                                    shape = RuzuSheetShape,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        RuzuSheetDragHandle()
+                                        SettingsSheetContent(
+                                            config = lightThreadState.config,
+                                            health = lightThreadState.health,
+                                            testStatus = null,
+                                            engines = sampleEngines,
+                                            activeEngineId = "agy",
+                                            isSwitchingEngine = false,
+                                            installingEngineId = null,
+                                            isSavingEngineCredentials = false,
+                                            engineStatusMessage = null,
+                                            permissionsSnapshot = samplePermissions,
+                                            initialTab = 2,
+                                            activeConnectorsCount = 2
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -515,6 +663,15 @@ class VisualSnapshotTest {
         scene = VisualScene.VaultSentinelDark
         pump(300L)
         capturePng("android_05_vault_sentinel_dark.png")
+
+        // ---- 7. De-densified 3-Tab Settings (Light My AI + Dark Server PNGs) ----
+        scene = VisualScene.SettingsAiLight
+        pump(200L)
+        capturePng("android_07_settings_ai_light.png")
+
+        scene = VisualScene.SettingsServerDark
+        pump(200L)
+        capturePng("android_08_settings_server_dark.png")
 
         assertTrue("Expected 288 video frames", frameIndex == 288)
     }

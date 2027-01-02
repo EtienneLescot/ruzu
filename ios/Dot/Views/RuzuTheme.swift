@@ -71,3 +71,30 @@ enum RuzuTheme {
     static let amber = accent
 }
 
+/// User-selectable app appearance mode persisted via `@AppStorage`.
+enum RuzuAppearanceMode: String, CaseIterable, Identifiable {
+    static let storageKey = "ruzu.appearanceMode"
+
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .system: return tr("Auto", "Auto")
+        case .light: return tr("Clair", "Light")
+        case .dark: return tr("Sombre", "Dark")
+        }
+    }
+}
+

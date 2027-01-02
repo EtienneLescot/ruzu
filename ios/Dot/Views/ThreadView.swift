@@ -48,6 +48,7 @@ struct ThreadView: View {
             .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
             .sensoryFeedback(.warning, trigger: warningFeedbackTrigger)
             .sensoryFeedback(.success, trigger: successFeedbackTrigger)
+            .sensoryFeedback(.success, trigger: viewModel.engineAuthSuccessTrigger)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.75), trigger: speech.isRecording)
             .sheet(isPresented: $viewModel.isThreadsOpen) {
                 ThreadsSheet(viewModel: viewModel)
@@ -61,9 +62,12 @@ struct ThreadView: View {
                     authToken: viewModel.config.authToken,
                     activeTabUrl: viewModel.browserTabs.first?.url,
                     isGoogleSignInFlow: viewModel.isGoogleSignInFlow,
+                    engineAuthLabel: viewModel.isEngineAuthInLiveBrowser ? viewModel.activeEngineAuthLabel : nil,
                     onTakeoverDone: {
                         Task {
-                            if viewModel.isGoogleSignInFlow {
+                            if viewModel.isEngineAuthInLiveBrowser {
+                                await viewModel.checkEngineAuthOnceAndCloseLiveBrowser()
+                            } else if viewModel.isGoogleSignInFlow {
                                 await viewModel.finishGoogleSignIn()
                             } else {
                                 await viewModel.notifyTakeoverDone()
@@ -71,7 +75,9 @@ struct ThreadView: View {
                         }
                     },
                     onClose: {
-                        if viewModel.isGoogleSignInFlow {
+                        if viewModel.isEngineAuthInLiveBrowser {
+                            viewModel.cancelEngineOAuth(closeLiveBrowser: true)
+                        } else if viewModel.isGoogleSignInFlow {
                             Task { await viewModel.finishGoogleSignIn() }
                         }
                     }
@@ -420,6 +426,12 @@ struct ThreadView: View {
             if !viewModel.sentinelSessions.isEmpty {
                 sentinelSessionsBanner
                     .padding(.horizontal, 14)
+            }
+
+            if let authAlert = viewModel.engineAuthRequired {
+                engineAuthRecoveryBanner(authAlert)
+                    .padding(.horizontal, 14)
+                    .transition(RuzuMotion.insertionTransition(reduceMotion: reduceMotion))
             }
         }
         .padding(.bottom, 10)
@@ -842,6 +854,87 @@ struct ThreadView: View {
                 }
             }
         }
+    }
+
+    // MARK: - In-Chat ACP Engine Auth Recovery Banner
+
+    private func engineAuthRecoveryBanner(_ alert: EngineAuthRequiredAlert) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(RuzuTheme.accent)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("\(alert.engineName) nécessite une connexion", "\(alert.engineName) requires sign-in"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textHi)
+                    Text(tr(
+                        "Connecte ton compte sur ton serveur privé ou reviens sur AGY pour continuer.",
+                        "Sign in on your private server or switch back to AGY to keep chatting."
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(RuzuTheme.textMuted)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    selectionFeedbackTrigger += 1
+                    viewModel.engineAuthRequired = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(RuzuTheme.textMuted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("Fermer l'alerte", "Dismiss alert"))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    selectionFeedbackTrigger += 1
+                    viewModel.openEngineSignInFromBanner(alert)
+                } label: {
+                    Label(
+                        tr("Connecter \(alert.engineName)", "Sign in to \(alert.engineName)"),
+                        systemImage: "person.badge.key.fill"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(RuzuTheme.jade, in: Capsule())
+                    .foregroundStyle(RuzuTheme.onInk)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(RuzuSpringButtonStyle())
+                .accessibilityIdentifier("ruzu.thread.engineAuthConnectButton")
+
+                if alert.engineId != "agy" {
+                    Button {
+                        selectionFeedbackTrigger += 1
+                        Task { await viewModel.switchBackToAgyFromBanner() }
+                    } label: {
+                        Text(tr("Revenir sur AGY", "Switch to AGY"))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(RuzuTheme.elevated, in: Capsule())
+                            .foregroundStyle(RuzuTheme.textHi)
+                            .overlay(Capsule().strokeBorder(RuzuTheme.lineStrong, lineWidth: 1))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(RuzuSpringButtonStyle())
+                    .accessibilityIdentifier("ruzu.thread.engineAuthSwitchAgyButton")
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .ruzuGlassCard(.sentinelAccent, cornerRadius: 16)
+        .accessibilityIdentifier("ruzu.thread.engineAuthBanner")
     }
 
     // MARK: - Live Streaming Card

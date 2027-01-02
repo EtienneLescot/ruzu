@@ -5,6 +5,27 @@ struct ExtensionsSheet: View {
     @Bindable var viewModel: DotViewModel
     @Environment(\.dismiss) private var dismiss
 
+    var body: some View {
+        NavigationStack {
+            AccountsVaultFormContent(viewModel: viewModel)
+                .navigationTitle(tr("Comptes & Coffre", "Accounts & Vault"))
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(tr("Fermer", "Close")) { dismiss() }
+                            .accessibilityIdentifier("ruzu.extensions.closeButton")
+                    }
+                }
+        }
+        .ruzuGlassSheet()
+    }
+}
+
+/// Reusable inline Form rendering connected services, MCP apps, external channels,
+/// SafePass / Google Password Manager vault, and connected browser sites.
+/// Embedded directly in `SettingsSheet` Tab 1 (`Comptes`) and wrapped by `ExtensionsSheet`.
+struct AccountsVaultFormContent: View {
+    @Bindable var viewModel: DotViewModel
+
     @State private var showByoGoogle = false
     @State private var byoClientId = ""
     @State private var byoClientSecret = ""
@@ -81,8 +102,7 @@ struct ExtensionsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
                 if let msg = viewModel.extensionStatusMessage {
                     Section {
                         Text(msg).font(.footnote).foregroundStyle(.orange)
@@ -571,7 +591,7 @@ struct ExtensionsSheet: View {
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text(tr("Coffre-fort de mots de passe", "Password Vault"))
+                    Text(tr("SafePass · Coffre-fort", "SafePass · Password Vault"))
                 }
 
                 // MARK: - Connected Browser Sites
@@ -602,7 +622,6 @@ struct ExtensionsSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle(tr("Comptes & Coffre", "Accounts & Vault"))
             .sensoryFeedback(.selection, trigger: selectionTrigger)
             .sensoryFeedback(.success, trigger: successTrigger)
             .sensoryFeedback(.warning, trigger: warningTrigger)
@@ -612,14 +631,6 @@ struct ExtensionsSheet: View {
                 await viewModel.refreshGpmExtension()
                 await viewModel.refreshConnections()
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(tr("Fermer", "Close")) { dismiss() }
-                        .accessibilityIdentifier("ruzu.extensions.closeButton")
-                }
-            }
-        }
-        .ruzuGlassSheet()
     }
 
     @ViewBuilder

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import cors from "cors";
@@ -56,6 +57,7 @@ import {
   getActiveEngineEnv,
   getEnginesDir,
   installAcpEngine,
+  probeAgyLoginStatus,
   resolveAcpEngineLaunch,
   saveEngineCredential,
   VALID_ENGINE_IDS,
@@ -63,6 +65,7 @@ import {
   type EngineDetectorFn,
   type EngineExecFileFn,
 } from "./engines.js";
+import { EngineAuthManager, type BrowserTabEntry } from "./engine-auth.js";
 import { buildPairUri, normalizePublicUrl, renderQrSvg, renderQrTerminal } from "./pairing.js";
 import {
   assertSafeWebPushEndpoint,
@@ -113,7 +116,18 @@ export interface HubServerOptions {
   remoteMcpOptions?: RemoteMcpClientOptions;
   engineDetector?: EngineDetectorFn;
   enginesDir?: string;
+  engineHomeDir?: string;
   engineExecFile?: EngineExecFileFn;
+  engineAuthOptions?: {
+    sessionTtlMs?: number;
+    urlCaptureTimeoutMs?: number;
+    cdpPollIntervalMs?: number;
+    fetchImpl?: typeof fetch;
+    openBrowserUrl?: (url: string) => Promise<boolean>;
+    probeBrowserAvailable?: () => Promise<boolean>;
+    listBrowserTabs?: () => Promise<BrowserTabEntry[]>;
+    closeBrowserTab?: (tabId: string) => Promise<void>;
+  };
   channelsOptions?: Pick<ExternalChannelsManagerOptions, "fetchImpl" | "assertWebhookUrl" | "enablePolling">;
   pushOptions?: SendPushOptions;
   sessionApprovalTtlMs?: number;
@@ -251,18 +265,40 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   const db = new HubDatabase(dbPath);
   const hubDataDir = path.dirname(dbPath);
   const enginesDir = opts.enginesDir ?? getEnginesDir(hubDataDir);
+  const engineHomeDir =
+    opts.engineHomeDir ??
+    opts.gatewayHomeDir ??
+    (opts.engineDetector ? path.join(hubDataDir, "engine-home") : os.homedir());
   const pushOptions = opts.pushOptions;
   const secretCipher = new ConnectorSecretCipher(hubDataDir);
   const installingEngines = new Set<AcpEngineId>();
+  const authInvalidatedEngines = new Set<AcpEngineId>();
+  let cachedAgySignedIn: boolean | null = null;
 
   function listEnginesInfo() {
     return detectAcpEngines({
       customDetector: opts.engineDetector,
       enginesDir,
+      homeDir: engineHomeDir,
       installingIds: installingEngines,
+      invalidatedAuthIds: authInvalidatedEngines,
+      cachedAgySignedIn,
       db,
       cipher: secretCipher,
     });
+  }
+
+  function buildAuthRequiredErrorMessage(engineId: AcpEngineId, engineName: string): string {
+    if (engineId === "codex") {
+      return "Connecte ton compte OpenAI Codex (abonnement ChatGPT ou clé API) avant de l'activer.";
+    }
+    if (engineId === "claude") {
+      return "Connecte ton compte Claude Code (abonnement Claude ou clé API) avant de l'activer.";
+    }
+    if (engineId === "agy") {
+      return "Connecte ton compte Google (AGY) avant de l'activer.";
+    }
+    return `Configure ta clé API ${engineName} avant de l'activer.`;
   }
 
   const savedEngineRaw = db.getMeta("active_acp_engine");
@@ -270,6 +306,18 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     savedEngineRaw && VALID_ENGINE_IDS.has(savedEngineRaw)
       ? (savedEngineRaw as AcpEngineId)
       : "agy";
+
+  // Self-heal on startup if a non-AGY saved engine has no valid credentials while AGY is ready
+  if (activeEngineId !== "agy") {
+    const startupEngines = listEnginesInfo();
+    const activeInfo = startupEngines.find((e) => e.id === activeEngineId);
+    const agyInfo = startupEngines.find((e) => e.id === "agy");
+    if ((!activeInfo?.installed || !activeInfo.hasCredentials) && agyInfo?.hasCredentials) {
+      activeEngineId = "agy";
+      db.setMeta("active_acp_engine", "agy");
+    }
+  }
+
   const initialLaunch = resolveAcpEngineLaunch(activeEngineId, {
     customDetector: opts.engineDetector,
     defaultAgyCommand: opts.acpCommand,
@@ -355,13 +403,82 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     systemPromptPath,
     command: initialLaunch.command,
     args: initialLaunch.args,
-    extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId),
+    extraEnv: getActiveEngineEnv(db, secretCipher, activeEngineId, enginesDir),
     steerAckWindowMs: opts.steerAckWindowMs,
     getActiveEngineId: () => activeEngineId,
     getActiveConnectorsSummary: () => buildActiveConnectorsSummaryForAgent(),
     getExtraMcpServers: () => acpGateway.listBridgedStdioForAcp(activeEngineId),
     onActivity: () => {
       broadcast({ type: "activity:updated", items: db.listActivity(80) });
+    },
+  });
+
+  async function switchActiveEngineInternal(targetId: AcpEngineId): Promise<void> {
+    activeEngineId = targetId;
+    db.setMeta("active_acp_engine", activeEngineId);
+    const launch = resolveAcpEngineLaunch(activeEngineId, {
+      customDetector: opts.engineDetector,
+      defaultAgyCommand: opts.acpCommand,
+      defaultAgyArgs: opts.acpArgs,
+      enginesDir,
+    });
+    const extraEnv = getActiveEngineEnv(db, secretCipher, activeEngineId, enginesDir);
+    await acp.configureEngine(launch.command, launch.args, extraEnv);
+    const refreshed = listEnginesInfo();
+    const targetInfo = refreshed.find((e) => e.id === activeEngineId);
+    if (process.env.AGY_SKIP_WARMUP !== "1" && targetInfo?.installed && targetInfo.hasCredentials) {
+      void acp.ensureReady("main").catch((err) => {
+        console.error("[agy-hub] ACP restart warmup deferred:", err instanceof Error ? err.message : err);
+      });
+    }
+  }
+
+  const engineAuth = new EngineAuthManager(db, secretCipher, {
+    workspaceDir,
+    enginesDir,
+    cdpTarget,
+    customDetector: opts.engineDetector,
+    defaultAgyCommand: opts.acpCommand,
+    defaultAgyArgs: opts.acpArgs,
+    sessionTtlMs: opts.engineAuthOptions?.sessionTtlMs,
+    urlCaptureTimeoutMs: opts.engineAuthOptions?.urlCaptureTimeoutMs,
+    cdpPollIntervalMs: opts.engineAuthOptions?.cdpPollIntervalMs,
+    fetchImpl: opts.engineAuthOptions?.fetchImpl,
+    openBrowserUrl: opts.engineAuthOptions?.openBrowserUrl,
+    probeBrowserAvailable: opts.engineAuthOptions?.probeBrowserAvailable,
+    listBrowserTabs: opts.engineAuthOptions?.listBrowserTabs,
+    closeBrowserTab: opts.engineAuthOptions?.closeBrowserTab,
+    listEnginesInfo: () => listEnginesInfo(),
+    onAuthCompleted: async (engineId, activate) => {
+      authInvalidatedEngines.delete(engineId);
+      if (engineId === "agy") {
+        const probed = await probeAgyLoginStatus({
+          command: opts.acpCommand,
+          enginesDir,
+          execFileImpl: opts.engineExecFile,
+        }).catch(() => null);
+        if (probed !== null) cachedAgySignedIn = probed;
+      }
+      const afterAuth = listEnginesInfo();
+      const targetInfo = afterAuth.find((e) => e.id === engineId);
+      if (!targetInfo?.hasCredentials) {
+        return;
+      }
+      if (activate && (targetInfo.installed || engineId === "agy")) {
+        await switchActiveEngineInternal(engineId);
+      } else if (engineId === activeEngineId) {
+        await switchActiveEngineInternal(activeEngineId);
+      }
+      const refreshed = listEnginesInfo();
+      const engine = refreshed.find((e) => e.id === engineId) ?? null;
+      broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+      broadcast({
+        type: "engine:auth_completed",
+        engineId,
+        active: activeEngineId,
+        engine,
+        engines: refreshed,
+      });
     },
   });
 
@@ -1184,6 +1301,32 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     getActiveEngineId: () => activeEngineId,
     hasPendingApproval: () => vault.listPendingApprovals().length > 0,
     broadcast,
+    onAuthError: (engineId) => {
+      const id = (VALID_ENGINE_IDS.has(engineId) ? engineId : activeEngineId) as AcpEngineId;
+      const before = listEnginesInfo().find((e) => e.id === id);
+      // If OAuth session expired/failed at runtime, mark unauthenticated immediately
+      if (before && before.authMethod !== "api_key") {
+        authInvalidatedEngines.add(id);
+      }
+      const refreshed = listEnginesInfo();
+      const info = refreshed.find((e) => e.id === id);
+      broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
+      const engineName = info?.name || id;
+      const supportsOAuth = Boolean(info?.supportsOAuth);
+      const oauthLabel = info?.oauthLabel ?? null;
+      const envKeyName = info?.envKeyName ?? null;
+      const recoveryMessage = supportsOAuth
+        ? `Le moteur **${engineName}** nécessite une connexion avant de pouvoir répondre.\n\nAppuie sur **Connecter** ci-dessus (${oauthLabel || "connexion compte"}${envKeyName ? ` ou clé API ${envKeyName}` : ""}) ou reviens sur **AGY** dans **Paramètres → Ton IA**.`
+        : `Le moteur **${engineName}** nécessite une clé API (${envKeyName || "clé API"}) avant de pouvoir répondre.\n\nAppuie sur **Connecter** ci-dessus ou reviens sur **AGY** dans **Paramètres → Ton IA**.`;
+      return {
+        engineId: id,
+        engineName,
+        supportsOAuth,
+        oauthLabel,
+        envKeyName,
+        recoveryMessage,
+      };
+    },
     pushOptions,
   });
 
@@ -3112,7 +3255,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   });
 
   app.patch("/api/engines/active", requireAuth, async (req, res) => {
-    const body = (req.body || {}) as { id?: string };
+    const body = (req.body || {}) as { id?: string; force?: boolean };
     const candidate = typeof body.id === "string" ? body.id.trim().toLowerCase() : "";
     if (!candidate || !VALID_ENGINE_IDS.has(candidate)) {
       res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
@@ -3127,27 +3270,23 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       });
       return;
     }
-
-    activeEngineId = target.id;
-    db.setMeta("active_acp_engine", activeEngineId);
-    const launch = resolveAcpEngineLaunch(activeEngineId, {
-      customDetector: opts.engineDetector,
-      defaultAgyCommand: opts.acpCommand,
-      defaultAgyArgs: opts.acpArgs,
-      enginesDir,
-    });
-    const extraEnv = getActiveEngineEnv(db, secretCipher, activeEngineId);
-    await acp.configureEngine(launch.command, launch.args, extraEnv);
-
-    if (process.env.AGY_SKIP_WARMUP !== "1" && target.installed) {
-      void acp.ensureReady("main").catch((err) => {
-        console.error("[agy-hub] ACP restart warmup deferred:", err instanceof Error ? err.message : err);
+    if (!target.hasCredentials && !body.force) {
+      res.status(409).json({
+        ok: false,
+        code: "AUTH_REQUIRED",
+        engineId: target.id,
+        engine: target,
+        engines,
+        error: buildAuthRequiredErrorMessage(target.id, target.name),
       });
+      return;
     }
 
+    await switchActiveEngineInternal(target.id);
     const refreshed = listEnginesInfo();
+    const engine = refreshed.find((e) => e.id === activeEngineId) ?? null;
     broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
-    res.json({ ok: true, active: activeEngineId, engines: refreshed });
+    res.json({ ok: true, active: activeEngineId, engine, engines: refreshed });
   });
 
   app.post("/api/engines/:id/install", requireAuth, async (req, res) => {
@@ -3207,17 +3346,16 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     const engineId = candidate as AcpEngineId;
-    const body = (req.body || {}) as { apiKey?: string };
+    const body = (req.body || {}) as { apiKey?: string; activate?: boolean };
     try {
       const saved = saveEngineCredential(db, secretCipher, engineId, body.apiKey || "");
-      if (engineId === activeEngineId) {
-        const launch = resolveAcpEngineLaunch(activeEngineId, {
-          customDetector: opts.engineDetector,
-          defaultAgyCommand: opts.acpCommand,
-          defaultAgyArgs: opts.acpArgs,
-          enginesDir,
-        });
-        await acp.configureEngine(launch.command, launch.args, getActiveEngineEnv(db, secretCipher, activeEngineId));
+      authInvalidatedEngines.delete(engineId);
+      const currentList = listEnginesInfo();
+      const targetInfo = currentList.find((e) => e.id === engineId);
+      if (body.activate === true && targetInfo && (targetInfo.installed || engineId === "agy")) {
+        await switchActiveEngineInternal(engineId);
+      } else if (engineId === activeEngineId) {
+        await switchActiveEngineInternal(activeEngineId);
       }
       const refreshed = listEnginesInfo();
       const engine = refreshed.find((e) => e.id === engineId) ?? null;
@@ -3243,20 +3381,112 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     const engineId = candidate as AcpEngineId;
-    deleteEngineCredential(db, engineId);
+    engineAuth.cancelAuth(engineId);
+    deleteEngineCredential(db, engineId, { enginesDir, homeDir: engineHomeDir });
+    if (engineId === "agy") {
+      cachedAgySignedIn = false;
+      authInvalidatedEngines.add("agy");
+    } else {
+      authInvalidatedEngines.delete(engineId);
+    }
+
     if (engineId === activeEngineId) {
-      const launch = resolveAcpEngineLaunch(activeEngineId, {
-        customDetector: opts.engineDetector,
-        defaultAgyCommand: opts.acpCommand,
-        defaultAgyArgs: opts.acpArgs,
-        enginesDir,
-      });
-      await acp.configureEngine(launch.command, launch.args, getActiveEngineEnv(db, secretCipher, activeEngineId));
+      const postDelete = listEnginesInfo();
+      const agyInfo = postDelete.find((e) => e.id === "agy");
+      if (engineId !== "agy" && agyInfo?.hasCredentials) {
+        await switchActiveEngineInternal("agy");
+      } else {
+        await switchActiveEngineInternal(activeEngineId);
+      }
     }
     const refreshed = listEnginesInfo();
     const engine = refreshed.find((e) => e.id === engineId) ?? null;
     broadcast({ type: "engines:updated", active: activeEngineId, engines: refreshed });
     res.json({ ok: true, active: activeEngineId, engine, engines: refreshed });
+  });
+
+  // ---- Guided Multi-ACP Engine OAuth Endpoints ----
+
+  app.post("/api/engines/:id/auth/start", requireAuth, async (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    const body = (req.body || {}) as { openInBrowser?: boolean };
+    try {
+      const started = await engineAuth.startAuth(engineId, {
+        openInBrowser: Boolean(body.openInBrowser),
+      });
+      res.json(started);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/engines/:id/auth/complete", requireAuth, async (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    const body = (req.body || {}) as {
+      sessionId?: string;
+      callbackUrlOrCode?: string;
+      activate?: boolean;
+    };
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    const callbackUrlOrCode = typeof body.callbackUrlOrCode === "string" ? body.callbackUrlOrCode.trim() : "";
+    if (!sessionId || !callbackUrlOrCode) {
+      res.status(400).json({ ok: false, error: "sessionId et callbackUrlOrCode requis." });
+      return;
+    }
+    try {
+      await engineAuth.completeAuth(engineId, sessionId, callbackUrlOrCode, body.activate !== false);
+      const refreshed = listEnginesInfo();
+      const engine = refreshed.find((e) => e.id === engineId) ?? null;
+      res.json({ ok: true, active: activeEngineId, engine, engines: refreshed });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/engines/:id/auth/status", requireAuth, (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    const sessionId = typeof req.query.sessionId === "string" ? req.query.sessionId.trim() : "";
+    if (!sessionId) {
+      res.status(400).json({ ok: false, error: "sessionId requis." });
+      return;
+    }
+    const status = engineAuth.getStatus(engineId, sessionId);
+    const refreshed = listEnginesInfo();
+    const engine = refreshed.find((e) => e.id === engineId) ?? null;
+    res.json({
+      ...status,
+      active: activeEngineId,
+      engine,
+      engines: refreshed,
+    });
+  });
+
+  app.post("/api/engines/:id/auth/cancel", requireAuth, (req, res) => {
+    const candidate = paramStr(req.params.id).trim().toLowerCase();
+    if (!VALID_ENGINE_IDS.has(candidate)) {
+      res.status(400).json({ ok: false, error: "Moteur ACP inconnu." });
+      return;
+    }
+    const engineId = candidate as AcpEngineId;
+    const body = (req.body || {}) as { sessionId?: string };
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : undefined;
+    engineAuth.cancelAuth(engineId, sessionId || undefined);
+    res.json({ ok: true });
   });
 
   app.get("/internal/connectors/tools", requireLoopback, (_req, res) => {
@@ -3420,8 +3650,23 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   scheduler.start();
   channels.start();
 
-  // Warm up ACP in background so healthz is fast
+  // Warm up ACP & probe AGY sign-in status in background without blocking requests
   if (process.env.AGY_SKIP_WARMUP !== "1") {
+    if (!opts.engineDetector) {
+      void probeAgyLoginStatus({
+        command: opts.acpCommand,
+        enginesDir,
+        execFileImpl: opts.engineExecFile,
+      })
+        .then((signedIn) => {
+          if (signedIn !== null && signedIn !== cachedAgySignedIn) {
+            cachedAgySignedIn = signedIn;
+            if (signedIn) authInvalidatedEngines.delete("agy");
+            broadcast({ type: "engines:updated", active: activeEngineId, engines: listEnginesInfo() });
+          }
+        })
+        .catch(() => undefined);
+    }
     void acp.ensureReady().catch((err) => {
       console.error("[agy-hub] ACP warmup deferred:", err instanceof Error ? err.message : err);
     });
@@ -3443,6 +3688,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         clearInterval(googleWatchTimer);
         googleWatchTimer = null;
       }
+      engineAuth.close();
       channels.stop();
       chatOrchestrator?.close();
       vault.close();

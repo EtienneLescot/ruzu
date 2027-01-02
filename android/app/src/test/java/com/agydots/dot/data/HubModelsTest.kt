@@ -513,6 +513,123 @@ class HubModelsTest {
     }
 
     @Test
+    fun decodesV184GuidedEngineAuthModelsAndWsEvents() {
+        val enrichedEnginesRaw = """
+            {
+              "ok": false,
+              "code": "AUTH_REQUIRED",
+              "engineId": "codex",
+              "active": "agy",
+              "error": "Connecte ton compte OpenAI Codex avant de l'activer.",
+              "engines": [
+                {
+                  "id": "agy",
+                  "name": "AGY (Antigravity)",
+                  "installed": true,
+                  "hasCredentials": true,
+                  "authMethod": "oauth",
+                  "credentialHint": "Google ✓",
+                  "supportsOAuth": true,
+                  "oauthLabel": "Compte Google (AGY)"
+                },
+                {
+                  "id": "codex",
+                  "name": "Codex CLI",
+                  "installed": true,
+                  "hasCredentials": false,
+                  "authMethod": "none",
+                  "supportsOAuth": true,
+                  "oauthLabel": "ChatGPT (Plus / Pro)",
+                  "envKeyName": "OPENAI_API_KEY"
+                },
+                {
+                  "id": "legacy",
+                  "name": "Legacy Engine",
+                  "installed": true
+                }
+              ]
+            }
+        """.trimIndent()
+        val conflictResp = hubJson.decodeFromString<EnginesResponse>(enrichedEnginesRaw)
+        assertFalse(conflictResp.ok)
+        assertEquals("AUTH_REQUIRED", conflictResp.code)
+        assertEquals("codex", conflictResp.engineId)
+        assertEquals("agy", conflictResp.active)
+        assertEquals(3, conflictResp.engines.size)
+        assertEquals("oauth", conflictResp.engines[0].authMethod)
+        assertEquals("Google ✓", conflictResp.engines[0].credentialHint)
+        assertTrue(conflictResp.engines[1].supportsOAuth)
+        assertEquals("ChatGPT (Plus / Pro)", conflictResp.engines[1].oauthLabel)
+        // Backward-compatible defaults for older servers
+        assertEquals("none", conflictResp.engines[2].authMethod)
+        assertFalse(conflictResp.engines[2].supportsOAuth)
+        assertNull(conflictResp.engines[2].oauthLabel)
+
+        val partialMutationResp = hubJson.decodeFromString<EnginesResponse>("""{"ok":true,"engines":[]}""")
+        assertEquals("", partialMutationResp.active)
+
+        val credEncoded = hubJson.encodeToString(
+            EngineCredentialsRequest.serializer(),
+            EngineCredentialsRequest(apiKey = "sk-test-1234")
+        )
+        assertTrue("Expected activate=true to always be serialized: $credEncoded", credEncoded.contains("\"activate\":true"))
+
+        val startReqEncoded = hubJson.encodeToString(
+            EngineAuthStartRequest.serializer(),
+            EngineAuthStartRequest(openInBrowser = false)
+        )
+        assertTrue("Expected openInBrowser=false to always be serialized: $startReqEncoded", startReqEncoded.contains("\"openInBrowser\":false"))
+
+        val completeReqEncoded = hubJson.encodeToString(
+            EngineAuthCompleteRequest.serializer(),
+            EngineAuthCompleteRequest(sessionId = "s-1", callbackUrlOrCode = "http://localhost:1455/auth/callback?code=abc")
+        )
+        assertTrue("Expected activate=true to always be serialized: $completeReqEncoded", completeReqEncoded.contains("\"activate\":true"))
+
+        val startResp = hubJson.decodeFromString<EngineAuthStartResponse>(
+            """{"ok":true,"sessionId":"sess-99","engineId":"codex","authUrl":"https://auth.openai.com/oauth/authorize?client_id=1","openedInBrowser":true,"browserAvailable":true,"status":"pending","instructions":"Sign in"}"""
+        )
+        assertTrue(startResp.ok)
+        assertEquals("sess-99", startResp.sessionId)
+        assertTrue(startResp.openedInBrowser)
+        assertTrue(startResp.browserAvailable)
+
+        val statusResp = hubJson.decodeFromString<EngineAuthStatusResponse>(
+            """{"ok":true,"sessionId":"sess-99","engineId":"codex","status":"completed","active":"codex","engines":[]}"""
+        )
+        assertTrue(statusResp.ok)
+        assertEquals("completed", statusResp.status)
+        assertEquals("codex", statusResp.active)
+
+        val completeResp = hubJson.decodeFromString<EngineAuthCompleteResponse>(
+            """{"ok":true,"active":"codex","engines":[]}"""
+        )
+        assertTrue(completeResp.ok)
+        assertEquals("codex", completeResp.active)
+
+        val wsAuthReq = parseWsEvent(
+            """{"type":"engine:auth_required","engineId":"codex","engineName":"Codex CLI","supportsOAuth":true,"oauthLabel":"ChatGPT (Plus / Pro)","envKeyName":"OPENAI_API_KEY"}"""
+        )
+        assertEquals(
+            WsEvent.EngineAuthRequired(
+                engineId = "codex",
+                engineName = "Codex CLI",
+                supportsOAuth = true,
+                oauthLabel = "ChatGPT (Plus / Pro)",
+                envKeyName = "OPENAI_API_KEY"
+            ),
+            wsAuthReq
+        )
+
+        val wsAuthDone = parseWsEvent(
+            """{"type":"engine:auth_completed","engineId":"codex","active":"codex","engines":[{"id":"codex","name":"Codex CLI","installed":true,"hasCredentials":true,"authMethod":"oauth","credentialHint":"ChatGPT ✓"}]}"""
+        )
+        assertTrue(wsAuthDone is WsEvent.EngineAuthCompleted)
+        assertEquals("codex", (wsAuthDone as WsEvent.EngineAuthCompleted).active)
+        assertEquals("ChatGPT ✓", wsAuthDone.engines.first().credentialHint)
+    }
+
+    @Test
     fun derivesUrlsCorrectly() {
         assertEquals(
             "wss://my-vm.tail12345.ts.net:8444/ws",

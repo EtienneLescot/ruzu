@@ -5,6 +5,7 @@ import SwiftUI
 struct DotApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(RuzuAppearanceMode.storageKey) private var appearanceModeRaw = RuzuAppearanceMode.system.rawValue
     @State private var viewModel: DotViewModel
 
     @MainActor
@@ -19,6 +20,7 @@ struct DotApp: App {
         WindowGroup {
             DotRootView(viewModel: viewModel)
                 .tint(RuzuTheme.jade)
+                .preferredColorScheme(RuzuAppearanceMode(rawValue: appearanceModeRaw)?.colorScheme)
                 .onOpenURL { url in
                     routeIncomingUrl(url)
                 }

@@ -6,22 +6,42 @@ struct LiveBrowserSheet: View {
     let authToken: String
     let activeTabUrl: String?
     var isGoogleSignInFlow: Bool = false
+    var engineAuthLabel: String? = nil
     let onTakeoverDone: () -> Void
     var onClose: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @State private var reloadTrigger = 0
 
+    private var isEngineAuthFlow: Bool {
+        guard let engineAuthLabel else { return false }
+        return !engineAuthLabel.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if isGoogleSignInFlow {
+                if let label = engineAuthLabel, !label.isEmpty {
+                    HStack(spacing: 8) {
+                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                        Text(tr(
+                            "Connecte-toi à \(label) — Ruzu validera et activera automatiquement ton IA dès la fin de la connexion.",
+                            "Sign in to \(label) — Ruzu will automatically detect completion and activate your AI."
+                        ))
+                            .font(.caption2)
+                            .foregroundStyle(Color(white: 0.86))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(white: 0.12))
+                } else if isGoogleSignInFlow {
                     Text(tr(
                         "Si Google propose une clé d'accès Bluetooth, choisis « Essayer une autre méthode » (notification téléphone ou code).",
                         "If Google suggests a Bluetooth passkey, choose \"Try another way\" (phone notification or code)."
                     ))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(white: 0.86))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,11 +70,20 @@ struct LiveBrowserSheet: View {
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text(isGoogleSignInFlow ? tr("Connexion Google", "Google Sign-In") : tr("Navigateur en direct", "Live Browser")).font(.subheadline.bold())
-                        if isGoogleSignInFlow {
+                        if let label = engineAuthLabel, !label.isEmpty {
+                            Text(tr("Connexion \(label)", "\(label) Sign-In")).font(.subheadline.bold())
+                            Text(tr("Validation automatique active", "Auto-detection active"))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        } else if isGoogleSignInFlow {
+                            Text(tr("Connexion Google", "Google Sign-In")).font(.subheadline.bold())
                             Text(tr("Valide la 2FA puis active la synchro", "Complete 2FA then turn on sync")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        } else if let activeTabUrl, !activeTabUrl.isEmpty {
-                            Text(activeTabUrl).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        } else {
+                            Text(tr("Navigateur en direct", "Live Browser")).font(.subheadline.bold())
+                            if let activeTabUrl, !activeTabUrl.isEmpty {
+                                Text(activeTabUrl).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                     }
                 }
@@ -64,7 +93,7 @@ struct LiveBrowserSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    Button(isGoogleSignInFlow ? tr("Terminé", "Done") : tr("C'est bon", "All set")) {
+                    Button((isGoogleSignInFlow || isEngineAuthFlow) ? tr("Terminé", "Done") : tr("C'est bon", "All set")) {
                         onTakeoverDone()
                     }
                     .buttonStyle(.borderedProminent)
@@ -72,6 +101,7 @@ struct LiveBrowserSheet: View {
                 }
             }
         }
+        .preferredColorScheme(.dark)
     }
 }
 

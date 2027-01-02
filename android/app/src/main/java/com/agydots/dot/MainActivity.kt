@@ -401,6 +401,9 @@ class MainActivity : FragmentActivity() {
                                 onReportError = { errMsg ->
                                     viewModel.openFrictionReport(tag = "Erreur", prefillNote = errMsg)
                                 },
+                                onConnectRequiredEngine = viewModel::openEngineSignInFromBanner,
+                                onFallbackToAgy = viewModel::fallbackToAgyEngine,
+                                onDismissEngineAuthBanner = viewModel::dismissEngineAuthBanner,
                                 onClearError = viewModel::clearError
                             )
                         }
@@ -551,17 +554,24 @@ class MainActivity : FragmentActivity() {
                 }
 
                 if (state.isLiveBrowserOpen) {
+                    val authEngineLabel = state.engineAuthSession?.engineId?.let { eid ->
+                        state.engines.firstOrNull { it.id == eid }?.let { eng ->
+                            eng.oauthLabel?.takeIf { it.isNotBlank() } ?: eng.name
+                        }
+                    }
                     LiveBrowserDialog(
                         liveBrowserUrl = viewModel.apiClient.buildLiveBrowserUrl(),
                         headers = viewModel.apiClient.buildLiveBrowserHeaders(),
                         tabs = state.browserTabs,
                         isGoogleSignInFlow = state.isGoogleSignInFlow,
+                        isEngineAuthFlow = state.isEngineAuthBrowserFlow,
+                        engineAuthTitle = authEngineLabel?.let { L10n.tr("Connexion $it", "$it Sign-In") },
                         onDismiss = { viewModel.setLiveBrowserOpen(false) },
                         onTakeoverDone = {
-                            if (state.isGoogleSignInFlow) {
-                                viewModel.finishGoogleSignIn()
-                            } else {
-                                viewModel.notifyTakeoverDone()
+                            when {
+                                state.isEngineAuthBrowserFlow -> viewModel.finishEngineAuthBrowserFlow()
+                                state.isGoogleSignInFlow -> viewModel.finishGoogleSignIn()
+                                else -> viewModel.notifyTakeoverDone()
                             }
                         }
                     )
@@ -772,27 +782,15 @@ class MainActivity : FragmentActivity() {
                         engineStatusMessage = state.engineStatusMessage,
                         permissionsSnapshot = permissionsSnapshot,
                         initialTab = state.settingsInitialTab,
-                        activeRoutinesCount = state.routines.count { it.enabled },
                         activeConnectorsCount = activeConnCount,
-                        memoriesArtifactsCount = state.memories.size + state.artifacts.size,
                         focusEngines = state.settingsFocusEngines,
+                        engineAuthSheetEngineId = state.engineAuthSheetEngineId,
+                        engineAuthSession = state.engineAuthSession,
+                        isStartingEngineAuth = state.isStartingEngineAuth,
+                        isCompletingEngineAuth = state.isCompletingEngineAuth,
+                        isLiveBrowserOpen = state.isLiveBrowserOpen,
+                        engineAuthSuccessNonce = state.engineAuthSuccessNonce,
                         onSelectThemeMode = viewModel::setThemeMode,
-                        onOpenRoutines = {
-                            viewModel.setSettingsOpen(false)
-                            viewModel.setRoutinesOpen(true)
-                        },
-                        onOpenMemoryActivity = {
-                            viewModel.setSettingsOpen(false)
-                            viewModel.setMemoryActivityOpen(true)
-                        },
-                        onOpenLiveBrowser = {
-                            viewModel.setSettingsOpen(false)
-                            viewModel.setLiveBrowserOpen(true)
-                        },
-                        onOpenFrictionReport = {
-                            viewModel.setSettingsOpen(false)
-                            viewModel.openFrictionReport()
-                        },
                         onOpenPermissions = {
                             refreshPermissionsSnapshot()
                             viewModel.setSettingsOpen(false)
@@ -800,8 +798,16 @@ class MainActivity : FragmentActivity() {
                         },
                         onSelectEngine = viewModel::selectEngine,
                         onInstallEngine = viewModel::installEngine,
-                        onSaveEngineCredentials = viewModel::saveEngineCredentials,
+                        onSaveEngineCredentials = { engineId, apiKey ->
+                            viewModel.saveEngineCredentials(engineId, apiKey, activate = true)
+                        },
                         onDeleteEngineCredentials = viewModel::deleteEngineCredentials,
+                        onOpenEngineAuth = viewModel::openEngineAuth,
+                        onDismissEngineAuth = viewModel::dismissEngineAuth,
+                        onStartEngineOAuth = viewModel::startEngineOAuth,
+                        onReopenEngineAuthUrl = viewModel::reopenEngineAuthUrl,
+                        onReopenEngineAuthLiveBrowser = viewModel::reopenEngineAuthLiveBrowser,
+                        onCompleteEngineOAuth = viewModel::completeEngineOAuth,
                         onDismiss = { viewModel.setSettingsOpen(false) },
                         onTest = viewModel::testConnection,
                         onSave = viewModel::saveSettings,

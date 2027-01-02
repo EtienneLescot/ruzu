@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -87,6 +88,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -126,6 +128,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agydots.dot.data.ArtifactRecord
 import com.agydots.dot.data.ChatMessage
+import com.agydots.dot.data.EngineAuthRequiredNotice
 import com.agydots.dot.data.ImageAttachment
 import com.agydots.dot.data.RichBlock
 import com.agydots.dot.data.SentinelSessionView
@@ -140,6 +143,7 @@ import com.agydots.dot.ui.components.RuzuMascot
 import com.agydots.dot.ui.components.RuzuMascotState
 import com.agydots.dot.ui.components.RuzuMorphingLoader
 import com.agydots.dot.ui.components.RuzuSealBadge
+import com.agydots.dot.ui.components.RuzuTonalIconBadge
 import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.tr
@@ -207,6 +211,9 @@ fun ThreadScreen(
     onLoadOlderMessages: () -> Unit = {},
     onExitDemoToConnect: () -> Unit = {},
     onReportError: (String) -> Unit = {},
+    onConnectRequiredEngine: (String) -> Unit = {},
+    onFallbackToAgy: () -> Unit = {},
+    onDismissEngineAuthBanner: () -> Unit = {},
     onClearError: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -492,6 +499,27 @@ fun ThreadScreen(
                 )
             }
 
+            AnimatedVisibility(
+                visible = state.engineAuthRequired != null,
+                enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
+            ) {
+                state.engineAuthRequired?.let { notice ->
+                    EngineAuthRequiredBanner(
+                        notice = notice,
+                        onConnect = {
+                            haptics.confirm()
+                            onConnectRequiredEngine(notice.engineId)
+                        },
+                        onFallbackAgy = {
+                            haptics.tick()
+                            onFallbackToAgy()
+                        },
+                        onDismiss = onDismissEngineAuthBanner
+                    )
+                }
+            }
+
             when {
                 state.messages.isEmpty() && !state.isSending && !state.hasLoadedMessages -> {
                     // Calm initial sync placeholder: never flash empty-state suggestions while loading
@@ -686,6 +714,124 @@ fun ThreadScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineAuthRequiredBanner(
+    notice: EngineAuthRequiredNotice,
+    onConnect: () -> Unit,
+    onFallbackAgy: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = RuzuAccentSoft,
+        border = BorderStroke(1.dp, DotAmber.copy(alpha = 0.50f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                RuzuTonalIconBadge(
+                    icon = Icons.Rounded.Key,
+                    tint = DotAmber,
+                    containerColor = DotSurface,
+                    borderColor = DotAmber.copy(alpha = 0.35f),
+                    size = 32.dp,
+                    iconSize = 16.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr(
+                            "${notice.engineName} nécessite une connexion",
+                            "${notice.engineName} requires sign-in"
+                        ),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RuzuTextHi,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (notice.engineId != "agy") {
+                            tr(
+                                "Connecte ton compte pour continuer, ou reviens sur AGY en un geste.",
+                                "Sign in to continue, or switch back to AGY in one tap."
+                            )
+                        } else {
+                            tr(
+                                "Connecte ton compte pour reprendre la discussion.",
+                                "Sign in to your account to continue chatting."
+                            )
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DotTextMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = tr("Fermer", "Dismiss"),
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = onConnect,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RuzuTextHi,
+                        contentColor = RuzuOnInk
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = tr("Connecter ${notice.engineName}", "Sign in to ${notice.engineName}"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (notice.engineId != "agy") {
+                    OutlinedButton(
+                        onClick = onFallbackAgy,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                        border = BorderStroke(1.dp, DotBorder),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = tr("Revenir sur AGY", "Switch to AGY"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
                     }
                 }
             }

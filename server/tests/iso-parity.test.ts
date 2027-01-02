@@ -894,7 +894,23 @@ describe("Ruzu v1.3 ISO-parity suite (Watchers, Multi-Thread, Remote MCP, Artifa
     });
     expect(uninstalledRes.status).toBe(400);
 
-    // Switch to installed `claude` engine -> persists in kv_meta and restarts ACP!
+    // Guard: unauthenticated installed `claude` engine returns 409 AUTH_REQUIRED without mutating active engine
+    const unauthSwitchRes = await fetch(`${base}/api/engines/active`, {
+      method: "PATCH",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "claude" }),
+    });
+    expect(unauthSwitchRes.status).toBe(409);
+    expect(hub.db.getMeta("active_acp_engine")).toBeNull();
+
+    // Configure credentials for `claude` and switch -> persists in kv_meta and restarts ACP!
+    const credRes = await fetch(`${base}/api/engines/claude/credentials`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey: "sk-ant-iso-test-12345678" }),
+    });
+    expect(credRes.status).toBe(200);
+
     const switchRes = await fetch(`${base}/api/engines/active`, {
       method: "PATCH",
       headers: { ...AUTH, "Content-Type": "application/json" },

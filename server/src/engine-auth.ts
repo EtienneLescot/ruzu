@@ -1,0 +1,1050 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import type { ConnectorSecretCipher } from "./connectors/crypto-store.js";
+import type { HubDatabase } from "./db.js";
+import {
+  deleteEngineCredential,
+  ensureEngineConfigDirs,
+  getActiveEngineEnv,
+  resolveAcpEngineLaunch,
+  type AcpEngineId,
+  type AcpEngineInfo,
+  type EngineDetectorFn,
+} from "./engines.js";
+
+export type EngineAuthSessionStatus = "pending" | "completed" | "failed" | "expired";
+
+export interface EngineAuthStartResult {
+  ok: true;
+  sessionId: string;
+  engineId: AcpEngineId;
+  authUrl: string;
+  openedInBrowser: boolean;
+  browserAvailable: boolean;
+  status: "pending";
+  instructions: string;
+}
+
+export interface EngineAuthStatusResult {
+  ok: true;
+  sessionId: string;
+  engineId: AcpEngineId;
+  status: EngineAuthSessionStatus;
+  error?: string;
+}
+
+export interface BrowserTabEntry {
+  id: string;
+  type?: string;
+  url: string;
+  title?: string;
+}
+
+export interface EngineAuthManagerOptions {
+  workspaceDir: string;
+  enginesDir: string;
+  cdpTarget: string;
+  customDetector?: EngineDetectorFn;
+  defaultAgyCommand?: string;
+  defaultAgyArgs?: string[];
+  sessionTtlMs?: number;
+  urlCaptureTimeoutMs?: number;
+  cdpPollIntervalMs?: number;
+  fetchImpl?: typeof fetch;
+  openBrowserUrl?: (url: string) => Promise<boolean>;
+  probeBrowserAvailable?: () => Promise<boolean>;
+  listBrowserTabs?: () => Promise<BrowserTabEntry[]>;
+  closeBrowserTab?: (tabId: string) => Promise<void>;
+  listEnginesInfo: () => AcpEngineInfo[];
+  onAuthCompleted: (engineId: AcpEngineId, activate: boolean) => Promise<void>;
+}
+
+interface PendingRpc {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+interface AuthSessionRecord {
+  sessionId: string;
+  engineId: AcpEngineId;
+  mode: "acp_oauth" | "cli_login";
+  status: EngineAuthSessionStatus;
+  error?: string;
+  authUrl: string;
+  callbackPort: number | null;
+  callbackPath: string;
+  openedInBrowser: boolean;
+  activateOnComplete: boolean;
+  proc: ChildProcessWithoutNullStreams | null;
+  rl: readline.Interface | null;
+  shimDir: string | null;
+  ttlTimer: NodeJS.Timeout | null;
+  cdpPollTimer: NodeJS.Timeout | null;
+  completionPromise: Promise<void>;
+  inFlightComplete: Promise<void> | null;
+  finalizePromise: Promise<void> | null;
+  pendingRpcs: Map<number, PendingRpc>;
+  createdAt: number;
+}
+
+const DEFAULT_SESSION_TTL_MS = 10 * 60_000;
+const DEFAULT_URL_CAPTURE_TIMEOUT_MS = 10_000;
+const DEFAULT_CDP_POLL_INTERVAL_MS = 1_000;
+const OAUTH_URL_RE = /https:\/\/[^\s"'<>)\]]+/gi;
+const SAFE_CALLBACK_QUERY_KEYS = new Set(["code", "state", "scope", "session_state", "authuser", "hd", "prompt"]);
+
+function createUrlCaptureShimDir(): { shimDir: string; urlFile: string; browserBin: string } {
+  const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-auth-shim-"));
+  try {
+    if (process.platform !== "win32") fs.chmodSync(shimDir, 0o700);
+  } catch {
+    // Non-fatal
+  }
+  const urlFile = path.join(shimDir, "captured-url.txt");
+  const posixScript = "#!/bin/sh\nprintf '%s\\n' \"$1\" > \"$RUZU_AUTH_URL_FILE\"\n";
+  const xdgOpenPath = path.join(shimDir, "xdg-open");
+  const openPath = path.join(shimDir, "open");
+  fs.writeFileSync(xdgOpenPath, posixScript, { mode: 0o755 });
+  fs.writeFileSync(openPath, posixScript, { mode: 0o755 });
+  try {
+    if (process.platform !== "win32") {
+      fs.chmodSync(xdgOpenPath, 0o755);
+      fs.chmodSync(openPath, 0o755);
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  let browserBin = xdgOpenPath;
+  if (process.platform === "win32") {
+    const winCmd = path.join(shimDir, "xdg-open.cmd");
+    fs.writeFileSync(
+      winCmd,
+      '@echo off\r\nsetlocal EnableDelayedExpansion\r\nset "U=%~1"\r\n>"%RUZU_AUTH_URL_FILE%" echo(!U!\r\n',
+      "utf8"
+    );
+    browserBin = winCmd;
+  }
+  return { shimDir, urlFile, browserBin };
+}
+
+function extractOAuthUrlFromText(text: string): string | null {
+  const matches = text.match(OAUTH_URL_RE);
+  if (!matches) return null;
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[.,;!?]+$/, "");
+    try {
+      const u = new URL(cleaned);
+      if (u.protocol !== "https:") continue;
+      if (
+        /oauth|authorize|login|signin|auth\./i.test(u.href) ||
+        u.searchParams.has("client_id") ||
+        u.searchParams.has("redirect_uri")
+      ) {
+        return u.href;
+      }
+    } catch {
+      // Skip invalid URLs
+    }
+  }
+  return null;
+}
+
+function parseCallbackSpecFromAuthUrl(authUrl: string): { port: number | null; callbackPath: string } {
+  try {
+    const parsed = new URL(authUrl);
+    const redirectUri = parsed.searchParams.get("redirect_uri");
+    if (!redirectUri) return { port: null, callbackPath: "/auth/callback" };
+    const redir = new URL(redirectUri);
+    if (redir.protocol !== "http:") return { port: null, callbackPath: "/auth/callback" };
+    if (redir.hostname !== "localhost" && redir.hostname !== "127.0.0.1") {
+      return { port: null, callbackPath: "/auth/callback" };
+    }
+    const portNum = Number(redir.port || "80");
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return { port: null, callbackPath: "/auth/callback" };
+    }
+    return { port: portNum, callbackPath: redir.pathname || "/auth/callback" };
+  } catch {
+    return { port: null, callbackPath: "/auth/callback" };
+  }
+}
+
+function buildSafeLocalCallbackUrl(
+  rawCallbackUrl: string,
+  expectedPort: number,
+  expectedPath: string
+): { localUrl: string; code: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawCallbackUrl.trim());
+  } catch {
+    throw new Error("URL de retour invalide. Colle l'URL complète commençant par http://localhost:…");
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Protocole de l'URL de retour non autorisé.");
+  }
+  if (parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+    throw new Error("L'URL de retour doit pointer vers localhost ou 127.0.0.1.");
+  }
+
+  const normalizedExpected = expectedPath.replace(/\/+$/, "") || "/";
+  const normalizedActual = parsed.pathname.replace(/\/+$/, "") || "/";
+  if (normalizedActual !== normalizedExpected) {
+    throw new Error(`Chemin de callback inattendu (attendu : ${expectedPath}).`);
+  }
+
+  const oauthError = parsed.searchParams.get("error");
+  if (oauthError) {
+    const desc = parsed.searchParams.get("error_description");
+    throw new Error(desc ? `Connexion refusée : ${desc}` : `Connexion refusée (${oauthError}).`);
+  }
+
+  const code = (parsed.searchParams.get("code") || "").trim();
+  if (!code || code.length > 4096 || /[\r\n\0]/.test(code)) {
+    throw new Error("Paramètre 'code' manquant ou invalide dans l'URL de retour.");
+  }
+
+  // Reconstruct strictly against loopback 127.0.0.1:<server-captured-port><server-captured-path> (ZERO SSRF)
+  const localTarget = new URL(`http://127.0.0.1:${expectedPort}${expectedPath}`);
+  for (const [k, v] of parsed.searchParams.entries()) {
+    if (SAFE_CALLBACK_QUERY_KEYS.has(k) && v.length <= 4096 && !/[\r\n\0]/.test(v)) {
+      localTarget.searchParams.set(k, v);
+    }
+  }
+  return { localUrl: localTarget.toString(), code };
+}
+
+function buildInstructions(engineId: AcpEngineId, callbackPort: number | null, callbackPath: string): string {
+  if (engineId === "codex") {
+    const portPart = callbackPort ? `http://localhost:${callbackPort}${callbackPath}` : "http://localhost:1455/…";
+    return `Connecte-toi à ChatGPT puis colle l'URL de retour (${portPart}) ci-dessous, ou utilise le navigateur Ruzu pour une validation automatique.`;
+  }
+  if (engineId === "claude") {
+    const portPart = callbackPort ? `http://localhost:${callbackPort}${callbackPath}` : "http://localhost:…";
+    return `Connecte-toi à ton compte Claude puis colle l'URL de retour (${portPart}) ci-dessous, ou utilise le navigateur Ruzu pour une validation automatique.`;
+  }
+  return "Connecte-toi à ton compte Google puis colle le code ou l'URL de retour ci-dessous, ou utilise le navigateur Ruzu.";
+}
+
+export class EngineAuthManager {
+  private readonly sessions = new Map<string, AuthSessionRecord>();
+  private readonly sessionTtlMs: number;
+  private readonly urlCaptureTimeoutMs: number;
+  private readonly cdpPollIntervalMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    private readonly db: HubDatabase,
+    private readonly cipher: ConnectorSecretCipher,
+    private readonly opts: EngineAuthManagerOptions
+  ) {
+    this.sessionTtlMs = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
+    this.urlCaptureTimeoutMs = opts.urlCaptureTimeoutMs ?? DEFAULT_URL_CAPTURE_TIMEOUT_MS;
+    this.cdpPollIntervalMs = opts.cdpPollIntervalMs ?? DEFAULT_CDP_POLL_INTERVAL_MS;
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  private async checkBrowserAvailable(): Promise<boolean> {
+    if (this.opts.probeBrowserAvailable) {
+      return await this.opts.probeBrowserAvailable();
+    }
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 1200);
+      const res = await this.fetchImpl(`${this.opts.cdpTarget.replace(/\/+$/, "")}/json/version`, {
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private async openUrlInBrowser(url: string): Promise<boolean> {
+    if (this.opts.openBrowserUrl) {
+      return await this.opts.openBrowserUrl(url);
+    }
+    const endpoint = `${this.opts.cdpTarget.replace(/\/+$/, "")}/json/new?${encodeURIComponent(url)}`;
+    try {
+      const putRes = await this.fetchImpl(endpoint, { method: "PUT" });
+      if (putRes.ok) return true;
+    } catch {
+      // Fallback to GET below
+    }
+    try {
+      const getRes = await this.fetchImpl(endpoint, { method: "GET" });
+      return getRes.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private async listTabs(): Promise<BrowserTabEntry[]> {
+    if (this.opts.listBrowserTabs) {
+      return await this.opts.listBrowserTabs();
+    }
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 1500);
+      const res = await this.fetchImpl(`${this.opts.cdpTarget.replace(/\/+$/, "")}/json/list`, {
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (!res.ok) return [];
+      const parsed = (await res.json()) as BrowserTabEntry[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async closeTab(tabId: string): Promise<void> {
+    if (this.opts.closeBrowserTab) {
+      await this.opts.closeBrowserTab(tabId);
+      return;
+    }
+    try {
+      await this.fetchImpl(`${this.opts.cdpTarget.replace(/\/+$/, "")}/json/close/${encodeURIComponent(tabId)}`);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  private cleanupSessionResources(session: AuthSessionRecord): void {
+    if (session.ttlTimer) {
+      clearTimeout(session.ttlTimer);
+      session.ttlTimer = null;
+    }
+    if (session.cdpPollTimer) {
+      clearInterval(session.cdpPollTimer);
+      session.cdpPollTimer = null;
+    }
+    for (const [id, pending] of session.pendingRpcs.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("Session d'authentification terminée."));
+      session.pendingRpcs.delete(id);
+    }
+    try {
+      session.rl?.close();
+    } catch {
+      // Ignore
+    }
+    session.rl = null;
+    if (session.proc && !session.proc.killed) {
+      try {
+        session.proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+    }
+    session.proc = null;
+    if (session.shimDir) {
+      const dir = session.shimDir;
+      session.shimDir = null;
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private startCdpAutoWatcher(session: AuthSessionRecord): void {
+    if (!session.callbackPort) return;
+    const expectedPath = session.callbackPath.replace(/\/+$/, "") || "/";
+    const port = session.callbackPort;
+
+    session.cdpPollTimer = setInterval(() => {
+      if (session.status !== "pending" || session.inFlightComplete) return;
+      void (async () => {
+        const tabs = await this.listTabs();
+        for (const tab of tabs) {
+          if (!tab?.url) continue;
+          let parsed: URL;
+          try {
+            parsed = new URL(tab.url);
+          } catch {
+            continue;
+          }
+          const isLoopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+          const tabPort = Number(parsed.port || (parsed.protocol === "https:" ? "443" : "80"));
+          const tabPath = parsed.pathname.replace(/\/+$/, "") || "/";
+          if (
+            isLoopback &&
+            tabPort === port &&
+            tabPath === expectedPath &&
+            (parsed.searchParams.has("code") || parsed.searchParams.has("error"))
+          ) {
+            if (session.cdpPollTimer) {
+              clearInterval(session.cdpPollTimer);
+              session.cdpPollTimer = null;
+            }
+            if (tab.id) {
+              void this.closeTab(tab.id).catch(() => undefined);
+            }
+            try {
+              await this.completeAuth(session.engineId, session.sessionId, tab.url, true);
+            } catch (err) {
+              // Never SIGTERM a live ACP child mid-token-exchange; only mark failed if it already exited
+              if (session.status === "pending" && (!session.proc || session.proc.exitCode !== null)) {
+                session.status = "failed";
+                session.error = err instanceof Error ? err.message : String(err);
+                this.cleanupSessionResources(session);
+              }
+            }
+            return;
+          }
+        }
+      })().catch(() => undefined);
+    }, this.cdpPollIntervalMs);
+    session.cdpPollTimer.unref?.();
+  }
+
+  private finalizeSuccess(session: AuthSessionRecord, activate: boolean): Promise<void> {
+    if (session.status === "completed") return Promise.resolve();
+    if (session.finalizePromise) return session.finalizePromise;
+    const run = (async () => {
+      // Remove any conflicting encrypted API key so the freshly persisted OAuth session is active
+      if (session.engineId === "codex" || session.engineId === "claude") {
+        deleteEngineCredential(this.db, session.engineId, { deleteOAuthFiles: false });
+      }
+      this.cleanupSessionResources(session);
+      await this.opts.onAuthCompleted(session.engineId, activate);
+      const updated = this.opts.listEnginesInfo().find((e) => e.id === session.engineId);
+      if (!updated?.hasCredentials) {
+        session.status = "failed";
+        session.error =
+          "La connexion s'est terminée mais aucune session persistante n'a été détectée sur la VM. Réessaie ou utilise une clé API.";
+        throw new Error(session.error);
+      }
+      session.status = "completed";
+      session.error = undefined;
+    })().finally(() => {
+      session.finalizePromise = null;
+    });
+    session.finalizePromise = run;
+    return run;
+  }
+
+  async startAuth(
+    engineId: AcpEngineId,
+    options?: { openInBrowser?: boolean }
+  ): Promise<EngineAuthStartResult> {
+    if (engineId === "opencode") {
+      throw new Error("OpenCode utilise une clé API (OPENROUTER_API_KEY). Colle ta clé dans la section Clé API.");
+    }
+
+    const engines = this.opts.listEnginesInfo();
+    const target = engines.find((e) => e.id === engineId);
+    if (!target || (!target.installed && engineId !== "agy")) {
+      throw new Error(`Le moteur '${engineId}' n'est pas installé sur ta VM.`);
+    }
+
+    // Cancel any existing pending auth session for this engine to free callback port (e.g. 1455)
+    this.cancelAuth(engineId);
+
+    const openInBrowserRequested = Boolean(options?.openInBrowser);
+    const browserAvailable = await this.checkBrowserAvailable();
+
+    const session =
+      engineId === "agy"
+        ? await this.startAgyCliLoginSession()
+        : await this.startAcpOAuthSession(engineId);
+
+    let openedInBrowser = false;
+    if (openInBrowserRequested && browserAvailable) {
+      openedInBrowser = await this.openUrlInBrowser(session.authUrl);
+      session.openedInBrowser = openedInBrowser;
+      if (openedInBrowser) {
+        this.startCdpAutoWatcher(session);
+      }
+    }
+
+    this.sessions.set(session.sessionId, session);
+    session.ttlTimer = setTimeout(() => {
+      if (session.status === "pending") {
+        session.status = "expired";
+        session.error = "La session de connexion a expiré. Relance la connexion.";
+        this.cleanupSessionResources(session);
+      }
+    }, this.sessionTtlMs);
+    session.ttlTimer.unref?.();
+
+    return {
+      ok: true,
+      sessionId: session.sessionId,
+      engineId,
+      authUrl: session.authUrl,
+      openedInBrowser,
+      browserAvailable,
+      status: "pending",
+      instructions: buildInstructions(engineId, session.callbackPort, session.callbackPath),
+    };
+  }
+
+  private async startAcpOAuthSession(engineId: "codex" | "claude"): Promise<AuthSessionRecord> {
+    const launch = resolveAcpEngineLaunch(engineId, {
+      customDetector: this.opts.customDetector,
+      enginesDir: this.opts.enginesDir,
+    });
+    ensureEngineConfigDirs(this.opts.enginesDir);
+    const baseEnv = getActiveEngineEnv(this.db, this.cipher, engineId, this.opts.enginesDir);
+    const { shimDir, urlFile, browserBin } = createUrlCaptureShimDir();
+
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const [k, v] of Object.entries(baseEnv)) {
+      if (v === undefined) delete childEnv[k];
+      else childEnv[k] = v;
+    }
+    // Strip API key during interactive OAuth sign-in so the ACP server performs subscription OAuth
+    if (engineId === "codex") delete childEnv.OPENAI_API_KEY;
+    if (engineId === "claude") delete childEnv.ANTHROPIC_API_KEY;
+
+    childEnv.PATH = `${shimDir}${path.delimiter}${childEnv.PATH || ""}`;
+    childEnv.RUZU_AUTH_URL_FILE = urlFile;
+    childEnv.BROWSER = browserBin;
+
+    fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
+    const proc = spawn(launch.command, launch.args, {
+      cwd: this.opts.workspaceDir,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: childEnv,
+      shell: false,
+    });
+
+    const pendingRpcs = new Map<number, PendingRpc>();
+    let nextRpcId = 1;
+    let capturedFromStream: string | null = null;
+    let stderrTail = "";
+
+    const rl = readline.createInterface({ input: proc.stdout });
+    rl.on("line", (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const msg = JSON.parse(trimmed) as Record<string, unknown>;
+        if (typeof msg.id === "number" && !msg.method) {
+          const entry = pendingRpcs.get(msg.id);
+          if (!entry) return;
+          clearTimeout(entry.timer);
+          pendingRpcs.delete(msg.id);
+          if (msg.error) {
+            const errObj = msg.error as { message?: string };
+            entry.reject(new Error(errObj.message || JSON.stringify(msg.error)));
+          } else {
+            entry.resolve(msg.result);
+          }
+          return;
+        }
+      } catch {
+        // Non-JSON line — scan for OAuth URL
+      }
+      if (!capturedFromStream) {
+        capturedFromStream = extractOAuthUrlFromText(trimmed);
+      }
+    });
+
+    proc.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      stderrTail = (stderrTail + text).slice(-2000);
+      if (!capturedFromStream) {
+        capturedFromStream = extractOAuthUrlFromText(text);
+      }
+    });
+
+    const sendRpc = <T = unknown>(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<T> => {
+      if (proc.killed) {
+        return Promise.reject(new Error("Le processus ACP s'est arrêté."));
+      }
+      const id = nextRpcId++;
+      return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingRpcs.delete(id);
+          reject(new Error(`Timeout ACP sur ${method}`));
+        }, timeoutMs);
+        timer.unref?.();
+        pendingRpcs.set(id, { resolve: (v) => resolve(v as T), reject, timer });
+        proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      });
+    };
+
+    const cleanupFailure = () => {
+      for (const [id, p] of pendingRpcs.entries()) {
+        clearTimeout(p.timer);
+        pendingRpcs.delete(id);
+      }
+      try {
+        rl.close();
+      } catch {
+        // Ignore
+      }
+      if (!proc.killed) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+          // Ignore
+        }
+      }
+      try {
+        fs.rmSync(shimDir, { recursive: true, force: true });
+      } catch {
+        // Ignore
+      }
+    };
+
+    let initResult: { authMethods?: Array<{ id?: string; name?: string; description?: string }> };
+    try {
+      initResult = await sendRpc(
+        "initialize",
+        { protocolVersion: 1, clientCapabilities: {} },
+        this.urlCaptureTimeoutMs
+      );
+    } catch (err) {
+      cleanupFailure();
+      throw new Error(
+        `Impossible d'initialiser ${engineId} pour la connexion OAuth : ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+
+    const methods = Array.isArray(initResult?.authMethods) ? initResult.authMethods : [];
+    let selectedMethodId: string | null = null;
+    if (engineId === "codex") {
+      const chatgptMethod = methods.find((m) => m.id === "chatgpt") ??
+        methods.find((m) => typeof m.id === "string" && !/api[-_]?key/i.test(m.id));
+      selectedMethodId = chatgptMethod?.id || "chatgpt";
+    } else {
+      const oauthMethod = methods.find(
+        (m) =>
+          typeof m.id === "string" &&
+          !/api[-_]?key/i.test(m.id) &&
+          /oauth|claude|login|account|web|subscription|browser/i.test(`${m.id} ${m.name || ""}`)
+      );
+      if (!oauthMethod?.id) {
+        cleanupFailure();
+        throw new Error(
+          "La version installée de Claude Code ACP prend uniquement en charge la connexion par clé API (ANTHROPIC_API_KEY). Colle ta clé API ci-dessous."
+        );
+      }
+      selectedMethodId = oauthMethod.id;
+    }
+
+    const authState: { error: Error | null; settled: boolean } = { error: null, settled: false };
+    const authRpcPromise = sendRpc("authenticate", { methodId: selectedMethodId }, this.sessionTtlMs)
+      .then(() => {
+        authState.settled = true;
+      })
+      .catch((err) => {
+        authState.settled = true;
+        authState.error = err instanceof Error ? err : new Error(String(err));
+        throw authState.error;
+      });
+    // Avoid unhandled rejection before complete/watcher attaches
+    authRpcPromise.catch(() => undefined);
+
+    const authUrl = await this.waitForCapturedUrl({
+      urlFile,
+      getStreamUrl: () => capturedFromStream,
+      isAborted: () => Boolean(authState.error) || (proc.exitCode !== null && !capturedFromStream),
+    });
+
+    if (!authUrl) {
+      cleanupFailure();
+      if (engineId === "claude") {
+        throw new Error(
+          authState.error?.message ||
+            "La version installée de Claude Code ACP ne propose pas de lien OAuth interactif. Utilise ta clé API ANTHROPIC_API_KEY ci-dessous."
+        );
+      }
+      throw new Error(
+        authState.error?.message ||
+          `Impossible de récupérer l'URL de connexion OAuth pour ${engineId}.${stderrTail ? ` (${stderrTail.slice(-180).trim()})` : ""}`
+      );
+    }
+
+    const { port, callbackPath } = parseCallbackSpecFromAuthUrl(authUrl);
+    const session: AuthSessionRecord = {
+      sessionId: crypto.randomUUID(),
+      engineId,
+      mode: "acp_oauth",
+      status: authState.settled && !authState.error ? "completed" : "pending",
+      authUrl,
+      callbackPort: port,
+      callbackPath,
+      openedInBrowser: false,
+      activateOnComplete: true,
+      proc,
+      rl,
+      shimDir,
+      ttlTimer: null,
+      cdpPollTimer: null,
+      completionPromise: authRpcPromise,
+      inFlightComplete: null,
+      finalizePromise: null,
+      pendingRpcs,
+      createdAt: Date.now(),
+    };
+
+    proc.on("exit", (code) => {
+      if (session.status === "pending" && !session.inFlightComplete) {
+        if (code === 0 && authState.settled && !authState.error) {
+          void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
+        } else {
+          session.status = "failed";
+          session.error = authState.error?.message || `Le processus de connexion s'est fermé (code ${code ?? "?"}).`;
+          this.cleanupSessionResources(session);
+        }
+      }
+    });
+
+    // If authenticate resolves asynchronously on its own (e.g. external callback), finalize automatically
+    void authRpcPromise.then(
+      () => {
+        if (session.status === "pending" && !session.inFlightComplete) {
+          void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
+        }
+      },
+      (err) => {
+        if (session.status === "pending" && !session.inFlightComplete) {
+          session.status = "failed";
+          session.error = err instanceof Error ? err.message : String(err);
+          this.cleanupSessionResources(session);
+        }
+      }
+    );
+
+    return session;
+  }
+
+  private async startAgyCliLoginSession(): Promise<AuthSessionRecord> {
+    const launch = resolveAcpEngineLaunch("agy", {
+      customDetector: this.opts.customDetector,
+      defaultAgyCommand: this.opts.defaultAgyCommand,
+      defaultAgyArgs: this.opts.defaultAgyArgs,
+      enginesDir: this.opts.enginesDir,
+    });
+    const { shimDir, urlFile, browserBin } = createUrlCaptureShimDir();
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${shimDir}${path.delimiter}${process.env.PATH || ""}`,
+      RUZU_AUTH_URL_FILE: urlFile,
+      BROWSER: browserBin,
+    };
+
+    const agyArgs =
+      this.opts.defaultAgyCommand && this.opts.defaultAgyArgs?.length
+        ? [...this.opts.defaultAgyArgs, "login", "--no-browser"]
+        : ["login", "--no-browser"];
+
+    fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
+    const proc = spawn(launch.command, agyArgs, {
+      cwd: this.opts.workspaceDir,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: childEnv,
+      shell: false,
+    });
+
+    let capturedFromStream: string | null = null;
+    let outputTail = "";
+    const onChunk = (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      outputTail = (outputTail + text).slice(-2000);
+      if (!capturedFromStream) {
+        capturedFromStream = extractOAuthUrlFromText(text);
+      }
+    };
+    proc.stdout.on("data", onChunk);
+    proc.stderr.on("data", onChunk);
+
+    const exitState: { settled: boolean; error: Error | null } = { settled: false, error: null };
+    const exitPromise = new Promise<void>((resolve, reject) => {
+      proc.on("error", (err) => {
+        exitState.settled = true;
+        exitState.error = err;
+        reject(err);
+      });
+      proc.on("exit", (code) => {
+        exitState.settled = true;
+        if (code === 0) {
+          resolve();
+        } else {
+          exitState.error = new Error(outputTail.trim().slice(-240) || `agy login a échoué (code ${code ?? "?"})`);
+          reject(exitState.error);
+        }
+      });
+    });
+    exitPromise.catch(() => undefined);
+
+    const authUrl = await this.waitForCapturedUrl({
+      urlFile,
+      getStreamUrl: () => capturedFromStream,
+      isAborted: () => exitState.settled && !capturedFromStream,
+    });
+
+    if (!authUrl) {
+      if (!proc.killed) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+          // Ignore
+        }
+      }
+      try {
+        fs.rmSync(shimDir, { recursive: true, force: true });
+      } catch {
+        // Ignore
+      }
+      throw new Error(
+        exitState.error?.message || "Impossible de récupérer l'URL de connexion Google pour AGY."
+      );
+    }
+
+    const { port, callbackPath } = parseCallbackSpecFromAuthUrl(authUrl);
+    const session: AuthSessionRecord = {
+      sessionId: crypto.randomUUID(),
+      engineId: "agy",
+      mode: "cli_login",
+      status: "pending",
+      authUrl,
+      callbackPort: port,
+      callbackPath,
+      openedInBrowser: false,
+      activateOnComplete: true,
+      proc,
+      rl: null,
+      shimDir,
+      ttlTimer: null,
+      cdpPollTimer: null,
+      completionPromise: exitPromise,
+      inFlightComplete: null,
+      finalizePromise: null,
+      pendingRpcs: new Map(),
+      createdAt: Date.now(),
+    };
+
+    void exitPromise.then(
+      () => {
+        if (session.status === "pending" && !session.inFlightComplete) {
+          void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
+        }
+      },
+      (err) => {
+        if (session.status === "pending" && !session.inFlightComplete) {
+          session.status = "failed";
+          session.error = err instanceof Error ? err.message : String(err);
+          this.cleanupSessionResources(session);
+        }
+      }
+    );
+
+    return session;
+  }
+
+  private async waitForCapturedUrl(params: {
+    urlFile: string;
+    getStreamUrl: () => string | null;
+    isAborted: () => boolean;
+  }): Promise<string | null> {
+    const deadline = Date.now() + this.urlCaptureTimeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        if (fs.existsSync(params.urlFile)) {
+          const raw = fs.readFileSync(params.urlFile, "utf8").trim();
+          const parsed = extractOAuthUrlFromText(raw);
+          if (parsed) return parsed;
+        }
+      } catch {
+        // Ignore transient read race
+      }
+      const fromStream = params.getStreamUrl();
+      if (fromStream) return fromStream;
+      if (params.isAborted()) return null;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return params.getStreamUrl();
+  }
+
+  async completeAuth(
+    engineId: AcpEngineId,
+    sessionId: string,
+    callbackUrlOrCode: string,
+    activate = true
+  ): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.engineId !== engineId) {
+      throw new Error("Session de connexion introuvable ou expirée. Relance la connexion.");
+    }
+    if (session.status === "completed") {
+      if (activate) {
+        await this.opts.onAuthCompleted(engineId, true);
+      }
+      return;
+    }
+    if (session.status === "expired") {
+      throw new Error("Session de connexion expirée. Relance la connexion.");
+    }
+    if (session.status === "failed") {
+      throw new Error(session.error || "La session de connexion a échoué.");
+    }
+
+    if (session.inFlightComplete) {
+      await session.inFlightComplete;
+      return;
+    }
+
+    const rawInput = (callbackUrlOrCode || "").trim();
+    if (!rawInput || rawInput.length > 8192 || /[\r\n\0]/.test(rawInput)) {
+      throw new Error("URL de retour ou code d'autorisation invalide.");
+    }
+
+    session.activateOnComplete = activate;
+
+    const runComplete = async (): Promise<void> => {
+      if (session.mode === "acp_oauth") {
+        if (!session.callbackPort) {
+          throw new Error("Port de callback OAuth indisponible pour cette session.");
+        }
+        const { localUrl } = buildSafeLocalCallbackUrl(rawInput, session.callbackPort, session.callbackPath);
+
+        let fetchErr: Error | null = null;
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 10_000);
+        try {
+          await this.fetchImpl(localUrl, { method: "GET", redirect: "manual", signal: controller.signal });
+        } catch (err) {
+          fetchErr = err instanceof Error ? err : new Error(String(err));
+        } finally {
+          clearTimeout(t);
+        }
+
+        if (fetchErr) {
+          // On shared-loopback hosts, Chrome may have already delivered the callback directly
+          // to codex-acp (closing the callback port while the async token exchange is still running).
+          // Keep awaiting completionPromise if the child process is still alive!
+          const procAlive = Boolean(session.proc && !session.proc.killed && session.proc.exitCode === null);
+          if (!procAlive) {
+            throw new Error(
+              `Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`
+            );
+          }
+          await this.awaitWithTimeout(
+            session.completionPromise,
+            15_000,
+            `Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`
+          );
+        } else {
+          await this.awaitWithTimeout(session.completionPromise, 15_000, "Timeout lors de la validation OAuth.");
+        }
+      } else {
+        // AGY CLI login: supports either localhost callback URL OR raw authorization code via stdin
+        const looksLikeUrl = /^https?:\/\//i.test(rawInput);
+        if (looksLikeUrl && session.callbackPort) {
+          const { localUrl, code } = buildSafeLocalCallbackUrl(rawInput, session.callbackPort, session.callbackPath);
+          let forwarded = false;
+          try {
+            const controller = new AbortController();
+            const t = setTimeout(() => controller.abort(), 8_000);
+            await this.fetchImpl(localUrl, { method: "GET", redirect: "manual", signal: controller.signal });
+            clearTimeout(t);
+            forwarded = true;
+          } catch {
+            // Fallback to stdin code if CLI expects pasted code instead of HTTP callback
+          }
+          if (!forwarded && session.proc && !session.proc.killed) {
+            session.proc.stdin.write(`${code}\n`);
+          }
+        } else {
+          if (!session.proc || session.proc.killed) {
+            throw new Error("Le processus de connexion AGY n'est plus actif.");
+          }
+          session.proc.stdin.write(`${rawInput}\n`);
+        }
+
+        await this.awaitWithTimeout(session.completionPromise, 15_000, "Timeout lors de la validation AGY.");
+      }
+
+      await this.finalizeSuccess(session, activate);
+    };
+
+    session.inFlightComplete = runComplete().finally(() => {
+      session.inFlightComplete = null;
+    });
+
+    try {
+      await session.inFlightComplete;
+    } catch (err) {
+      if (session.status === "pending") {
+        // Keep session pending on bad user-pasted URL so they can retry without restarting OAuth!
+        // Only mark failed if child process actually exited.
+        if (!session.proc || session.proc.exitCode !== null) {
+          session.status = "failed";
+          session.error = err instanceof Error ? err.message : String(err);
+          this.cleanupSessionResources(session);
+        }
+      }
+      throw err;
+    }
+  }
+
+  private async awaitWithTimeout(promise: Promise<void>, timeoutMs: number, timeoutMessage: string): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  getStatus(engineId: AcpEngineId, sessionId: string): EngineAuthStatusResult {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.engineId !== engineId) {
+      return {
+        ok: true,
+        sessionId,
+        engineId,
+        status: "expired",
+        error: "Session de connexion introuvable ou expirée.",
+      };
+    }
+    return {
+      ok: true,
+      sessionId: session.sessionId,
+      engineId: session.engineId,
+      status: session.status,
+      ...(session.error ? { error: session.error } : {}),
+    };
+  }
+
+  cancelAuth(engineId: AcpEngineId, sessionId?: string): void {
+    for (const [id, session] of this.sessions.entries()) {
+      if (session.engineId !== engineId) continue;
+      if (sessionId && id !== sessionId) continue;
+      if (session.status === "pending") {
+        session.status = "expired";
+        session.error = "Connexion annulée.";
+      }
+      this.cleanupSessionResources(session);
+      this.sessions.delete(id);
+    }
+  }
+
+  close(): void {
+    for (const [id, session] of this.sessions.entries()) {
+      this.cleanupSessionResources(session);
+      this.sessions.delete(id);
+    }
+  }
+}

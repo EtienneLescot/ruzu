@@ -102,7 +102,7 @@ export class MultiAcpRouter {
       customDetector: this.opts.detectEngines,
       enginesDir: this.opts.enginesDir,
     });
-    const envOverrides = getActiveEngineEnv(this.db, this.cipher, engineId);
+    const envOverrides = getActiveEngineEnv(this.db, this.cipher, engineId, this.opts.enginesDir);
     const extraEnv: Record<string, string | undefined> = {
       ...envOverrides,
       RUZU_DELEGATED_DEPTH: "1",

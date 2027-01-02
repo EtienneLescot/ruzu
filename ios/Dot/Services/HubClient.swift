@@ -542,9 +542,31 @@ public final class HubClient: @unchecked Sendable {
         try await requestJson("/api/engines", method: "GET")
     }
 
-    public func setActiveEngine(id: String) async throws -> SetActiveEngineResponse {
-        let body = try JSONEncoder().encode(SetActiveEngineRequest(id: id))
-        return try await requestJson("/api/engines/active", method: "PATCH", body: body)
+    public func setActiveEngine(id: String, force: Bool = false) async throws -> SetActiveEngineResponse {
+        let body = try JSONEncoder().encode(SetActiveEngineRequest(id: id, force: force ? true : nil))
+        let req = try makeRequest("/api/engines/active", method: "PATCH", body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        if (200 ..< 300).contains(http.statusCode) || http.statusCode == 409 {
+            if let decoded = try? JSONDecoder().decode(SetActiveEngineResponse.self, from: data) {
+                return decoded
+            }
+            if http.statusCode == 409 {
+                return SetActiveEngineResponse(
+                    ok: false,
+                    code: "AUTH_REQUIRED",
+                    engineId: id,
+                    error: tr("Connexion requise avant d'activer cette IA.", "Sign-in required before activating this AI.")
+                )
+            }
+        }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        throw HubClientError.serverError(http.statusCode, String(text.prefix(180)))
     }
 
     public func installEngine(id: String) async throws -> EngineMutationResponse {
@@ -552,15 +574,90 @@ public final class HubClient: @unchecked Sendable {
         return try await requestJson("/api/engines/\(encoded)/install", method: "POST", body: Data("{}".utf8))
     }
 
-    public func saveEngineCredentials(id: String, apiKey: String) async throws -> EngineMutationResponse {
+    public func saveEngineCredentials(id: String, apiKey: String, activate: Bool = true) async throws -> EngineMutationResponse {
         let encoded = encodePathSegment(id)
-        let body = try JSONEncoder().encode(EngineCredentialsRequest(apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let body = try JSONEncoder().encode(
+            EngineCredentialsRequest(
+                apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                activate: activate
+            )
+        )
         return try await requestJson("/api/engines/\(encoded)/credentials", method: "POST", body: body)
     }
 
     public func deleteEngineCredentials(id: String) async throws -> EngineMutationResponse {
         let encoded = encodePathSegment(id)
         return try await requestJson("/api/engines/\(encoded)/credentials", method: "DELETE")
+    }
+
+    public func startEngineAuth(id: String, openInBrowser: Bool = false) async throws -> EngineAuthStartResponse {
+        let encoded = encodePathSegment(id)
+        let body = try JSONEncoder().encode(EngineAuthStartRequest(openInBrowser: openInBrowser))
+        let req = try makeRequest("/api/engines/\(encoded)/auth/start", method: "POST", body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        if let decoded = try? JSONDecoder().decode(EngineAuthStartResponse.self, from: data) {
+            return decoded
+        }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        if (200 ..< 300).contains(http.statusCode) {
+            throw HubClientError.serverError(http.statusCode, tr("Réponse OAuth invalide", "Invalid OAuth response"))
+        }
+        return EngineAuthStartResponse(
+            ok: false,
+            engineId: id,
+            status: "failed",
+            error: text.isEmpty ? tr("Erreur serveur (\(http.statusCode))", "Server error (\(http.statusCode))") : String(text.prefix(180))
+        )
+    }
+
+    public func completeEngineAuth(
+        id: String,
+        sessionId: String,
+        callbackUrlOrCode: String,
+        activate: Bool = true
+    ) async throws -> EngineAuthCompleteResponse {
+        let encoded = encodePathSegment(id)
+        let body = try JSONEncoder().encode(
+            EngineAuthCompleteRequest(
+                sessionId: sessionId,
+                callbackUrlOrCode: callbackUrlOrCode.trimmingCharacters(in: .whitespacesAndNewlines),
+                activate: activate
+            )
+        )
+        let req = try makeRequest("/api/engines/\(encoded)/auth/complete", method: "POST", body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw HubClientError.serverError(0, tr("Réponse invalide", "Invalid response"))
+        }
+        if http.statusCode == 401 {
+            throw HubClientError.unauthorized
+        }
+        if let decoded = try? JSONDecoder().decode(EngineAuthCompleteResponse.self, from: data) {
+            return decoded
+        }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return EngineAuthCompleteResponse(
+            ok: false,
+            error: text.isEmpty ? tr("Erreur serveur (\(http.statusCode))", "Server error (\(http.statusCode))") : String(text.prefix(180))
+        )
+    }
+
+    public func getEngineAuthStatus(id: String, sessionId: String) async throws -> EngineAuthStatusResponse {
+        let encoded = encodePathSegment(id)
+        let encodedSession = encodeQueryValue(sessionId)
+        return try await requestJson("/api/engines/\(encoded)/auth/status?sessionId=\(encodedSession)", method: "GET")
+    }
+
+    public func cancelEngineAuth(id: String, sessionId: String? = nil) async throws {
+        let encoded = encodePathSegment(id)
+        let body = try JSONEncoder().encode(EngineAuthCancelRequest(sessionId: sessionId))
+        try await requestEmpty("/api/engines/\(encoded)/auth/cancel", method: "POST", body: body)
     }
 
     // MARK: - Omnichannel External Channels

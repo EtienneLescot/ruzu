@@ -61,6 +61,14 @@ public final class DotViewModel {
     public var isBusyChannel = false
     public var isBusyEngine = false
     public var installingEngineId: String?
+    public var engineAuthRequired: EngineAuthRequiredAlert?
+    public var authSheetEngineId: String?
+    public var engineAuthSession: EngineAuthStartResponse?
+    public var isStartingEngineAuth = false
+    public var isCompletingEngineAuth = false
+    public var engineAuthError: String?
+    public var isEngineAuthInLiveBrowser = false
+    public var engineAuthSuccessTrigger = 0
     public var lastWebhookSigningSecret: String?
     public var lastWebhookInboundPath: String?
     public var isDownloadingArtifactId: String?
@@ -103,8 +111,17 @@ public final class DotViewModel {
     private var demoMessagesByThread: [String: [ChatMessage]] = [:]
     private var pendingDestination: RuzuDestination?
     private var latestApnsToken: String?
+    private var engineAuthPollTask: Task<Void, Never>?
     public let client: HubClient
     public let permissions = PermissionsManager()
+
+    public var activeEngineAuthLabel: String? {
+        guard let eid = engineAuthSession?.engineId ?? authSheetEngineId else { return nil }
+        if let eng = engines.first(where: { $0.id == eid }) {
+            return eng.oauthLabel ?? eng.name
+        }
+        return eid
+    }
 
     public var activeThread: ThreadRecord? {
         threads.first(where: { $0.id == activeThreadId })
@@ -1002,20 +1019,55 @@ public final class DotViewModel {
         }
     }
 
-    // MARK: - Multi-ACP Engines
+    // MARK: - Multi-ACP Engines & Guided Auth
 
     public func refreshEngines() async {
         guard !config.isDemoMode && config.isConfigured else { return }
         if let resp = try? await client.getEngines() {
             activeEngineId = resp.active
             engines = resp.engines
+            if let alert = engineAuthRequired,
+               let matching = resp.engines.first(where: { $0.id == alert.engineId }),
+               matching.hasCredentials {
+                engineAuthRequired = nil
+            }
         }
     }
 
+    public func beginGuidedEngineAuth(engineId: String, initialError: String? = nil) {
+        if let current = engineAuthSession?.engineId, current != engineId {
+            cancelEngineOAuth(closeLiveBrowser: false)
+        }
+        engineAuthError = initialError
+        authSheetEngineId = engineId
+    }
+
+    public func openEngineSignInFromBanner(_ alert: EngineAuthRequiredAlert) {
+        focusEnginesInSettings = true
+        engineAuthError = nil
+        authSheetEngineId = alert.engineId
+        isSettingsOpen = true
+    }
+
+    public func switchBackToAgyFromBanner() async {
+        engineAuthRequired = nil
+        await setActiveEngine(id: "agy")
+    }
+
     public func setActiveEngine(id: String) async {
+        if let target = engines.first(where: { $0.id == id }),
+           (target.installed || id == "agy"),
+           !target.hasCredentials {
+            beginGuidedEngineAuth(engineId: id)
+            return
+        }
+
         if config.isDemoMode {
             if let target = engines.first(where: { $0.id == id }), target.installed || id == "agy" {
                 activeEngineId = id
+                if engineAuthRequired?.engineId == id || target.hasCredentials {
+                    engineAuthRequired = nil
+                }
                 settingsTestStatus = tr("IA active : \(target.name) (mode démo)", "Active AI: \(target.name) (demo mode)")
             }
             return
@@ -1024,10 +1076,27 @@ public final class DotViewModel {
         defer { isBusyEngine = false }
         do {
             let resp = try await client.setActiveEngine(id: id)
-            activeEngineId = resp.active
-            engines = resp.engines
-            let label = engines.first(where: { $0.id == resp.active })?.name ?? resp.active
-            settingsTestStatus = tr("IA basculée sur \(label).", "AI switched to \(label).")
+            if let list = resp.engines {
+                engines = list
+            }
+            if !resp.ok && resp.code == "AUTH_REQUIRED" {
+                let targetId = resp.engineId ?? id
+                settingsTestStatus = resp.error
+                    ?? tr("Connecte ton compte avant d'activer cette IA.", "Sign in before activating this AI.")
+                beginGuidedEngineAuth(engineId: targetId, initialError: resp.error)
+                return
+            }
+            if resp.ok {
+                let nextActive = resp.active ?? id
+                activeEngineId = nextActive
+                if let activeEng = engines.first(where: { $0.id == nextActive }), activeEng.hasCredentials {
+                    engineAuthRequired = nil
+                }
+                let label = engines.first(where: { $0.id == nextActive })?.name ?? nextActive
+                settingsTestStatus = tr("IA basculée sur \(label).", "AI switched to \(label).")
+            } else {
+                settingsTestStatus = resp.error ?? tr("Impossible de changer d'IA.", "Could not switch AI.")
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1052,11 +1121,21 @@ public final class DotViewModel {
                     packageName: eng.packageName,
                     envKeyName: eng.envKeyName,
                     hasCredentials: eng.hasCredentials,
-                    credentialHint: eng.credentialHint
+                    credentialHint: eng.credentialHint,
+                    authMethod: eng.authMethod,
+                    supportsOAuth: eng.supportsOAuth,
+                    oauthLabel: eng.oauthLabel
                 )
             }
-            let name = engines.first(where: { $0.id == id })?.name ?? id
-            settingsTestStatus = tr("IA \(name) installée sur ton serveur privé (mode démo).", "AI \(name) installed on your private server (demo mode).")
+            if let installedEng = engines.first(where: { $0.id == id }) {
+                settingsTestStatus = tr(
+                    "IA \(installedEng.name) installée sur ton serveur privé (mode démo).",
+                    "AI \(installedEng.name) installed on your private server (demo mode)."
+                )
+                if !installedEng.hasCredentials {
+                    beginGuidedEngineAuth(engineId: id)
+                }
+            }
             return
         }
 
@@ -1067,22 +1146,31 @@ public final class DotViewModel {
             let resp = try await client.installEngine(id: id)
             if let list = resp.engines { engines = list }
             else { await refreshEngines() }
-            let name = engines.first(where: { $0.id == id })?.name ?? id
-            settingsTestStatus = resp.ok
-                ? tr("IA \(name) installée et prête.", "AI \(name) installed and ready.")
-                : (resp.error ?? tr("Échec de l'installation de \(name).", "Failed to install \(name)."))
+            let target = engines.first(where: { $0.id == id })
+            let name = target?.name ?? id
+            if resp.ok {
+                settingsTestStatus = tr("IA \(name) installée.", "AI \(name) installed.")
+                if let target, !target.hasCredentials {
+                    beginGuidedEngineAuth(engineId: id)
+                }
+            } else {
+                settingsTestStatus = resp.error ?? tr("Échec de l'installation de \(name).", "Failed to install \(name).")
+            }
         } catch {
             settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
     }
 
     @discardableResult
-    public func saveEngineCredentials(id: String, apiKey: String) async -> Bool {
+    public func saveEngineCredentials(id: String, apiKey: String, activate: Bool = true) async -> Bool {
         let clean = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
+            engineAuthError = tr("Clé API requise.", "API key required.")
             settingsTestStatus = tr("Clé API requise.", "API key required.")
             return false
         }
+
+        engineAuthError = nil
 
         if config.isDemoMode {
             let hint = Self.maskSecretHint(clean)
@@ -1099,23 +1187,54 @@ public final class DotViewModel {
                     packageName: eng.packageName,
                     envKeyName: eng.envKeyName,
                     hasCredentials: true,
-                    credentialHint: hint
+                    credentialHint: hint,
+                    authMethod: "api_key",
+                    supportsOAuth: eng.supportsOAuth,
+                    oauthLabel: eng.oauthLabel
                 )
             }
-            settingsTestStatus = tr("Clé API enregistrée et chiffrée (mode démo · \(hint)).", "API key saved and encrypted (demo mode · \(hint)).")
+            if activate, let target = engines.first(where: { $0.id == id }), target.installed || id == "agy" {
+                activeEngineId = id
+            }
+            if engineAuthRequired?.engineId == id { engineAuthRequired = nil }
+            authSheetEngineId = nil
+            engineAuthSuccessTrigger += 1
+            settingsTestStatus = tr(
+                "Clé API enregistrée et activée (mode démo · \(hint)).",
+                "API key saved and activated (demo mode · \(hint))."
+            )
             return true
         }
 
         isBusyEngine = true
         defer { isBusyEngine = false }
         do {
-            let resp = try await client.saveEngineCredentials(id: id, apiKey: clean)
+            let resp = try await client.saveEngineCredentials(id: id, apiKey: clean, activate: activate)
             if let list = resp.engines { engines = list }
             else { await refreshEngines() }
-            let hint = resp.credentialHint ?? engines.first(where: { $0.id == id })?.credentialHint ?? tr("enregistrée", "saved")
-            settingsTestStatus = tr("Clé API enregistrée et chiffrée sur ton serveur privé (\(hint)).", "API key saved and encrypted on your private server (\(hint)).")
-            return true
+            if let nextActive = resp.active, !nextActive.isEmpty {
+                activeEngineId = nextActive
+            }
+            if resp.ok {
+                cancelEngineOAuth(closeLiveBrowser: true)
+                if engineAuthRequired?.engineId == id || activeEngineId == id {
+                    engineAuthRequired = nil
+                }
+                authSheetEngineId = nil
+                engineAuthSuccessTrigger += 1
+                let hint = resp.credentialHint ?? engines.first(where: { $0.id == id })?.credentialHint ?? tr("enregistrée", "saved")
+                settingsTestStatus = tr(
+                    "Clé API enregistrée et IA activée (\(hint)).",
+                    "API key saved and AI activated (\(hint))."
+                )
+                return true
+            }
+            let errText = resp.error ?? tr("Impossible d'enregistrer la clé API.", "Could not save API key.")
+            engineAuthError = errText
+            settingsTestStatus = errText
+            return false
         } catch {
+            engineAuthError = error.localizedDescription
             settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
             return false
         }
@@ -1136,10 +1255,16 @@ public final class DotViewModel {
                     packageName: eng.packageName,
                     envKeyName: eng.envKeyName,
                     hasCredentials: false,
-                    credentialHint: nil
+                    credentialHint: nil,
+                    authMethod: "none",
+                    supportsOAuth: eng.supportsOAuth,
+                    oauthLabel: eng.oauthLabel
                 )
             }
-            settingsTestStatus = tr("Clé API supprimée (mode démo).", "API key removed (demo mode).")
+            if activeEngineId == id && id != "agy" {
+                activeEngineId = "agy"
+            }
+            settingsTestStatus = tr("Identifiants supprimés (mode démo).", "Credentials removed (demo mode).")
             return
         }
 
@@ -1149,10 +1274,239 @@ public final class DotViewModel {
             let resp = try await client.deleteEngineCredentials(id: id)
             if let list = resp.engines { engines = list }
             else { await refreshEngines() }
-            settingsTestStatus = tr("Clé API supprimée de ton serveur privé.", "API key removed from your private server.")
+            if let nextActive = resp.active, !nextActive.isEmpty {
+                activeEngineId = nextActive
+            }
+            settingsTestStatus = tr("Identifiants supprimés de ton serveur privé.", "Credentials removed from your private server.")
         } catch {
             settingsTestStatus = tr("Échec : \(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
+    }
+
+    @discardableResult
+    public func startEngineOAuth(engineId: String, openInBrowser: Bool) async -> EngineAuthStartResponse? {
+        engineAuthPollTask?.cancel()
+        engineAuthPollTask = nil
+        engineAuthError = nil
+        isStartingEngineAuth = true
+        defer { isStartingEngineAuth = false }
+
+        if config.isDemoMode {
+            let badge: String
+            switch engineId {
+            case "codex": badge = "ChatGPT ✓"
+            case "claude": badge = "Claude ✓"
+            case "agy": badge = "Google ✓"
+            default: badge = tr("Connecté ✓", "Connected ✓")
+            }
+            engines = engines.map { eng in
+                guard eng.id == engineId else { return eng }
+                return AcpEngineInfo(
+                    id: eng.id,
+                    name: eng.name,
+                    command: eng.command,
+                    installed: true,
+                    description: eng.description,
+                    installable: eng.installable,
+                    installing: false,
+                    packageName: eng.packageName,
+                    envKeyName: eng.envKeyName,
+                    hasCredentials: true,
+                    credentialHint: badge,
+                    authMethod: "oauth",
+                    supportsOAuth: eng.supportsOAuth,
+                    oauthLabel: eng.oauthLabel
+                )
+            }
+            activeEngineId = engineId
+            engineAuthRequired = nil
+            authSheetEngineId = nil
+            engineAuthSuccessTrigger += 1
+            let name = engines.first(where: { $0.id == engineId })?.name ?? engineId
+            settingsTestStatus = tr("IA \(name) connectée et activée (mode démo).", "AI \(name) connected and active (demo mode).")
+            return EngineAuthStartResponse(
+                ok: true,
+                sessionId: "demo-oauth",
+                engineId: engineId,
+                authUrl: nil,
+                openedInBrowser: false,
+                browserAvailable: true,
+                status: "completed"
+            )
+        }
+
+        do {
+            let resp = try await client.startEngineAuth(id: engineId, openInBrowser: openInBrowser)
+            if !resp.ok {
+                engineAuthError = resp.error
+                    ?? tr("Impossible de démarrer la connexion OAuth pour cette IA.", "Could not start OAuth sign-in for this AI.")
+                return resp
+            }
+            engineAuthSession = resp
+            if let sessionId = resp.sessionId, !sessionId.isEmpty {
+                startEngineAuthPolling(engineId: engineId, sessionId: sessionId)
+            }
+            return resp
+        } catch {
+            engineAuthError = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func openEngineAuthInLiveBrowser() {
+        isGoogleSignInFlow = false
+        isEngineAuthInLiveBrowser = true
+        isLiveBrowserOpen = true
+    }
+
+    @discardableResult
+    public func completeEngineOAuth(engineId: String, callbackUrlOrCode: String) async -> Bool {
+        let clean = callbackUrlOrCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            engineAuthError = tr("Colle l'URL de retour ou le code d'autorisation.", "Paste the callback URL or authorization code.")
+            return false
+        }
+        guard let sessionId = engineAuthSession?.sessionId, !sessionId.isEmpty else {
+            engineAuthError = tr("Session de connexion expirée. Relance la connexion.", "Sign-in session expired. Start again.")
+            return false
+        }
+
+        isCompletingEngineAuth = true
+        engineAuthError = nil
+        defer { isCompletingEngineAuth = false }
+
+        do {
+            let resp = try await client.completeEngineAuth(
+                id: engineId,
+                sessionId: sessionId,
+                callbackUrlOrCode: clean,
+                activate: true
+            )
+            if resp.ok {
+                finishEngineAuthSuccess(engineId: engineId, active: resp.active, engines: resp.engines)
+                return true
+            }
+            engineAuthError = resp.error
+                ?? tr("Impossible de valider ce lien. Vérifie l'URL copiée.", "Could not verify that link. Check the copied URL.")
+            return false
+        } catch {
+            engineAuthError = error.localizedDescription
+            return false
+        }
+    }
+
+    public func checkEngineAuthOnceAndCloseLiveBrowser() async {
+        let pendingId = engineAuthSession?.engineId
+        let pendingSession = engineAuthSession?.sessionId
+        if let pendingId, let pendingSession {
+            if let status = try? await client.getEngineAuthStatus(id: pendingId, sessionId: pendingSession) {
+                if status.status == "completed" {
+                    finishEngineAuthSuccess(engineId: pendingId, active: status.active, engines: status.engines)
+                    return
+                }
+                if status.status == "failed" || status.status == "expired" {
+                    engineAuthPollTask?.cancel()
+                    engineAuthPollTask = nil
+                    engineAuthSession = nil
+                    isEngineAuthInLiveBrowser = false
+                    isLiveBrowserOpen = false
+                    engineAuthError = status.error
+                        ?? tr("La session de connexion a expiré.", "Sign-in session expired.")
+                    authSheetEngineId = pendingId
+                    focusEnginesInSettings = true
+                    try? await Task.sleep(for: .milliseconds(420))
+                    guard !Task.isCancelled, !isLiveBrowserOpen else { return }
+                    isSettingsOpen = true
+                    return
+                }
+            }
+        }
+        isEngineAuthInLiveBrowser = false
+        isLiveBrowserOpen = false
+        await refreshEngines()
+    }
+
+    public func cancelEngineOAuth(closeLiveBrowser: Bool = true) {
+        engineAuthPollTask?.cancel()
+        engineAuthPollTask = nil
+        let session = engineAuthSession
+        engineAuthSession = nil
+        isEngineAuthInLiveBrowser = false
+        if closeLiveBrowser {
+            isLiveBrowserOpen = false
+        }
+        if let engineId = session?.engineId, !engineId.isEmpty, !config.isDemoMode {
+            let sid = session?.sessionId
+            Task {
+                try? await client.cancelEngineAuth(id: engineId, sessionId: sid)
+            }
+        }
+    }
+
+    private func startEngineAuthPolling(engineId: String, sessionId: String) {
+        engineAuthPollTask?.cancel()
+        engineAuthPollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for _ in 0 ..< 400 {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled else { return }
+                guard self.engineAuthSession?.sessionId == sessionId else { return }
+                guard let status = try? await self.client.getEngineAuthStatus(id: engineId, sessionId: sessionId) else {
+                    continue
+                }
+                switch status.status {
+                case "completed":
+                    self.finishEngineAuthSuccess(engineId: engineId, active: status.active, engines: status.engines)
+                    return
+                case "failed", "expired":
+                    self.engineAuthPollTask = nil
+                    self.engineAuthSession = nil
+                    let wasInLiveBrowser = self.isEngineAuthInLiveBrowser
+                    self.isEngineAuthInLiveBrowser = false
+                    if wasInLiveBrowser {
+                        self.isLiveBrowserOpen = false
+                    }
+                    self.engineAuthError = status.error
+                        ?? tr("La connexion a expiré. Réessaie.", "Sign-in expired. Please try again.")
+                    if wasInLiveBrowser {
+                        self.authSheetEngineId = engineId
+                        self.focusEnginesInSettings = true
+                        try? await Task.sleep(for: .milliseconds(420))
+                        guard !Task.isCancelled, !self.isLiveBrowserOpen else { return }
+                        self.isSettingsOpen = true
+                    }
+                    return
+                default:
+                    continue
+                }
+            }
+        }
+    }
+
+    private func finishEngineAuthSuccess(engineId: String, active: String?, engines updatedList: [AcpEngineInfo]?) {
+        engineAuthPollTask?.cancel()
+        engineAuthPollTask = nil
+        engineAuthSession = nil
+        engineAuthError = nil
+        isEngineAuthInLiveBrowser = false
+        isLiveBrowserOpen = false
+        if let updatedList {
+            engines = updatedList
+        } else {
+            Task { await refreshEngines() }
+        }
+        if let active, !active.isEmpty {
+            activeEngineId = active
+        } else {
+            activeEngineId = engineId
+        }
+        if engineAuthRequired?.engineId == engineId || activeEngineId == engineId {
+            engineAuthRequired = nil
+        }
+        authSheetEngineId = nil
+        engineAuthSuccessTrigger += 1
+        let name = engines.first(where: { $0.id == engineId })?.name ?? engineId
+        settingsTestStatus = tr("IA \(name) connectée et activée.", "AI \(name) connected and active.")
     }
 
     // MARK: - Omnichannel External Channels
@@ -1438,6 +1792,7 @@ public final class DotViewModel {
     private func closeAllSheets() {
         isThreadsOpen = false
         isLiveBrowserOpen = false
+        isEngineAuthInLiveBrowser = false
         isExtensionsOpen = false
         isMemoryActivityOpen = false
         isRoutinesOpen = false
@@ -1445,6 +1800,7 @@ public final class DotViewModel {
         isPermissionsOpen = false
         isQrScannerOpen = false
         focusEnginesInSettings = false
+        authSheetEngineId = nil
     }
 
     private func openApprovalById(_ id: String) async {
@@ -1703,7 +2059,7 @@ public final class DotViewModel {
         let oauthError = map["error"] ?? ""
 
         if status == "error" || !oauthError.isEmpty {
-            isExtensionsOpen = true
+            if !isSettingsOpen { isExtensionsOpen = true }
             extensionStatusMessage = tr(
                 "Connexion \(serviceLabel) annulée\(oauthError.isEmpty ? "" : " (\(oauthError))").",
                 "\(serviceLabel.capitalized) connection canceled\(oauthError.isEmpty ? "" : " (\(oauthError))")."
@@ -1711,7 +2067,7 @@ public final class DotViewModel {
             return
         }
         if status == "connected" {
-            isExtensionsOpen = true
+            if !isSettingsOpen { isExtensionsOpen = true }
             extensionStatusMessage = isMcp
                 ? tr("Service connecté et partagé sur toutes tes IA.", "Service connected and shared across all your AIs.")
                 : tr("Google Workspace connecté directement sur ton serveur privé.", "Google Workspace connected directly on your private server.")
@@ -1721,7 +2077,7 @@ public final class DotViewModel {
         }
         if !code.isEmpty && !state.isEmpty {
             isBusyConnector = true
-            isExtensionsOpen = true
+            if !isSettingsOpen { isExtensionsOpen = true }
             extensionStatusMessage = tr("Finalisation sécurisée sur ton serveur privé…", "Finishing securely on your private server…")
             defer { isBusyConnector = false }
             do {
@@ -1819,6 +2175,7 @@ public final class DotViewModel {
 
     public func connectSite(domain: String, url: String? = nil) async {
         isExtensionsOpen = false
+        isSettingsOpen = false
         extensionStatusMessage = nil
         do {
             _ = try await client.startAgentSiteConnection(domain: domain, url: url)
@@ -1975,6 +2332,15 @@ public final class DotViewModel {
         await updateGpmExtension(GpmExtensionPatch(enabled: enabled))
     }
 
+    private func dismissAccountsSheetsBeforeModal() async {
+        let hadOpenSheet = isExtensionsOpen || isSettingsOpen
+        isExtensionsOpen = false
+        isSettingsOpen = false
+        if hadOpenSheet {
+            try? await Task.sleep(for: .milliseconds(420))
+        }
+    }
+
     public func activateGooglePasswordManager() async {
         isConnectingGoogle = true
         extensionStatusMessage = nil
@@ -1984,6 +2350,7 @@ public final class DotViewModel {
             gpmConfig = resp.gpm
             if resp.mode != "authorized" {
                 isExtensionsOpen = false
+                isSettingsOpen = false
             }
         } catch {
             extensionStatusMessage = error.localizedDescription
@@ -2007,10 +2374,10 @@ public final class DotViewModel {
             )
             try await client.fulfillVaultApproval(id: started.approval.id, envelope: envelope)
             gpmConfig = (try? await client.getGpmExtension()) ?? gpmConfig
-            isExtensionsOpen = false
+            extensionStatusMessage = nil
+            await dismissAccountsSheetsBeforeModal()
             isLiveBrowserOpen = true
             isGoogleSignInFlow = true
-            extensionStatusMessage = nil
         } catch {
             _ = try? await client.finishGoogleAuth()
             isGoogleSignInFlow = false
@@ -2020,7 +2387,7 @@ public final class DotViewModel {
 
     public func openGoogleSignInInLiveBrowser() async {
         _ = try? await client.startGoogleAuth()
-        isExtensionsOpen = false
+        await dismissAccountsSheetsBeforeModal()
         isLiveBrowserOpen = true
         isGoogleSignInFlow = true
     }
@@ -2039,10 +2406,10 @@ public final class DotViewModel {
     public func startPunctualAuthOnActiveTab() async {
         do {
             let approval = try await client.startPunctualAuth()
-            isExtensionsOpen = false
             activeVaultApproval = nil
-            mobileWebLoginApproval = approval
             approvalFeedbackMessage = nil
+            await dismissAccountsSheetsBeforeModal()
+            mobileWebLoginApproval = approval
         } catch {
             extensionStatusMessage = error.localizedDescription
         }
@@ -2644,6 +3011,13 @@ public final class DotViewModel {
         channels = []
         engines = []
         activeEngineId = "agy"
+        engineAuthPollTask?.cancel()
+        engineAuthPollTask = nil
+        engineAuthRequired = nil
+        authSheetEngineId = nil
+        engineAuthSession = nil
+        engineAuthError = nil
+        isEngineAuthInLiveBrowser = false
         sentinelSessions = []
         userProfile = UserProfile()
         notificationPrefs = QuietHoursConfig()
@@ -2957,7 +3331,10 @@ public final class DotViewModel {
                 packageName: nil,
                 envKeyName: nil,
                 hasCredentials: true,
-                credentialHint: nil
+                credentialHint: "Google ✓",
+                authMethod: "oauth",
+                supportsOAuth: true,
+                oauthLabel: tr("Compte Google (AGY)", "Google Account (AGY)")
             ),
             AcpEngineInfo(
                 id: "claude",
@@ -2970,7 +3347,10 @@ public final class DotViewModel {
                 packageName: "@zed-industries/claude-code-acp",
                 envKeyName: "ANTHROPIC_API_KEY",
                 hasCredentials: true,
-                credentialHint: "sk-a…9f2b"
+                credentialHint: "sk-a…9f2b",
+                authMethod: "api_key",
+                supportsOAuth: true,
+                oauthLabel: tr("Compte Claude", "Claude Account")
             ),
             AcpEngineInfo(
                 id: "codex",
@@ -2983,7 +3363,10 @@ public final class DotViewModel {
                 packageName: "@zed-industries/codex-acp",
                 envKeyName: "OPENAI_API_KEY",
                 hasCredentials: false,
-                credentialHint: nil
+                credentialHint: nil,
+                authMethod: "none",
+                supportsOAuth: true,
+                oauthLabel: "ChatGPT (Plus / Pro)"
             ),
             AcpEngineInfo(
                 id: "opencode",
@@ -2996,7 +3379,10 @@ public final class DotViewModel {
                 packageName: "opencode-ai",
                 envKeyName: "OPENROUTER_API_KEY",
                 hasCredentials: false,
-                credentialHint: nil
+                credentialHint: nil,
+                authMethod: "none",
+                supportsOAuth: false,
+                oauthLabel: nil
             )
         ]
 
@@ -3577,7 +3963,24 @@ public final class DotViewModel {
             guard threadId == activeThreadId else { return }
             isSending = false
             resetStreaming()
-            errorMessage = error
+            let lower = error.lowercased()
+            if lower.contains("authentication required")
+                || lower.contains("unauthorized")
+                || lower.contains("not authenticated")
+                || lower.contains("login required")
+                || lower.contains("invalid api key") {
+                let current = engines.first(where: { $0.id == activeEngineId })
+                engineAuthRequired = EngineAuthRequiredAlert(
+                    engineId: activeEngineId,
+                    engineName: current?.name ?? activeEngineId,
+                    supportsOAuth: current?.supportsOAuth ?? false,
+                    oauthLabel: current?.oauthLabel,
+                    envKeyName: current?.envKeyName
+                )
+                Task { await refreshEngines() }
+            } else {
+                errorMessage = error
+            }
         case let .routineDone(message, _):
             if message.threadId == activeThreadId {
                 appendUnique(message)
@@ -3631,6 +4034,22 @@ public final class DotViewModel {
         case let .enginesUpdated(active, list):
             activeEngineId = active
             engines = list
+            if let alert = engineAuthRequired,
+               let matching = list.first(where: { $0.id == alert.engineId }),
+               matching.hasCredentials {
+                engineAuthRequired = nil
+            }
+        case let .engineAuthRequired(alert):
+            engineAuthRequired = alert
+            Task { await refreshEngines() }
+        case let .engineAuthCompleted(engineId, active, _, list):
+            if let list { engines = list }
+            if let active, !active.isEmpty { activeEngineId = active }
+            if engineAuthSession?.engineId == engineId || isEngineAuthInLiveBrowser || authSheetEngineId == engineId {
+                finishEngineAuthSuccess(engineId: engineId, active: active, engines: list)
+            } else if engineAuthRequired?.engineId == engineId {
+                engineAuthRequired = nil
+            }
         case let .channelsUpdated(list):
             channels = list
         case let .profileUpdated(profile):

@@ -108,26 +108,13 @@
         </button>
         <button type="button" class="nav-item" data-nav="connectors">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
-          <span>Connecteurs &amp; MCP</span>
+          <span>Comptes &amp; MCP</span>
           <span id="badge-connectors" class="nav-badge hidden">0</span>
-        </button>
-        <button type="button" class="nav-item" data-nav="routines">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-          <span>Veille &amp; Routines</span>
-          <span id="badge-routines" class="nav-badge hidden">0</span>
-        </button>
-        <button type="button" class="nav-item" data-nav="memory">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6.1-.4.2-.5.6-.5 1V18a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-1.9c0-.4-.1-.8-.5-1A7 7 0 0 1 12 2Z"/><path d="M9 22h6"/></svg>
-          <span>Mémoire &amp; Activité</span>
         </button>
         <button type="button" class="nav-item" data-nav="files">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           <span>Fichiers</span>
           <span id="badge-files" class="nav-badge hidden">0</span>
-        </button>
-        <button type="button" class="nav-item" data-nav="browser">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          <span>Navigateur Live</span>
         </button>
         <button type="button" class="nav-item" data-nav="settings">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -197,6 +184,7 @@
       <!-- VIEW 1: CHAT -->
       <section id="view-chat" class="view active" aria-label="Discussion">
         <div id="sentinel-sessions-banner" class="sentinel-sessions-banner hidden" role="region" aria-label="Sessions Sentinel actives"></div>
+        <div id="engine-auth-banner" class="engine-auth-banner hidden" role="alert" aria-live="polite"></div>
         <div id="chat-dropzone" class="chat-dropzone hidden" aria-hidden="true">
           <div class="dropzone-box">Dépose une image pour l'envoyer à Ruzu</div>
         </div>
@@ -819,6 +807,7 @@
 
       <!-- VIEW 6: LIVE BROWSER -->
       <section id="view-browser" class="view view-browser" aria-label="Navigateur Live">
+        <div id="browser-engine-auth-bar" class="engine-auth-banner hidden" role="status" aria-live="polite"></div>
         <div class="browser-toolbar">
           <div class="row-sm">
             <span id="browser-live-dot" class="status-dot warn"></span>
@@ -840,125 +829,153 @@
         </div>
       </section>
 
-      <!-- VIEW 7: SETTINGS -->
+      <!-- VIEW 7: SETTINGS (3 calm tabs: Mon IA · Autorisations · Serveur) -->
       <section id="view-settings" class="view view-scroll" aria-label="Réglages">
         <div class="page-inner">
           <div class="page-head">
             <div>
               <h2>Réglages</h2>
-              <p class="muted">Moteur d'agent ACP, état de la VM, préférences d'interface et sécurité de session.</p>
+              <p class="muted">Ton IA, autorisations et serveur privé.</p>
             </div>
             <button type="button" id="btn-refresh-settings" class="btn btn-secondary btn-sm">Actualiser</button>
           </div>
 
-          <div class="section-block">
-            <h3 class="section-title">Moteur d'agent (Multi-ACP)</h3>
-            <p class="muted small">Choisis, installe sur ta VM et configure les clés API chiffrées de tes moteurs ACP.</p>
-            <div id="engines-grid" class="cards-grid"></div>
+          <div class="segmented settings-tabs" id="settings-tabs" role="tablist" aria-label="Onglets Réglages">
+            <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-stab="ai">Mon IA</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-stab="permissions">Autorisations</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-stab="server">Serveur</button>
           </div>
 
-          <div id="permissions-section" class="section-block">
-            <h3 class="section-title">Notifications &amp; Autorisations</h3>
-            <div class="card stack-md" id="permissions-card">
-              <div class="perm-rows">
-                <div class="perm-row">
-                  <div class="perm-info">
-                    <strong>Notifications du navigateur</strong>
-                    <p class="muted small">Alertes temps réel Sentinel, veilles proactives et fins de tâche.</p>
+          <!-- TAB 0: MON IA -->
+          <div id="settings-panel-ai" class="settings-panel" role="tabpanel">
+            <div class="section-block">
+              <h3 class="section-title">Ton IA</h3>
+              <p class="muted small">Choisis ton moteur IA et connecte ton compte ou ta clé API en un geste.</p>
+              <div id="engines-grid" class="cards-grid"></div>
+            </div>
+
+            <div class="section-block">
+              <h3 class="section-title">Apparence &amp; Voix</h3>
+              <div class="card stack-md">
+                <div class="setting-row">
+                  <div>
+                    <strong>Apparence</strong>
+                    <p class="muted small">Matsu Dark (nuit de pin) ou Warm Paper (jour).</p>
                   </div>
-                  <span id="perm-notif-badge" class="pill-badge">Vérification…</span>
-                </div>
-                <div class="divider"></div>
-                <div class="perm-row">
-                  <div class="perm-info">
-                    <strong>Web Push souverain (VAPID)</strong>
-                    <p class="muted small" id="perm-push-subtext">Notifications chiffrées RFC 8291 livrées même onglet fermé.</p>
-                  </div>
-                  <span id="perm-push-badge" class="pill-badge">Vérification…</span>
-                </div>
-                <div class="divider"></div>
-                <div class="perm-row">
-                  <div class="perm-info">
-                    <strong>Microphone (dictée vocale fr-FR)</strong>
-                    <p class="muted small">Utilisé uniquement quand tu actives le bouton micro du compositeur.</p>
-                  </div>
-                  <div class="row-xs">
-                    <span id="perm-mic-badge" class="pill-badge">Vérification…</span>
-                    <button type="button" id="btn-request-mic" class="btn btn-secondary btn-sm hidden">Autoriser</button>
+                  <div class="segmented" id="theme-segmented">
+                    <button type="button" class="seg-btn active" data-theme-choice="matsu">Matsu Dark</button>
+                    <button type="button" class="seg-btn" data-theme-choice="paper">Warm Paper</button>
                   </div>
                 </div>
                 <div class="divider"></div>
-                <div class="perm-row">
-                  <div class="perm-info">
-                    <strong>Heures calmes &amp; Digest matinal</strong>
-                    <p class="muted small" id="settings-qh-summary">Mets en pause les alertes nocturnes et reçois un seul résumé au réveil.</p>
+                <div class="setting-row">
+                  <div>
+                    <strong>Mode Voix (lecture automatique)</strong>
+                    <p class="muted small">Lit automatiquement chaque nouvelle réponse de Ruzu à voix haute en français (fr-FR).</p>
                   </div>
-                  <div class="row-xs">
-                    <span id="settings-qh-badge" class="pill-badge">Désactivé</span>
-                    <button type="button" id="btn-settings-open-qh" class="btn btn-secondary btn-sm">Configurer →</button>
-                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="pref-auto-tts" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
-              </div>
-              <div class="divider"></div>
-              <div class="setting-row">
-                <div class="row-sm">
-                  <button type="button" id="btn-enable-web-push" class="btn btn-seal btn-sm">Activer les notifications push</button>
-                  <button type="button" id="btn-disable-web-push" class="btn btn-secondary btn-sm hidden">Désactiver</button>
-                  <button type="button" id="btn-test-push" class="btn btn-secondary btn-sm">Tester une notification</button>
-                </div>
-                <span id="perm-server-summary" class="muted small"></span>
               </div>
             </div>
           </div>
 
-          <div class="section-block">
-            <h3 class="section-title">État de la VM</h3>
-            <div id="health-grid" class="health-grid"></div>
-          </div>
-
-          <div class="section-block">
-            <h3 class="section-title">Préférences</h3>
-            <div class="card stack-md">
-              <div class="setting-row">
-                <div>
-                  <strong>Apparence</strong>
-                  <p class="muted small">Matsu Dark (nuit de pin) ou Warm Paper (jour).</p>
+          <!-- TAB 1: AUTORISATIONS -->
+          <div id="settings-panel-permissions" class="settings-panel hidden" role="tabpanel">
+            <div id="permissions-section" class="section-block">
+              <h3 class="section-title">Notifications &amp; Autorisations</h3>
+              <div class="card stack-md" id="permissions-card">
+                <div class="perm-rows">
+                  <div class="perm-row">
+                    <div class="perm-info">
+                      <strong>Notifications du navigateur</strong>
+                      <p class="muted small">Alertes temps réel Sentinel et fins de tâche.</p>
+                    </div>
+                    <span id="perm-notif-badge" class="pill-badge">Vérification…</span>
+                  </div>
+                  <div class="divider"></div>
+                  <div class="perm-row">
+                    <div class="perm-info">
+                      <strong>Web Push souverain (VAPID)</strong>
+                      <p class="muted small" id="perm-push-subtext">Notifications chiffrées RFC 8291 livrées même onglet fermé.</p>
+                    </div>
+                    <span id="perm-push-badge" class="pill-badge">Vérification…</span>
+                  </div>
+                  <div class="divider"></div>
+                  <div class="perm-row">
+                    <div class="perm-info">
+                      <strong>Microphone (dictée vocale fr-FR)</strong>
+                      <p class="muted small">Utilisé uniquement quand tu actives le bouton micro du compositeur.</p>
+                    </div>
+                    <div class="row-xs">
+                      <span id="perm-mic-badge" class="pill-badge">Vérification…</span>
+                      <button type="button" id="btn-request-mic" class="btn btn-secondary btn-sm hidden">Autoriser</button>
+                    </div>
+                  </div>
                 </div>
-                <div class="segmented" id="theme-segmented">
-                  <button type="button" class="seg-btn active" data-theme-choice="matsu">Matsu Dark</button>
-                  <button type="button" class="seg-btn" data-theme-choice="paper">Warm Paper</button>
-                </div>
-              </div>
-              <div class="divider"></div>
-              <div class="setting-row">
-                <div>
-                  <strong>Mode Voix (lecture automatique)</strong>
-                  <p class="muted small">Lit automatiquement chaque nouvelle réponse de Ruzu à voix haute en français (fr-FR).</p>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="pref-auto-tts" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div class="section-block">
-            <h3 class="section-title">Appareils appairés &amp; Session</h3>
-            <div class="card stack-md">
-              <div id="paired-devices-list" class="stack-sm"></div>
-              <div class="divider"></div>
-              <div class="setting-row">
-                <div>
-                  <strong>Session Web actuelle</strong>
-                  <p class="muted small" id="session-auth-info">Authentifié par jeton Bearer (sessionStorage).</p>
-                </div>
-                <div class="row-sm">
-                  <a href="/" class="btn btn-secondary btn-sm">Appairage QR / APK</a>
-                  <button type="button" id="btn-logout" class="btn btn-danger btn-sm">Se déconnecter</button>
+                <div class="divider"></div>
+                <div class="setting-row">
+                  <div class="row-sm">
+                    <button type="button" id="btn-enable-web-push" class="btn btn-seal btn-sm">Activer les notifications push</button>
+                    <button type="button" id="btn-disable-web-push" class="btn btn-secondary btn-sm hidden">Désactiver</button>
+                    <button type="button" id="btn-test-push" class="btn btn-secondary btn-sm">Tester une notification</button>
+                  </div>
+                  <span id="perm-server-summary" class="muted small"></span>
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- TAB 2: SERVEUR -->
+          <div id="settings-panel-server" class="settings-panel hidden" role="tabpanel">
+            <div class="section-block">
+              <h3 class="section-title">Serveur privé</h3>
+              <div class="card stack-md">
+                <div class="setting-row">
+                  <div class="row-sm">
+                    <span id="server-summary-dot" class="status-dot warn"></span>
+                    <div>
+                      <strong id="server-summary-host">Serveur Ruzu</strong>
+                      <p id="server-summary-text" class="muted small" style="margin:2px 0 0">Connexion en cours…</p>
+                    </div>
+                  </div>
+                  <div class="row-sm">
+                    <span id="server-summary-badge" class="pill-badge">Vérification…</span>
+                    <a href="/" class="btn btn-primary btn-sm">Scanner un QR code</a>
+                  </div>
+                </div>
+
+                <details class="details-subtle server-advanced-details">
+                  <summary>Avancé</summary>
+                  <div class="stack-md" style="margin-top:12px">
+                    <div id="health-grid" class="health-grid"></div>
+                    <p class="muted small" id="session-auth-info" style="margin:0">Authentifié par jeton Bearer (sessionStorage).</p>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <h3 class="section-title">Appareils appairés &amp; Session</h3>
+              <div class="card stack-md">
+                <div id="paired-devices-list" class="stack-sm"></div>
+                <div class="divider"></div>
+                <div class="setting-row">
+                  <div>
+                    <strong>Session Web actuelle</strong>
+                    <p class="muted small">Appairer un téléphone ou fermer cette session Web.</p>
+                  </div>
+                  <div class="row-sm">
+                    <a href="/" class="btn btn-secondary btn-sm">QR / APK</a>
+                    <button type="button" id="btn-logout" class="btn btn-danger btn-sm">Se déconnecter</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <p class="settings-version-footer">Ruzu v1.8.4 (23)</p>
           </div>
         </div>
       </section>
@@ -1109,6 +1126,20 @@
         </div>
       </div>
       <div id="preview-modal-body" class="preview-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: GUIDED ENGINE SIGN-IN (OAUTH + API KEY) -->
+  <div id="engine-auth-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="engine-auth-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="engine-auth-modal-title">Connecter un moteur IA</h3>
+          <p id="engine-auth-modal-sub" class="muted small" style="margin:3px 0 0"></p>
+        </div>
+        <button type="button" id="btn-close-engine-auth-modal" class="btn-icon" aria-label="Fermer">✕</button>
+      </div>
+      <div id="engine-auth-modal-body" class="stack-md"></div>
     </div>
   </div>
 

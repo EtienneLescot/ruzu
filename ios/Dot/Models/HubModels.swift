@@ -1040,10 +1040,14 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
     public let envKeyName: String?
     public let hasCredentials: Bool
     public let credentialHint: String?
+    public let authMethod: String
+    public let supportsOAuth: Bool
+    public let oauthLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, command, installed, description
         case installable, installing, packageName, envKeyName, hasCredentials, credentialHint
+        case authMethod, supportsOAuth, oauthLabel
     }
 
     public init(
@@ -1057,7 +1061,10 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
         packageName: String? = nil,
         envKeyName: String? = nil,
         hasCredentials: Bool = false,
-        credentialHint: String? = nil
+        credentialHint: String? = nil,
+        authMethod: String = "none",
+        supportsOAuth: Bool = false,
+        oauthLabel: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -1070,6 +1077,9 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
         self.envKeyName = envKeyName
         self.hasCredentials = hasCredentials
         self.credentialHint = credentialHint
+        self.authMethod = authMethod
+        self.supportsOAuth = supportsOAuth
+        self.oauthLabel = oauthLabel
     }
 
     public init(from decoder: Decoder) throws {
@@ -1085,6 +1095,9 @@ public struct AcpEngineInfo: Codable, Equatable, Identifiable, Sendable {
         self.envKeyName = try c.decodeIfPresent(String.self, forKey: .envKeyName)
         self.hasCredentials = try c.decodeIfPresent(Bool.self, forKey: .hasCredentials) ?? false
         self.credentialHint = try c.decodeIfPresent(String.self, forKey: .credentialHint)
+        self.authMethod = try c.decodeIfPresent(String.self, forKey: .authMethod) ?? "none"
+        self.supportsOAuth = try c.decodeIfPresent(Bool.self, forKey: .supportsOAuth) ?? false
+        self.oauthLabel = try c.decodeIfPresent(String.self, forKey: .oauthLabel)
     }
 }
 
@@ -1095,23 +1108,247 @@ public struct EnginesResponse: Codable, Equatable, Sendable {
 
 public struct SetActiveEngineRequest: Codable, Sendable {
     public let id: String
+    public let force: Bool?
 
-    public init(id: String) {
+    public init(id: String, force: Bool? = nil) {
         self.id = id
+        self.force = force
     }
 }
 
 public struct SetActiveEngineResponse: Codable, Equatable, Sendable {
     public let ok: Bool
-    public let active: String
-    public let engines: [AcpEngineInfo]
+    public let code: String?
+    public let engineId: String?
+    public let active: String?
+    public let engine: AcpEngineInfo?
+    public let engines: [AcpEngineInfo]?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, code, engineId, active, engine, engines, error
+    }
+
+    public init(
+        ok: Bool,
+        code: String? = nil,
+        engineId: String? = nil,
+        active: String? = nil,
+        engine: AcpEngineInfo? = nil,
+        engines: [AcpEngineInfo]? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.code = code
+        self.engineId = engineId
+        self.active = active
+        self.engine = engine
+        self.engines = engines
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.code = try c.decodeIfPresent(String.self, forKey: .code)
+        self.engineId = try c.decodeIfPresent(String.self, forKey: .engineId)
+        self.active = try c.decodeIfPresent(String.self, forKey: .active)
+        self.engine = try c.decodeIfPresent(AcpEngineInfo.self, forKey: .engine)
+        self.engines = try c.decodeIfPresent([AcpEngineInfo].self, forKey: .engines)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
 }
 
 public struct EngineCredentialsRequest: Encodable, Sendable {
     public let apiKey: String
+    public let activate: Bool?
 
-    public init(apiKey: String) {
+    public init(apiKey: String, activate: Bool = true) {
         self.apiKey = apiKey
+        self.activate = activate
+    }
+}
+
+public struct EngineAuthStartRequest: Encodable, Sendable {
+    public let openInBrowser: Bool
+
+    public init(openInBrowser: Bool = false) {
+        self.openInBrowser = openInBrowser
+    }
+}
+
+public struct EngineAuthStartResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let sessionId: String?
+    public let engineId: String?
+    public let authUrl: String?
+    public let openedInBrowser: Bool
+    public let browserAvailable: Bool
+    public let status: String
+    public let instructions: String?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, sessionId, engineId, authUrl, openedInBrowser, browserAvailable, status, instructions, error
+    }
+
+    public init(
+        ok: Bool,
+        sessionId: String? = nil,
+        engineId: String? = nil,
+        authUrl: String? = nil,
+        openedInBrowser: Bool = false,
+        browserAvailable: Bool = false,
+        status: String = "pending",
+        instructions: String? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.sessionId = sessionId
+        self.engineId = engineId
+        self.authUrl = authUrl
+        self.openedInBrowser = openedInBrowser
+        self.browserAvailable = browserAvailable
+        self.status = status
+        self.instructions = instructions
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        self.engineId = try c.decodeIfPresent(String.self, forKey: .engineId)
+        self.authUrl = try c.decodeIfPresent(String.self, forKey: .authUrl)
+        self.openedInBrowser = try c.decodeIfPresent(Bool.self, forKey: .openedInBrowser) ?? false
+        self.browserAvailable = try c.decodeIfPresent(Bool.self, forKey: .browserAvailable) ?? false
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        self.instructions = try c.decodeIfPresent(String.self, forKey: .instructions)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+public struct EngineAuthCompleteRequest: Encodable, Sendable {
+    public let sessionId: String
+    public let callbackUrlOrCode: String
+    public let activate: Bool
+
+    public init(sessionId: String, callbackUrlOrCode: String, activate: Bool = true) {
+        self.sessionId = sessionId
+        self.callbackUrlOrCode = callbackUrlOrCode
+        self.activate = activate
+    }
+}
+
+public struct EngineAuthCompleteResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let active: String?
+    public let engine: AcpEngineInfo?
+    public let engines: [AcpEngineInfo]?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, active, engine, engines, error
+    }
+
+    public init(
+        ok: Bool,
+        active: String? = nil,
+        engine: AcpEngineInfo? = nil,
+        engines: [AcpEngineInfo]? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.active = active
+        self.engine = engine
+        self.engines = engines
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.active = try c.decodeIfPresent(String.self, forKey: .active)
+        self.engine = try c.decodeIfPresent(AcpEngineInfo.self, forKey: .engine)
+        self.engines = try c.decodeIfPresent([AcpEngineInfo].self, forKey: .engines)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+public struct EngineAuthStatusResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let sessionId: String?
+    public let engineId: String?
+    public let status: String
+    public let error: String?
+    public let active: String?
+    public let engine: AcpEngineInfo?
+    public let engines: [AcpEngineInfo]?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, sessionId, engineId, status, error, active, engine, engines
+    }
+
+    public init(
+        ok: Bool,
+        sessionId: String? = nil,
+        engineId: String? = nil,
+        status: String = "pending",
+        error: String? = nil,
+        active: String? = nil,
+        engine: AcpEngineInfo? = nil,
+        engines: [AcpEngineInfo]? = nil
+    ) {
+        self.ok = ok
+        self.sessionId = sessionId
+        self.engineId = engineId
+        self.status = status
+        self.error = error
+        self.active = active
+        self.engine = engine
+        self.engines = engines
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        self.engineId = try c.decodeIfPresent(String.self, forKey: .engineId)
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+        self.active = try c.decodeIfPresent(String.self, forKey: .active)
+        self.engine = try c.decodeIfPresent(AcpEngineInfo.self, forKey: .engine)
+        self.engines = try c.decodeIfPresent([AcpEngineInfo].self, forKey: .engines)
+    }
+}
+
+public struct EngineAuthCancelRequest: Encodable, Sendable {
+    public let sessionId: String?
+
+    public init(sessionId: String? = nil) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct EngineAuthRequiredAlert: Equatable, Sendable {
+    public let engineId: String
+    public let engineName: String
+    public let supportsOAuth: Bool
+    public let oauthLabel: String?
+    public let envKeyName: String?
+
+    public init(
+        engineId: String,
+        engineName: String,
+        supportsOAuth: Bool = false,
+        oauthLabel: String? = nil,
+        envKeyName: String? = nil
+    ) {
+        self.engineId = engineId
+        self.engineName = engineName
+        self.supportsOAuth = supportsOAuth
+        self.oauthLabel = oauthLabel
+        self.envKeyName = envKeyName
     }
 }
 
@@ -1951,6 +2188,8 @@ public enum WsEvent: Equatable, Sendable {
     case threadsUpdated(threads: [ThreadRecord])
     case artifactsUpdated(artifacts: [ArtifactRecord])
     case enginesUpdated(active: String, engines: [AcpEngineInfo])
+    case engineAuthRequired(alert: EngineAuthRequiredAlert)
+    case engineAuthCompleted(engineId: String, active: String?, engine: AcpEngineInfo?, engines: [AcpEngineInfo]?)
     case channelsUpdated(channels: [ExternalChannelView])
     case profileUpdated(profile: UserProfile)
     case sentinelSessionsUpdated(sessions: [SentinelSessionView])
@@ -2097,6 +2336,23 @@ public enum WsEvent: Equatable, Sendable {
             guard let engines = decodeField("engines", as: [AcpEngineInfo].self) else { return .unknown(type) }
             let active = (dict["active"] as? String) ?? "agy"
             return .enginesUpdated(active: active, engines: engines)
+        case "engine:auth_required":
+            let engineId = (dict["engineId"] as? String) ?? ""
+            guard !engineId.isEmpty else { return .unknown(type) }
+            let alert = EngineAuthRequiredAlert(
+                engineId: engineId,
+                engineName: (dict["engineName"] as? String) ?? engineId,
+                supportsOAuth: (dict["supportsOAuth"] as? Bool) ?? false,
+                oauthLabel: dict["oauthLabel"] as? String,
+                envKeyName: dict["envKeyName"] as? String
+            )
+            return .engineAuthRequired(alert: alert)
+        case "engine:auth_completed":
+            let engineId = (dict["engineId"] as? String) ?? ""
+            let active = dict["active"] as? String
+            let engine = decodeField("engine", as: AcpEngineInfo.self)
+            let engines = decodeField("engines", as: [AcpEngineInfo].self)
+            return .engineAuthCompleted(engineId: engineId, active: active, engine: engine, engines: engines)
         case "channels:updated":
             guard let channels = decodeField("channels", as: [ExternalChannelView].self) else { return .unknown(type) }
             return .channelsUpdated(channels: channels)

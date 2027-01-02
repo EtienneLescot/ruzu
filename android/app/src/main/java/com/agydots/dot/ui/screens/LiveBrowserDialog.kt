@@ -60,6 +60,8 @@ fun LiveBrowserDialog(
     headers: Map<String, String>,
     tabs: List<BrowserTab>,
     isGoogleSignInFlow: Boolean = false,
+    isEngineAuthFlow: Boolean = false,
+    engineAuthTitle: String? = null,
     onDismiss: () -> Unit,
     onTakeoverDone: () -> Unit
 ) {
@@ -86,23 +88,27 @@ fun LiveBrowserDialog(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                if (isGoogleSignInFlow) {
-                                    tr("Connexion Google", "Google Sign-In")
-                                } else {
-                                    tr("Navigateur en direct", "Live Browser")
+                                when {
+                                    isEngineAuthFlow -> engineAuthTitle?.takeIf { it.isNotBlank() }
+                                        ?: tr("Connexion au moteur IA", "AI Engine Sign-In")
+                                    isGoogleSignInFlow -> tr("Connexion Google", "Google Sign-In")
+                                    else -> tr("Navigateur en direct", "Live Browser")
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = DotText,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (isGoogleSignInFlow) {
-                                    tr(
+                                when {
+                                    isEngineAuthFlow -> tr(
+                                        "Connecte-toi — validation automatique dès la redirection",
+                                        "Sign in — auto-completes as soon as redirect finishes"
+                                    )
+                                    isGoogleSignInFlow -> tr(
                                         "Valide la double authentification puis active la synchro",
                                         "Complete 2-step verification, then turn on sync"
                                     )
-                                } else {
-                                    tabs.firstOrNull()?.url ?: liveBrowserUrl
+                                    else -> tabs.firstOrNull()?.url ?: liveBrowserUrl
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DotTextMuted,
@@ -131,14 +137,33 @@ fun LiveBrowserDialog(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (isGoogleSignInFlow) tr("Terminé", "Done") else tr("C'est bon", "All set"),
+                                when {
+                                    isEngineAuthFlow -> tr("Vérifier", "Check")
+                                    isGoogleSignInFlow -> tr("Terminé", "Done")
+                                    else -> tr("C'est bon", "All set")
+                                },
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
 
-                if (isGoogleSignInFlow) {
+                if (isEngineAuthFlow) {
+                    Surface(
+                        color = DotSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            tr(
+                                "Connecte-toi à ton compte ci-dessous. Ruzu détecte automatiquement la fin de connexion et ferme cette fenêtre.",
+                                "Sign in to your account below. Ruzu automatically detects completion and closes this window."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextMuted,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                } else if (isGoogleSignInFlow) {
                     Surface(
                         color = DotSurfaceVariant,
                         modifier = Modifier.fillMaxWidth()
