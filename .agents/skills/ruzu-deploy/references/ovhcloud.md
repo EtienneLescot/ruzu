@@ -42,7 +42,12 @@ OVHcloud offers two distinct paths for Ruzu: **Classic VPS** (lowest monthly pri
 ```bash
 ssh ubuntu@<REAL_VM_IP> "set -euo pipefail; sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq git curl ca-certificates && ([ -d /opt/ruzu/.git ] || sudo git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu) && cd /opt/ruzu && sudo RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE=sslip TZ=Europe/Paris bash /opt/ruzu/iac/install.sh"
 ```
-*(Firewall note: OVH's Network Firewall is off by default on new VPS instances, so UFW configured by `install.sh` handles ports cleanly. If the user manually enabled OVH Network Firewall, ensure TCP `22`, `80`, `443` and UDP `443` are allowed.)*
+
+### Upstream Edge Network Firewall (Recommended Defense-in-Depth)
+OVH's **Edge Network Firewall** is off by default on Classic VPS (host-level UFW is already configured by `install.sh`), and can be enabled upstream at OVH's network edge in **OVHcloud Control Panel → Bare Metal Cloud → Network → IP** (`...` on the VPS IPv4 → **Configure the Edge Network Firewall**):
+- **Priority 0:** `PERMIT` **TCP** with flag **`ESTABLISHED`** *(required — OVH's Edge Network Firewall is stateless, so this allows return packets for outbound connections from the VM)*
+- **Priorities 1–4:** `PERMIT` inbound strictly on **TCP `22`** (SSH), **TCP `80`** (ACME/redirect), **TCP `443`** (HTTPS), and **UDP `443`** (HTTP/3 QUIC) *(for `RUZU_HTTPS_MODE=tailscale`, permit only TCP `22`)*; also permit UDP return traffic for DNS/NTP (source ports `53`, `123`) if blocking all other UDP
+- **Priority 19:** `DENY` **IPv4** (catch-all), then toggle the firewall status to **Enabled**
 
 ### Optional SSH Hardening (After Key Login Is Confirmed)
 ```bash
@@ -67,4 +72,5 @@ Best if the user wants **Cloud-Init + Terraform + hourly billing** with a French
      terraform init && terraform plan
      # Show plan + live price to the user before terraform apply
      ```
+- **Upstream Cloud Firewall (automatic):** Deploying with [`iac/terraform/ovh/`](../../../../iac/terraform/ovh/) automatically provisions and attaches an OpenStack Security Group (`openstack_networking_secgroup_v2`) restricting ingress strictly to TCP `22`, TCP `80`, TCP `443`, and UDP `443` (or TCP `22` only when `https_mode = "tailscale"`).
 - Then execute **Step 5** of `SKILL.md` (`cloud-init status --wait`, `docker compose ps`, `curl https://<dashed-ip>.sslip.io/api/health`, `sudo ruzu-auth`, `sudo ruzu-pair`).

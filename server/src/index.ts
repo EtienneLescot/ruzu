@@ -75,6 +75,7 @@ import {
   validateWebPushKeys,
   type SendPushOptions,
 } from "./push.js";
+import { AuthFailureLimiter, extractClientIp, IpRateLimiter } from "./rate-limit.js";
 import { ROUTINE_PRESETS, RoutineScheduler } from "./scheduler.js";
 import { ChatOrchestrator } from "./chat-orchestrator.js";
 import { normalizeDomain, type SealedVaultEnvelope } from "./vault-crypto.js";
@@ -122,6 +123,7 @@ export interface HubServerOptions {
   multiAcpIdleTtlMs?: number;
   idleDebounceMs?: number;
   steerAckWindowMs?: number;
+  rateLimitNow?: () => number;
 }
 
 export interface HubServerHandle {
@@ -743,20 +745,6 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
   }
 
-  function getClientIp(req: http.IncomingMessage): string {
-    const remote = req.socket.remoteAddress || "unknown";
-    const xff = req.headers["x-forwarded-for"];
-    // Trust X-Forwarded-For only when behind our local Caddy/reverse proxy (loopback / private docker net)
-    if (
-      typeof xff === "string" &&
-      (isLoopbackAddress(remote) || remote.startsWith("::ffff:172.") || remote.startsWith("172."))
-    ) {
-      const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
-      if (parts.length > 0) return parts[parts.length - 1];
-    }
-    return remote;
-  }
-
   function isTokenValid(candidate: string): boolean {
     if (!candidate) return false;
     if (authToken && timingSafeEquals(candidate, authToken)) return true;
@@ -791,45 +779,33 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     return normalizePublicUrl(`${proto}://${hostHeader}`);
   }
 
-  // Memory-bounded rate limiters for pairing exchange (15/min) and auth failures (30/min)
-  const MAX_RATE_BUCKETS = 2048;
-  const pairExchangeHits = new Map<string, number[]>();
-  const authFailureHits = new Map<string, number[]>();
-
-  function recordRateHit(map: Map<string, number[]>, key: string, maxHits: number, windowMs = 60_000): boolean {
-    const now = Date.now();
-    const prev = (map.get(key) ?? []).filter((ts) => now - ts < windowMs);
-    if (prev.length >= maxHits) {
-      map.set(key, prev);
-      return true;
-    }
-    prev.push(now);
-    if (!map.has(key) && map.size >= MAX_RATE_BUCKETS) {
-      const oldestKey = map.keys().next().value;
-      if (oldestKey !== undefined) map.delete(oldestKey);
-    }
-    map.set(key, prev);
-    return false;
-  }
-
-  function isPairRateLimited(ip: string): boolean {
-    return recordRateHit(pairExchangeHits, ip, 15, 60_000);
-  }
-
-  function isAuthBlocked(ip: string): boolean {
-    const now = Date.now();
-    const prev = (authFailureHits.get(ip) ?? []).filter((ts) => now - ts < 60_000);
-    return prev.length >= 30;
-  }
+  // Bounded-memory zero-friction rate limiters:
+  // - Pairing exchange: max 10 requests / 15 min per IP
+  // - Failed auth lockout: 30 failed attempts (401) in 10 min -> 10 min lockout (valid auth never counted)
+  const pairExchangeLimiter = new IpRateLimiter({
+    maxRequests: 10,
+    windowMs: 15 * 60_000,
+    maxEntries: 10_000,
+    now: opts.rateLimitNow,
+  });
+  const authFailureLimiter = new AuthFailureLimiter({
+    maxFailures: 30,
+    windowMs: 10 * 60_000,
+    lockoutMs: 10 * 60_000,
+    maxEntries: 10_000,
+    now: opts.rateLimitNow,
+  });
 
   function requireAuth(req: Request, res: Response, next: NextFunction): void {
-    const ip = getClientIp(req);
-    if (isAuthBlocked(ip)) {
-      res.status(429).json({ error: "Too many failed authentication attempts" });
+    const ip = extractClientIp(req);
+    const lock = authFailureLimiter.check(ip);
+    if (!lock.allowed) {
+      res.setHeader("Retry-After", String(lock.retryAfterSeconds));
+      res.status(429).json({ error: "Too many failed authentication attempts. Try again later." });
       return;
     }
     if (!isAuthorized(req)) {
-      recordRateHit(authFailureHits, ip, 30, 60_000);
+      authFailureLimiter.recordFailure(ip);
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
@@ -918,9 +894,11 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
 
   // Public 1-scan QR pairing exchange: burns single-use 5-min bootstrapToken -> issues revocable deviceToken + pushE2eKey
   app.post("/api/pair/exchange", (req, res) => {
-    const remoteIp = getClientIp(req);
-    if (isPairRateLimited(remoteIp)) {
-      res.status(429).json({ error: "Trop de tentatives d'appairage. Réessaie dans une minute." });
+    const remoteIp = extractClientIp(req);
+    const rate = pairExchangeLimiter.consume(remoteIp);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      res.status(429).json({ error: "Too many pairing attempts. Try again later." });
       return;
     }
 
@@ -3307,14 +3285,16 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     if (req.path.startsWith("/live-browser/")) {
-      const ip = getClientIp(req);
-      if (isAuthBlocked(ip)) {
-        res.status(429).send("Too many requests");
+      const ip = extractClientIp(req);
+      const lock = authFailureLimiter.check(ip);
+      if (!lock.allowed) {
+        res.setHeader("Retry-After", String(lock.retryAfterSeconds));
+        res.status(429).json({ error: "Too many failed authentication attempts. Try again later." });
         return;
       }
       const authResult = isLiveBrowserAuthorized(req);
       if (!authResult.ok) {
-        recordRateHit(authFailureHits, ip, 30, 60_000);
+        authFailureLimiter.recordFailure(ip);
         res.status(401).send("Unauthorized");
         return;
       }
@@ -3383,11 +3363,21 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
     const urlPath = (req.url || "").split("?")[0];
     if (urlPath === "/ws") {
       if (authMode === "token" && (authToken || db.listPairedDevices().length > 0)) {
+        const ip = extractClientIp(req);
+        const lock = authFailureLimiter.check(ip);
+        if (!lock.allowed) {
+          socket.write(
+            `HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${lock.retryAfterSeconds}\r\nConnection: close\r\n\r\n`
+          );
+          socket.destroy();
+          return;
+        }
         const u = new URL(req.url || "/", "http://127.0.0.1");
         const qTok = u.searchParams.get("token") || "";
         const auth = req.headers.authorization || "";
         const bearerTok = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
         if (!isTokenValid(qTok) && !isTokenValid(bearerTok)) {
+          authFailureLimiter.recordFailure(ip);
           socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
           socket.destroy();
           return;
@@ -3399,14 +3389,17 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
       return;
     }
     if (urlPath.startsWith("/live-browser")) {
-      const ip = getClientIp(req);
-      if (isAuthBlocked(ip)) {
-        socket.write("HTTP/1.1 429 Too Many Requests\r\n\r\n");
+      const ip = extractClientIp(req);
+      const lock = authFailureLimiter.check(ip);
+      if (!lock.allowed) {
+        socket.write(
+          `HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${lock.retryAfterSeconds}\r\nConnection: close\r\n\r\n`
+        );
         socket.destroy();
         return;
       }
       if (!isLiveBrowserAuthorized(req).ok) {
-        recordRateHit(authFailureHits, ip, 30, 60_000);
+        authFailureLimiter.recordFailure(ip);
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
         return;
