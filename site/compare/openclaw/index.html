@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title data-fr="Ruzu vs OpenClaw (2027) — L’alternative mobile apaisée avec SafePass et ACP-first">Ruzu vs OpenClaw (2027) — Calm Mobile OpenClaw Alternative with SafePass &amp; ACP-First</title>
+  <meta name="description" data-fr="Comparatif honnête Ruzu vs OpenClaw (~397k ★ GitHub) : quand choisir l’écosystème gateway d’OpenClaw vs l’UX mobile grand public, les abonnements ACP-first et la biométrie aveugle Ruzu SafePass." content="Honest 2027 comparison of Ruzu vs OpenClaw (~397k GitHub stars): when to pick OpenClaw's power-user gateway &amp; chat bridges vs Ruzu's calm mobile UX, ACP-first subscriptions, and SafePass biometric vault." />
+  <link rel="canonical" href="https://ruzu.me/compare/openclaw/" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Ruzu" />
+  <meta property="og:url" content="https://ruzu.me/compare/openclaw/" />
+  <meta property="og:title" content="Ruzu vs OpenClaw (2027) — Honest Self-Hosted AI Agent Comparison" />
+  <meta property="og:description" content="Respecting OpenClaw's ~397k ★ ecosystem while comparing ACP-first frontier subscriptions, Dots-style consumer mobile UX, and Ruzu SafePass zero-exposure login." />
+  <meta property="og:image" content="https://ruzu.me/og-social.png" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="900" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Ruzu vs OpenClaw (2027) — Self-Hosted AI Agent Comparison" />
+  <meta name="twitter:description" content="OpenClaw's massive gateway ecosystem vs Ruzu's calm native mobile UX, ACP-first subscriptions, and Ruzu SafePass blind biometric login." />
+  <meta name="twitter:image" content="https://ruzu.me/og-social.png" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/compare/compare.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://ruzu.me/" },
+      { "@type": "ListItem", "position": 2, "name": "Compare", "item": "https://ruzu.me/compare/" },
+      { "@type": "ListItem", "position": 3, "name": "Ruzu vs OpenClaw", "item": "https://ruzu.me/compare/openclaw/" }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Is Ruzu a direct replacement for OpenClaw?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Both are self-hosted personal AI agents running on your own machine, but they serve different preferences. OpenClaw (~397k GitHub stars) excels as a hackable power-user gateway with deep chat bridges (WhatsApp, Telegram, Discord, Slack, iMessage) and plugins. Ruzu is designed for people who want that same self-hosted sovereignty wrapped in a calm consumer mobile app, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric login."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Why does Ruzu SafePass matter compared to a shared browser profile?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "When an agent shares a logged-in host browser profile or stores credentials alongside its workspace, a malicious web page or prompt injection carries much higher blast radius. Ruzu SafePass keeps credentials out of the agent's context completely: you approve each sign-in biometrically on your phone, and your server executes encrypted autofill without ever exposing passwords to the AI."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Ruzu require paying per API token like traditional gateway agents?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Ruzu is built ACP-first so you can plug in frontier subscription agents you already use — such as AGY, Claude Code, Codex, or OpenCode — while keeping your single mobile thread, memory, and connected tools portable across engines."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I still use OpenClaw's ecosystem alongside Ruzu?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Both platforms support open standards including MCP connectors and ACP. You can connect remote MCP services to Ruzu in 1 tap while using Ruzu's native iOS and Android app as your daily calm interface."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="site-nav">
+      <a class="brand" href="/">
+        <img src="/favicon.svg" width="32" height="32" alt="Ruzu" style="border-radius:7px;" />
+        <span>Ruzu</span>
+      </a>
+      <div class="nav-links">
+        <a href="/compare/" class="active" data-fr="Comparer">Compare</a>
+        <a href="/#beta" data-fr="Rejoindre la bêta">Join the beta</a>
+        <a href="https://github.com/EtienneLescot/ruzu" data-fr="Installer mon espace">Set up your home</a>
+        <a href="/privacy/" data-fr="Confidentialité">Privacy</a>
+        <a href="/support/" data-fr="Support">Support</a>
+        <button class="pill-btn" id="lang-toggle" aria-label="Passer en français">FR</button>
+        <button class="pill-btn theme-btn" id="theme-toggle" aria-label="Toggle theme" title="Matsu / Paper">◐</button>
+      </div>
+    </nav>
+
+    <div class="breadcrumbs" aria-label="Breadcrumb">
+      <a href="/" data-fr="Accueil">Home</a>
+      <span>/</span>
+      <a href="/compare/" data-fr="Comparer">Compare</a>
+      <span>/</span>
+      <span aria-current="page">Ruzu vs OpenClaw</span>
+    </div>
+
+    <header class="cmp-hero">
+      <p class="kicker"><span class="dot-ok"></span> <span data-fr="Face-à-face auto-hébergé · Vérifié janv. 2027">Self-Hosted Head-to-Head · Verified Jan 2027</span></p>
+      <h1 data-fr-html="Ruzu vs OpenClaw <span>— même souveraineté, expérience très différente.</span>">Ruzu vs OpenClaw <span>— same self-hosted freedom, very different experience.</span></h1>
+      <p class="cmp-lead" data-fr="OpenClaw (~397 000 ★ sur GitHub) est la référence mondiale de l’agent personnel open-source avec un écosystème immense de ponts chat et de plugins. Ruzu choisit un autre chemin : l’UX mobile grand public d’OpenAI Dots, les abonnements ACP-first et la connexion biométrique aveugle Ruzu SafePass.">
+        OpenClaw (~397,000 GitHub stars) is the undisputed open-source leader for self-hosted personal agents, with an enormous ecosystem of chat bridges and plugins. Ruzu takes a different path: calm, Dots-style consumer mobile UX, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric sign-in.
+      </p>
+      <div class="meta-strip">
+        <span class="meta-chip">OpenClaw: <a href="https://openclaw.ai" target="_blank" rel="noopener noreferrer">openclaw.ai</a> · ~397k ★ MIT</span>
+        <span class="meta-chip">Ruzu: ruzu.me · iOS &amp; Android + Self-hosted</span>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/#beta" data-fr="Essayer Ruzu (Démo 1 tap)">Try Ruzu (1-tap Demo)</a>
+        <a class="btn btn-secondary" href="/compare/" data-fr="← Voir les 8 acteurs">← Compare all 8 players</a>
+      </div>
+    </header>
+
+    <section class="sec">
+      <div class="sec-head">
+        <h2 data-fr="Comparatif point par point">Side-by-Side Breakdown</h2>
+      </div>
+      <div class="table-shell">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th data-fr="Critère">Dimension</th>
+              <th class="col-ruzu">Ruzu <span class="th-sub" data-fr="Gardien IA grand public">Consumer AI Keeper</span></th>
+              <th>OpenClaw <span class="th-sub">~397k ★ · openclaw.ai</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-fr="Philosophie d’architecture">Architecture philosophy</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Clé en main &amp; ACP-first">✓ Turnkey &amp; ACP-first</span><span class="cell-note" data-fr="1 QR code pour relier ton téléphone à ton serveur privé">1 QR scan pairs your phone to your private server</span></td>
+              <td><span class="v-part" data-fr="Gateway power-user">Power-user gateway</span><span class="cell-note" data-fr="Très extensible, nécessite configuration &amp; durcissement">Deeply hackable; requires gateway setup &amp; hardening</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Modèles &amp; abonnements">Models &amp; subscriptions</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Abonnements ACP natifs">✓ Native ACP subscriptions</span><span class="cell-note">AGY, Claude Code, Codex, OpenCode</span></td>
+              <td><span class="v-part" data-fr="◐ API-first + acpx optionnel">◐ API-first + optional acpx</span><span class="cell-note" data-fr="Pensé d’abord autour des clés API au token">Designed primarily around pay-per-token API keys</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Expérience mobile">Mobile experience</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Apps natives grand public">✓ Consumer native apps</span><span class="cell-note" data-fr="Fil unique continu · SwiftUI Liquid Glass &amp; Compose M3">Single continuous thread · SwiftUI Liquid Glass &amp; Compose M3</span></td>
+              <td><span class="v-part" data-fr="◐ Ponts chat + app compagnon">◐ Chat bridges + companion</span><span class="cell-note" data-fr="Excellent sur WhatsApp / Telegram / Discord / Slack / iMessage">Strong on WhatsApp / Telegram / Discord / Slack / iMessage</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Connexions web &amp; mots de passe">Web logins &amp; passwords</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ruzu SafePass (biométrie)">✓ Ruzu SafePass (biometric)</span><span class="cell-note" data-fr="Remplissage aveugle sur ta machine — l’IA ne voit jamais les secrets">Blind encrypted autofill on your server — AI never sees secrets</span></td>
+              <td><span class="v-no" data-fr="Profil navigateur hôte">Host browser profile</span><span class="cell-note" data-fr="Chrome géré sans coffre biométrique aveugle natif">Managed Chrome without a blind biometric login vault</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Écosystème de plugins">Plugin ecosystem</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Connecteurs MCP &amp; Google">✓ MCP &amp; Workspace connectors</span><span class="cell-note" data-fr="Connecteurs OAuth + MCP distants en 1 tap">1-tap OAuth + remote MCP connectors</span></td>
+              <td><span class="v-yes" data-fr="✓ Énorme communauté">✓ Massive community</span><span class="cell-note" data-fr="Centaines de plugins &amp; ponts communautaires">Hundreds of community plugins &amp; bridges</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Où tournent tes données">Where your data lives</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ta machine">✓ Your machine</span></td>
+              <td><span class="v-yes" data-fr="✓ Ta machine">✓ Your machine</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head">
+        <h2 data-fr="Les 3 vraies différences au quotidien">The 3 Differences You Feel Every Day</h2>
+      </div>
+      <div class="pillars-grid">
+        <div class="pillar-card">
+          <h3 data-fr="1 · ACP-first plutôt qu’API au token">1 · ACP-first instead of API-token-first</h3>
+          <p data-fr-html="OpenClaw excelle avec une gateway reliée à des clés API (et propose <code>acpx</code> en option). Ruzu est pensé dès le premier jour autour d’ACP : tu branches directement tes abonnements frontière (AGY, Claude Code, Codex, OpenCode) et changes de moteur sans perdre ta mémoire.">
+            OpenClaw shines as an API-key gateway (with optional <code>acpx</code>). Ruzu is built ACP-first from day one: plug in your existing frontier agent subscriptions (AGY, Claude Code, Codex, OpenCode) and switch anytime without losing memory or connected apps.
+          </p>
+        </div>
+        <div class="pillar-card">
+          <h3 data-fr="2 · Une vraie app mobile, zéro bruit">2 · A calm native app, zero gateway clutter</h3>
+          <p data-fr="Si tu veux piloter ton agent dans Discord, Slack ou Telegram, OpenClaw est imbattable. Si tu préfères une app iOS &amp; Android dédiée aussi calme qu’OpenAI Dots — avec cartes riches, navigateur en direct et approbations en 1 tap — c’est exactement le terrain de Ruzu.">
+            If you want to talk to your agent inside Discord, Slack, or iMessage, OpenClaw is hard to beat. If you want a dedicated iOS &amp; Android app with the calm polish of OpenAI Dots — rich cards, live browser preview, and 1-tap approvals — that is exactly what Ruzu builds.
+          </p>
+        </div>
+        <div class="pillar-card">
+          <h3 data-fr="3 · SafePass contre les prompt injections">3 · SafePass against prompt-injection risk</h3>
+          <p data-fr="Laisser des mots de passe dans un profil navigateur partagé avec un agent expose une surface d’attaque importante. Avec Ruzu SafePass, l’IA ne touche jamais à tes identifiants : tu approuves par Face ID ou empreinte sur ton téléphone, et ta machine se connecte de façon aveugle.">
+            Keeping credentials inside an agent-accessible host browser expands prompt-injection blast radius. With Ruzu SafePass, the AI never touches your passwords: you approve with Face ID or fingerprint on your phone, and your server signs in blindly.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head">
+        <h2 data-fr="Verdict honnête : lequel choisir ?">Honest Verdict: Which One Fits You?</h2>
+      </div>
+      <div class="verdict-grid">
+        <div class="verdict-card">
+          <h3><span class="dot-seal"></span> <span data-fr="Choisis OpenClaw si…">Choose OpenClaw if…</span></h3>
+          <ul>
+            <li data-fr-html="<strong>Tu vis dans WhatsApp, Telegram, Discord ou iMessage</strong> et veux piloter ton agent via des ponts chat."><strong>You live in WhatsApp, Telegram, Discord, or iMessage</strong> and want native multi-channel chat bridges.</li>
+            <li data-fr-html="<strong>Tu aimes bidouiller et customiser ta gateway</strong> grâce à la plus grande communauté open-source (~397k ★)."><strong>You enjoy tweaking and hacking a power-user gateway</strong> backed by the largest open-source plugin ecosystem (~397k ★).</li>
+            <li data-fr-html="<strong>Tu préfères piloter tes clés API directement</strong> sur une architecture modulaire locale."><strong>You prefer managing raw API keys</strong> inside a modular local gateway.</li>
+          </ul>
+        </div>
+        <div class="verdict-card ruzu-pick">
+          <h3><span class="dot-ok"></span> <span data-fr="Choisis Ruzu si…">Choose Ruzu if…</span></h3>
+          <ul>
+            <li data-fr-html="<strong>Tu veux la simplicité mobile d’OpenAI Dots</strong> sur ton propre serveur — sans aucun écran gateway ni CLI sur téléphone."><strong>You want Dots-level consumer mobile polish</strong> on your own server — zero gateway or CLI screens on your phone.</li>
+            <li data-fr-html="<strong>Tu veux brancher tes abonnements IA (ACP-first)</strong> et basculer librement entre Gemini, Claude, Codex et OpenCode."><strong>You want ACP-first subscriptions</strong> so you can switch freely between Gemini, Claude, Codex, and OpenCode.</li>
+            <li data-fr-html="<strong>Tu veux Ruzu SafePass</strong> : connexions web validées par Face ID / empreinte sur ta machine sans jamais exposer tes mots de passe à l’IA."><strong>You want Ruzu SafePass</strong>: biometric sign-in on your own server where the AI never sees a password.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head"><h2 data-fr="Questions fréquentes — Ruzu vs OpenClaw">FAQ — Ruzu vs OpenClaw</h2></div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary data-fr="Ruzu remplace-t-il directement OpenClaw ?">Is Ruzu a direct replacement for OpenClaw?</summary>
+          <p data-fr="Les deux sont des agents auto-hébergés sur ta machine, mais avec des philosophies complémentaires. OpenClaw brille comme gateway power-user et ponts messagerie ; Ruzu apporte une app mobile grand public apaisée, le pilotage ACP-first et la biométrie aveugle Ruzu SafePass.">
+            Both are self-hosted personal AI agents running on your own machine, but they serve different preferences. OpenClaw (~397k GitHub stars) excels as a hackable power-user gateway with deep chat bridges and plugins. Ruzu is designed for people who want that same self-hosted sovereignty wrapped in a calm consumer mobile app, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric login.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary data-fr="Pourquoi Ruzu SafePass est-il plus sûr qu’un profil Chrome partagé ?">Why does Ruzu SafePass matter compared to a shared browser profile?</summary>
+          <p data-fr="Quand des identifiants résident dans le profil navigateur d’un agent, une page malveillante ou une prompt injection présente un risque élevé. Ruzu SafePass garde les secrets hors du contexte IA : chaque connexion passe par ton approbation biométrique sur téléphone.">
+            When an agent shares a logged-in host browser profile or stores credentials alongside its workspace, a malicious web page or prompt injection carries much higher blast radius. Ruzu SafePass keeps credentials out of the agent's context completely: you approve each sign-in biometrically on your phone, and your server executes encrypted autofill without ever exposing passwords to the AI.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary data-fr="Faut-il payer des clés API au token avec Ruzu ?">Does Ruzu require paying per API token like traditional gateway agents?</summary>
+          <p data-fr="Non. Ruzu est ACP-first : tu peux brancher directement tes abonnements frontière (AGY, Claude Code, Codex, OpenCode) tout en gardant ta mémoire et tes outils portables.">
+            No. Ruzu is built ACP-first so you can plug in frontier subscription agents you already use — such as AGY, Claude Code, Codex, or OpenCode — while keeping your single mobile thread, memory, and connected tools portable across engines.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary data-fr="Puis-je connecter mes serveurs MCP à Ruzu ?">Can I still use MCP servers and open standards with Ruzu?</summary>
+          <p data-fr="Oui. Ruzu supporte nativement les connecteurs MCP distants et OAuth, configurables directement depuis l’application mobile.">
+            Yes. Both platforms support open standards including MCP connectors and ACP. You can connect remote MCP services to Ruzu in 1 tap while using Ruzu's native iOS and Android app as your daily calm interface.
+          </p>
+        </details>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head"><h2 data-fr="Autres comparatifs">Explore Other Comparisons</h2></div>
+      <div class="cross-links">
+        <a class="cross-pill" href="/compare/" data-fr="Matrice complète (8 acteurs)">Full Matrix (8 Players)</a>
+        <a class="cross-pill current" href="/compare/openclaw/">Ruzu vs OpenClaw</a>
+        <a class="cross-pill" href="/compare/hermes/">Ruzu vs Hermes Agent</a>
+        <a class="cross-pill" href="/compare/openai-dots/">Ruzu vs OpenAI Dots</a>
+        <a class="cross-pill" href="/compare/meta-muse/">Ruzu vs Meta Muse</a>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <div>
+        <h2 data-fr="Découvre la sérénité d’un gardien IA chez toi">Experience a calm self-hosted AI Keeper</h2>
+        <p data-fr="Teste le Mode Démo en 1 tap sur iOS &amp; Android ou relie ton serveur privé par QR code en 3 minutes.">
+          Explore 1-tap Demo Mode on iOS &amp; Android, or pair your private server by QR code in 3 minutes.
+        </p>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/#beta" data-fr="Rejoindre la bêta →">Join the beta →</a>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <span>© 2027 Ruzu (<code>ruzu.me</code>)</span>
+      <span>
+        <a href="/" data-fr="Accueil">Home</a> ·
+        <a href="/compare/" data-fr="Comparer">Compare</a> ·
+        <a href="/privacy/" data-fr="Politique de confidentialité">Privacy Policy</a> ·
+        <a href="/support/" data-fr="Support">Support</a> ·
+        <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>
+      </span>
+    </footer>
+  </div>
+  <script src="/compare/compare.js"></script>
+</body>
+</html>

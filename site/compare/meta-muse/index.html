@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title data-fr="Ruzu vs Meta Muse (2027) — L’alternative privée auto-hébergée à Meta Muse">Ruzu vs Meta Muse (2027) — The Private Self-Hosted Alternative to Meta Muse</title>
+  <meta name="description" data-fr="Comparatif Ruzu vs Meta Muse (muse.ai) : Ruzu SafePass sur ta propre machine vs Muse Secure VM dans le cloud Meta, et liberté multi-IA via ACP vs modèles Meta uniquement." content="2027 comparison of Ruzu vs Meta Muse (muse.ai): Ruzu SafePass on your own server vs Meta's cloud Muse Secure VM, plus multi-AI freedom via ACP vs Meta-only models." />
+  <link rel="canonical" href="https://ruzu.me/compare/meta-muse/" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Ruzu" />
+  <meta property="og:url" content="https://ruzu.me/compare/meta-muse/" />
+  <meta property="og:title" content="Ruzu vs Meta Muse (2027) — Private Self-Hosted Alternative" />
+  <meta property="og:description" content="Ruzu SafePass on your own server vs Meta's cloud Muse Secure VM &amp; Sentinel — plus your choice of Gemini, Claude, or ChatGPT via ACP." />
+  <meta property="og:image" content="https://ruzu.me/og-social.png" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="900" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Ruzu vs Meta Muse (2027) — Private Alternative to Meta Muse" />
+  <meta name="twitter:description" content="Your own hardware &amp; Ruzu SafePass biometric sign-in vs Meta's cloud Muse Secure VM. Multi-AI via ACP vs Meta-only." />
+  <meta name="twitter:image" content="https://ruzu.me/og-social.png" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/compare/compare.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://ruzu.me/" },
+      { "@type": "ListItem", "position": 2, "name": "Compare", "item": "https://ruzu.me/compare/" },
+      { "@type": "ListItem", "position": 3, "name": "Ruzu vs Meta Muse", "item": "https://ruzu.me/compare/meta-muse/" }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How does Ruzu SafePass compare to Meta Muse's Secure VM and Sentinel?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Meta Muse isolates web actions inside a cloud Muse Secure VM guarded by Meta's Sentinel approvals — which still runs inside Meta's cloud infrastructure. Ruzu runs Sentinel approvals and Ruzu SafePass biometric sign-in directly on your own server, so neither Meta nor any third-party cloud hosts your sessions or sees your passwords."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I choose non-Meta AI models with Ruzu?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Meta Muse is restricted to Meta's own models. Ruzu is ACP-first, allowing you to plug in Gemini/AGY, Claude Code, Codex/ChatGPT, or OpenCode and switch anytime while keeping your memory and connected tools."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Ruzu have native mobile apps like Meta Muse?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Ruzu offers dedicated native apps on both iOS (SwiftUI Liquid Glass) and Android (Jetpack Compose Material 3 Expressive), with a calm single thread, live browser handoff, and instant 1-tap Demo Mode."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Who should pick Meta Muse vs Ruzu?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Pick Meta Muse if you want a free, zero-setup Meta-hosted agent integrated directly with WhatsApp. Pick Ruzu if you refuse to hand your private sessions and logins to a Big Tech cloud and want frontier multi-AI choice on your own machine."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="site-nav">
+      <a class="brand" href="/">
+        <img src="/favicon.svg" width="32" height="32" alt="Ruzu" style="border-radius:7px;" />
+        <span>Ruzu</span>
+      </a>
+      <div class="nav-links">
+        <a href="/compare/" class="active" data-fr="Comparer">Compare</a>
+        <a href="/#beta" data-fr="Rejoindre la bêta">Join the beta</a>
+        <a href="https://github.com/EtienneLescot/ruzu" data-fr="Installer mon espace">Set up your home</a>
+        <a href="/privacy/" data-fr="Confidentialité">Privacy</a>
+        <a href="/support/" data-fr="Support">Support</a>
+        <button class="pill-btn" id="lang-toggle" aria-label="Passer en français">FR</button>
+        <button class="pill-btn theme-btn" id="theme-toggle" aria-label="Toggle theme" title="Matsu / Paper">◐</button>
+      </div>
+    </nav>
+
+    <div class="breadcrumbs" aria-label="Breadcrumb">
+      <a href="/" data-fr="Accueil">Home</a>
+      <span>/</span>
+      <a href="/compare/" data-fr="Comparer">Compare</a>
+      <span>/</span>
+      <span aria-current="page">Ruzu vs Meta Muse</span>
+    </div>
+
+    <header class="cmp-hero">
+      <p class="kicker"><span class="dot-ok"></span> <span data-fr="Alternative privée · Vérifié janv. 2027">Private Alternative · Verified Jan 2027</span></p>
+      <h1 data-fr-html="Ruzu vs Meta Muse <span>— ta propre machine plutôt que le cloud Meta.</span>">Ruzu vs Meta Muse <span>— your own machine instead of Meta's cloud.</span></h1>
+      <p class="cmp-lead" data-fr-html="Meta Muse (<code>muse.ai</code>) propose un agent personnel grand public gratuit sur <em>Muse Secure VM</em> dans le cloud Meta avec validations Sentinel et intégration WhatsApp. Ruzu offre la même simplicité mobile et les approbations en 1 tap — mais sur ton propre matériel, avec Ruzu SafePass et l’IA de ton choix.">
+        Meta Muse (<code>muse.ai</code>) delivers a free consumer personal agent on Meta's cloud <em>Muse Secure VM</em> with Sentinel approvals and WhatsApp reach. Ruzu brings that same calm mobile polish and 1-tap approvals — running on your own hardware, with Ruzu SafePass and your choice of AI via ACP.
+      </p>
+      <div class="meta-strip">
+        <span class="meta-chip">Meta Muse: <a href="https://muse.ai" target="_blank" rel="noopener noreferrer">muse.ai</a> · Meta Cloud VM</span>
+        <span class="meta-chip">Ruzu: ruzu.me · Your Server + Ruzu SafePass</span>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/#beta" data-fr="Essayer Ruzu (Démo 1 tap)">Try Ruzu (1-tap Demo)</a>
+        <a class="btn btn-secondary" href="/compare/" data-fr="← Voir les 8 acteurs">← Compare all 8 players</a>
+      </div>
+    </header>
+
+    <section class="sec">
+      <div class="sec-head"><h2 data-fr="Comparatif point par point">Side-by-Side Breakdown</h2></div>
+      <div class="table-shell">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th data-fr="Critère">Dimension</th>
+              <th class="col-ruzu">Ruzu <span class="th-sub" data-fr="Souverain &amp; Multi-IA">Sovereign &amp; Multi-AI</span></th>
+              <th>Meta Muse <span class="th-sub">muse.ai · Meta</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-fr="Infrastructure d’exécution">Execution infrastructure</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ta propre machine">✓ Your own machine</span><span class="cell-note" data-fr="Zéro cloud tiers pour tes sessions">Zero third-party cloud hosting your sessions</span></td>
+              <td><span class="v-no" data-fr="100 % Cloud Meta">100% Meta Cloud</span><span class="cell-note">Muse Secure VM</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Sécurité des connexions">Login &amp; approval security</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ruzu SafePass + Sentinel local">✓ Local Ruzu SafePass + Sentinel</span><span class="cell-note" data-fr="Face ID / empreinte local ; ni l’IA ni aucun cloud ne voit tes mots de passe">Local Face ID / fingerprint; neither AI nor any cloud sees passwords</span></td>
+              <td><span class="v-part" data-fr="◐ Sentinel dans le cloud Meta">◐ Sentinel on Meta cloud</span><span class="cell-note" data-fr="Garde-fou d’action web, mais sessions chez Meta">Action guardrails, but web sessions live on Meta's cloud</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Choix des modèles IA">AI model freedom</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Libre via ACP">✓ Free via ACP</span><span class="cell-note">Gemini/AGY, Claude Code, Codex, OpenCode</span></td>
+              <td><span class="v-no" data-fr="Meta uniquement">Meta only</span><span class="cell-note" data-fr="Écosystème propriétaire Meta">Proprietary Meta models only</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Apps mobiles &amp; canaux">Mobile apps &amp; channels</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ iOS &amp; Android natifs">✓ Native iOS &amp; Android</span><span class="cell-note" data-fr="+ pont Telegram / Webhook optionnel">+ optional Telegram / Webhook channel</span></td>
+              <td><span class="v-yes" data-fr="✓ iOS, Android &amp; WhatsApp">✓ iOS, Android &amp; WhatsApp</span><span class="cell-note" data-fr="Intégration native à l’écosystème Meta">Deeply integrated with Meta's ecosystem</span></td>
+            </tr>
+            <tr>
+              <td data-fr="Propriété de la mémoire">Memory ownership</td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ 100 % chez toi &amp; exportable">✓ 100% yours &amp; exportable</span></td>
+              <td><span class="v-no" data-fr="Écosystème Meta">Locked to Meta</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head"><h2 data-fr="Verdict honnête : lequel choisir ?">Honest Verdict: Which One Fits You?</h2></div>
+      <div class="verdict-grid">
+        <div class="verdict-card">
+          <h3><span class="dot-seal"></span> <span data-fr="Choisis Meta Muse si…">Choose Meta Muse if…</span></h3>
+          <ul>
+            <li data-fr-html="<strong>Tu veux un agent gratuit, sans rien héberger</strong>, prêt en 30 secondes sur WhatsApp."><strong>You want a free, zero-hosting agent</strong> ready in 30 seconds inside WhatsApp.</li>
+            <li data-fr-html="<strong>Tu acceptes que Meta héberge tes sessions web</strong> et te limite aux modèles Meta."><strong>You are fine with Meta hosting your web sessions</strong> and using Meta-only models.</li>
+          </ul>
+        </div>
+        <div class="verdict-card ruzu-pick">
+          <h3><span class="dot-ok"></span> <span data-fr="Choisis Ruzu si…">Choose Ruzu if…</span></h3>
+          <ul>
+            <li data-fr-html="<strong>Tu refuses de confier tes emails, sessions web et identifiants au cloud Meta</strong> — tout reste sur ta propre machine."><strong>You refuse to hand private emails, web sessions, and logins to Meta's cloud</strong> — everything stays on your own hardware.</li>
+            <li data-fr-html="<strong>Tu veux Ruzu SafePass</strong> : connexions biométriques aveugles chez toi avec révocation en 1 tap."><strong>You want Ruzu SafePass</strong>: blind biometric sign-in on your own server with 1-tap session revocation.</li>
+            <li data-fr-html="<strong>Tu veux choisir librement Gemini, Claude ou ChatGPT</strong> via ACP et garder ta mémoire portable."><strong>You want your choice of Gemini, Claude, or ChatGPT</strong> via ACP with portable memory.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head"><h2 data-fr="Questions fréquentes — Ruzu vs Meta Muse">FAQ — Ruzu vs Meta Muse</h2></div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary data-fr="Comment Ruzu SafePass se compare-t-il à Muse Secure VM et Sentinel ?">How does Ruzu SafePass compare to Meta Muse's Secure VM and Sentinel?</summary>
+          <p data-fr="Meta Muse isole les actions web dans une Muse Secure VM hébergée dans le cloud Meta avec des validations Sentinel. Ruzu exécute les validations Sentinel et la biométrie aveugle Ruzu SafePass directement sur ta propre machine — ni Meta ni aucun cloud tiers ne touche tes sessions ou tes mots de passe.">
+            Meta Muse isolates web actions inside a cloud Muse Secure VM guarded by Meta's Sentinel approvals — which still runs inside Meta's cloud infrastructure. Ruzu runs Sentinel approvals and Ruzu SafePass biometric sign-in directly on your own server, so neither Meta nor any third-party cloud hosts your sessions or sees your passwords.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary data-fr="Puis-je choisir des modèles autres que Meta avec Ruzu ?">Can I choose non-Meta AI models with Ruzu?</summary>
+          <p data-fr="Oui. Meta Muse est limité aux modèles de Meta. Ruzu est ACP-first : tu branches Gemini/AGY, Claude Code, Codex/ChatGPT ou OpenCode et tu changes quand tu veux.">
+            Yes. Meta Muse is restricted to Meta's own models. Ruzu is ACP-first, allowing you to plug in Gemini/AGY, Claude Code, Codex/ChatGPT, or OpenCode and switch anytime while keeping your memory and connected tools.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary data-fr="Ruzu dispose-t-il de vraies apps mobiles iOS et Android ?">Does Ruzu have native mobile apps like Meta Muse?</summary>
+          <p data-fr="Oui : SwiftUI Liquid Glass sur iOS et Jetpack Compose Material 3 Expressive sur Android, avec fil continu apaisant, aperçu navigateur en direct et Mode Démo en 1 tap.">
+            Yes. Ruzu offers dedicated native apps on both iOS (SwiftUI Liquid Glass) and Android (Jetpack Compose Material 3 Expressive), with a calm single thread, live browser handoff, and instant 1-tap Demo Mode.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary data-fr="Pour qui Meta Muse ou Ruzu est-il le plus adapté ?">Who should pick Meta Muse vs Ruzu?</summary>
+          <p data-fr="Meta Muse convient si tu veux un outil gratuit zéro-configuration sur WhatsApp dans le cloud Meta. Ruzu est fait pour toi si tu veux garder le contrôle total de tes données et mots de passe chez toi, avec les meilleurs modèles IA au choix.">
+            Pick Meta Muse if you want a free, zero-setup Meta-hosted agent integrated directly with WhatsApp. Pick Ruzu if you refuse to hand your private sessions and logins to a Big Tech cloud and want frontier multi-AI choice on your own machine.
+          </p>
+        </details>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head"><h2 data-fr="Autres comparatifs">Explore Other Comparisons</h2></div>
+      <div class="cross-links">
+        <a class="cross-pill" href="/compare/" data-fr="Matrice complète (8 acteurs)">Full Matrix (8 Players)</a>
+        <a class="cross-pill" href="/compare/openclaw/">Ruzu vs OpenClaw</a>
+        <a class="cross-pill" href="/compare/hermes/">Ruzu vs Hermes Agent</a>
+        <a class="cross-pill" href="/compare/openai-dots/">Ruzu vs OpenAI Dots</a>
+        <a class="cross-pill current" href="/compare/meta-muse/">Ruzu vs Meta Muse</a>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <div>
+        <h2 data-fr="Tes données et tes mots de passe restent chez toi">Keep your data and passwords in your own home</h2>
+        <p data-fr="Découvre Ruzu et SafePass dès aujourd’hui avec le Mode Démo en 1 tap sur iOS &amp; Android.">
+          Try Ruzu and SafePass today with 1-tap Demo Mode on iOS &amp; Android.
+        </p>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/#beta" data-fr="Rejoindre la bêta →">Join the beta →</a>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <span>© 2027 Ruzu (<code>ruzu.me</code>)</span>
+      <span>
+        <a href="/" data-fr="Accueil">Home</a> ·
+        <a href="/compare/" data-fr="Comparer">Compare</a> ·
+        <a href="/privacy/" data-fr="Politique de confidentialité">Privacy Policy</a> ·
+        <a href="/support/" data-fr="Support">Support</a> ·
+        <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>
+      </span>
+    </footer>
+  </div>
+  <script src="/compare/compare.js"></script>
+</body>
+</html>

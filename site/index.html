@@ -4,12 +4,51 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Ruzu — Ton gardien IA · Your AI Keeper</title>
-  <meta name="description" content="Ruzu — Ton gardien IA / Your AI Keeper. Ta maison numérique privée : branche l'IA de ton choix (Gemini, Claude, ChatGPT…), connecte tes outils, Ruzu veille et agit." />
+  <meta name="description" content="Ruzu — Ton gardien IA / Your AI Keeper. Ta maison numérique privée : branche l'IA de ton choix (Gemini, Claude, ChatGPT…), connecte tes outils avec Ruzu SafePass, sans cloud tiers." />
+  <link rel="canonical" href="https://ruzu.me/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Ruzu" />
+  <meta property="og:url" content="https://ruzu.me/" />
+  <meta property="og:title" content="Ruzu — Your AI Keeper · Your private digital home" />
+  <meta property="og:description" content="Bring Gemini, Claude, or ChatGPT on your own machine. Calm mobile UX, ACP-first frontier agents, and Ruzu SafePass blind biometric login." />
+  <meta property="og:image" content="https://ruzu.me/og-social.png" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="900" />
+  <meta property="og:image:type" content="image/png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Ruzu — Your AI Keeper · Your private digital home" />
+  <meta name="twitter:description" content="Self-hosted personal AI agent with calm mobile UX, ACP-first multi-AI freedom, and Ruzu SafePass biometric sign-in." />
+  <meta name="twitter:image" content="https://ruzu.me/og-social.png" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Ruzu",
+    "alternateName": "Ruzu — Your AI Keeper",
+    "url": "https://ruzu.me/",
+    "image": "https://ruzu.me/og-social.png",
+    "applicationCategory": "ProductivityApplication",
+    "operatingSystem": "iOS, Android, Linux",
+    "description": "Self-hosted personal AI keeper in your own private digital home. Bring Gemini, Claude, or ChatGPT via ACP, with native Android and iOS apps and Ruzu SafePass zero-exposure biometric sign-in.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "featureList": [
+      "Self-hosted on your own VPS or personal server",
+      "ACP-first multi-AI support (AGY, Claude Code, Codex, OpenCode)",
+      "Native iOS SwiftUI Liquid Glass & Android Material 3 Expressive apps",
+      "Ruzu SafePass biometric sign-in on your own machine",
+      "Portable long-term memory and connected tools across AI providers"
+    ]
+  }
+  </script>
   <style>
     /* Paper by day, Matsu by night, one vermilion seal */
     :root {
@@ -27,6 +66,10 @@
       --accent-soft: #fbe9e5;
       --positive: #237a4b;
       --positive-soft: rgba(35, 122, 75, 0.12);
+      --warn: #9a5b13;
+      --warn-soft: rgba(154, 91, 19, 0.11);
+      --ruzu-col-bg: rgba(35, 122, 75, 0.055);
+      --ruzu-col-head: rgba(35, 122, 75, 0.11);
       --line: rgba(27, 26, 24, 0.09);
       --line-strong: rgba(27, 26, 24, 0.16);
       --font-display: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
@@ -49,6 +92,10 @@
         --accent-soft: rgba(242, 110, 82, 0.14);
         --positive: #a8c69c;
         --positive-soft: rgba(168, 198, 156, 0.15);
+        --warn: #e5b776;
+        --warn-soft: rgba(229, 183, 118, 0.14);
+        --ruzu-col-bg: rgba(168, 198, 156, 0.075);
+        --ruzu-col-head: rgba(168, 198, 156, 0.14);
         --line: rgba(236, 240, 228, 0.09);
         --line-strong: rgba(236, 240, 228, 0.16);
       }
@@ -68,6 +115,10 @@
       --accent-soft: rgba(242, 110, 82, 0.14);
       --positive: #a8c69c;
       --positive-soft: rgba(168, 198, 156, 0.15);
+      --warn: #e5b776;
+      --warn-soft: rgba(229, 183, 118, 0.14);
+      --ruzu-col-bg: rgba(168, 198, 156, 0.075);
+      --ruzu-col-head: rgba(168, 198, 156, 0.14);
       --line: rgba(236, 240, 228, 0.09);
       --line-strong: rgba(236, 240, 228, 0.16);
     }
@@ -80,6 +131,7 @@
       color: var(--ink);
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
     }
     a { color: inherit; text-decoration: none; }
     .wrap { max-width: 920px; margin: 0 auto; padding: 24px 20px 72px; }
@@ -124,6 +176,7 @@
       background: var(--surface); color: var(--ink);
       border: 1px solid var(--line-strong); font-size: 0.9rem;
     }
+    .btn-secondary:hover { background: var(--surface-raised); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 24px; }
     .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
     .card-tag {
@@ -135,9 +188,71 @@
     .card p { margin: 0; color: var(--ink-muted); font-size: 0.92rem; }
     .dot-ok { width: 8px; height: 8px; border-radius: 50%; background: var(--positive); display: inline-block; }
 
+    /* Teaser Comparison Section */
+    .cmp-teaser { margin-top: 44px; }
+    .cmp-teaser-head { margin-bottom: 16px; max-width: 720px; }
+    .cmp-teaser-head h2 {
+      font-family: var(--font-display); font-weight: 500; font-size: 1.5rem;
+      letter-spacing: -0.02em; margin: 0 0 6px;
+    }
+    .cmp-teaser-head p { margin: 0; color: var(--ink-muted); font-size: 0.94rem; }
+    .teaser-table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .teaser-table {
+      width: 100%; border-collapse: separate; border-spacing: 0;
+      min-width: 680px; font-size: 0.85rem;
+    }
+    .teaser-table th, .teaser-table td {
+      padding: 13px 12px; border-bottom: 1px solid var(--line);
+      text-align: left; vertical-align: top; line-height: 1.4;
+    }
+    .teaser-table tr:last-child td { border-bottom: none; }
+    .teaser-table thead th {
+      font-family: var(--font-display); font-weight: 700; font-size: 0.87rem;
+      background: var(--shell); border-bottom: 1px solid var(--line-strong);
+      white-space: nowrap;
+    }
+    .teaser-table thead th .th-sub {
+      display: block; font-family: var(--font-sans); font-weight: 500;
+      font-size: 0.72rem; color: var(--ink-faint); margin-top: 2px;
+    }
+    .teaser-table th:first-child, .teaser-table td:first-child {
+      position: sticky; left: 0; z-index: 2; background: var(--surface);
+      font-weight: 600; min-width: 168px; max-width: 210px;
+      box-shadow: 6px 0 12px -6px rgba(0, 0, 0, 0.14);
+    }
+    .teaser-table thead th:first-child { z-index: 3; background: var(--shell); }
+    .teaser-table th.col-ruzu { background: var(--ruzu-col-head); border-top: 3px solid var(--seal); }
+    .teaser-table td.col-ruzu { background: var(--ruzu-col-bg); font-weight: 500; }
+    .t-yes, .t-part, .t-no {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 0.75rem; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+      margin-bottom: 3px; white-space: nowrap;
+    }
+    .t-yes { background: var(--positive-soft); color: var(--positive); }
+    .t-part { background: var(--warn-soft); color: var(--warn); }
+    .t-no { background: var(--surface-raised); color: var(--ink-faint); }
+    .t-note { display: block; font-size: 0.76rem; color: var(--ink-muted); font-weight: 400; }
+    .teaser-actions {
+      margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 12px;
+    }
+    .vs-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .vs-pill {
+      font-size: 0.82rem; font-weight: 500; color: var(--ink-muted);
+      background: var(--surface); border: 1px solid var(--line-strong);
+      padding: 6px 12px; border-radius: 999px;
+    }
+    .vs-pill:hover { color: var(--ink); border-color: var(--positive); }
+
     /* Beta & Waitlist section */
     .beta-box {
-      margin-top: 40px;
+      margin-top: 44px;
       background: var(--surface);
       border: 1px solid var(--line-strong);
       border-radius: 20px;
@@ -197,6 +312,7 @@
         <span>Ruzu</span>
       </a>
       <div class="nav-links">
+        <a href="/compare/" data-i18n="nav_compare">Comparer</a>
         <a href="#beta" data-i18n="nav_beta">Rejoindre la bêta</a>
         <a href="https://github.com/EtienneLescot/ruzu" data-i18n="nav_setup">Installer mon espace</a>
         <a href="/privacy/" data-i18n="nav_privacy">Confidentialité</a>
@@ -236,9 +352,81 @@
         <p data-i18n="c2_body">Gmail, Agenda, Drive, Notion, Slack, GitHub… Ruzu consulte, prépare, crée des synthèses visuelles et t’alerte quand quelque chose compte.</p>
       </div>
       <div class="card">
-        <span class="card-tag"><span class="dot-ok"></span> <span data-i18n="c3_tag">3 · Privé par conception</span></span>
-        <h3 data-i18n="c3_title">Chez toi, sous ton contrôle</h3>
-        <p data-i18n="c3_body">Aucun serveur tiers ne lit tes échanges. Tes mots de passe passent par biométrie chiffrée de bout en bout — l’IA ne les voit jamais.</p>
+        <span class="card-tag"><span class="dot-ok"></span> <span data-i18n="c3_tag">3 · Ruzu SafePass</span></span>
+        <h3 data-i18n="c3_title">Connexion biométrique chez toi</h3>
+        <p data-i18n="c3_body">SafePass — Connexion biométrique chez toi : tu valides au doigt ou au visage, ta machine se connecte. Ni l'IA, ni aucun cloud tiers ne voit tes mots de passe.</p>
+      </div>
+    </section>
+
+    <section class="cmp-teaser" id="compare">
+      <div class="cmp-teaser-head">
+        <h2 data-i18n="cmp_title">Le meilleur des deux mondes</h2>
+        <p data-i18n="cmp_sub">La simplicité mobile d’OpenAI Dots et Meta Muse, la souveraineté d’OpenClaw et Hermes Agent — avec Ruzu SafePass sur ta propre machine.</p>
+      </div>
+      <div class="teaser-table-wrap">
+        <table class="teaser-table">
+          <thead>
+            <tr>
+              <th data-i18n="th_crit">Critère</th>
+              <th class="col-ruzu">Ruzu <span class="th-sub" data-i18n="th_ruzu_sub">Ta machine · ACP-first</span></th>
+              <th>OpenAI Dots <span class="th-sub">chatgpt.com</span></th>
+              <th>Meta Muse <span class="th-sub">muse.ai</span></th>
+              <th>OpenClaw <span class="th-sub">~397k ★ GitHub</span></th>
+              <th>Hermes Agent <span class="th-sub">~279k ★ GitHub</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="r1_k">Où tournent tes sessions</td>
+              <td class="col-ruzu"><span class="t-yes" data-i18n="r1_ruzu">✓ Ta machine</span><span class="t-note" data-i18n="r1_ruzu_n">VPS / serveur perso</span></td>
+              <td><span class="t-no" data-i18n="r1_dots">Cloud OpenAI</span></td>
+              <td><span class="t-no" data-i18n="r1_muse">Cloud Meta</span><span class="t-note">Secure VM</span></td>
+              <td><span class="t-yes" data-i18n="r1_oc">✓ Ta machine</span></td>
+              <td><span class="t-yes" data-i18n="r1_he">✓ Ta machine</span><span class="t-note" data-i18n="r1_he_n">ou Cloud</span></td>
+            </tr>
+            <tr>
+              <td data-i18n="r2_k">Choix libre de l’IA (ACP)</td>
+              <td class="col-ruzu"><span class="t-yes" data-i18n="r2_ruzu">✓ Natif (ACP)</span><span class="t-note">Gemini, Claude, Codex…</span></td>
+              <td><span class="t-no" data-i18n="r2_dots">OpenAI seul</span></td>
+              <td><span class="t-no" data-i18n="r2_muse">Meta seul</span></td>
+              <td><span class="t-part" data-i18n="r2_oc">◐ API / plugins</span></td>
+              <td><span class="t-part" data-i18n="r2_he">◐ API / open-weights</span></td>
+            </tr>
+            <tr>
+              <td data-i18n="r3_k">UX mobile grand public</td>
+              <td class="col-ruzu"><span class="t-yes" data-i18n="r3_ruzu">✓ Natif iOS &amp; Android</span><span class="t-note">Liquid Glass · M3</span></td>
+              <td><span class="t-yes" data-i18n="yes">✓ Oui</span></td>
+              <td><span class="t-yes" data-i18n="yes">✓ Oui</span></td>
+              <td><span class="t-part" data-i18n="r3_oc">◐ Gateway / chat</span></td>
+              <td><span class="t-part" data-i18n="r3_he">◐ Supervision dev</span></td>
+            </tr>
+            <tr>
+              <td data-i18n="r4_k">SafePass · Connexion biométrique aveugle</td>
+              <td class="col-ruzu"><span class="t-yes" data-i18n="r4_ruzu">✓ Ruzu uniquement</span><span class="t-note" data-i18n="r4_ruzu_n">Face ID / empreinte local</span></td>
+              <td><span class="t-no" data-i18n="no_cloud">Non (cloud)</span></td>
+              <td><span class="t-no" data-i18n="no_cloud">Non (cloud)</span></td>
+              <td><span class="t-no" data-i18n="no_host">Non (profil hôte)</span></td>
+              <td><span class="t-no" data-i18n="no_host">Non (profil hôte)</span></td>
+            </tr>
+            <tr>
+              <td data-i18n="r5_k">Mémoire &amp; outils portables</td>
+              <td class="col-ruzu"><span class="t-yes" data-i18n="yes">✓ Oui</span></td>
+              <td><span class="t-no" data-i18n="no">Non</span></td>
+              <td><span class="t-no" data-i18n="no">Non</span></td>
+              <td><span class="t-yes" data-i18n="yes">✓ Oui</span></td>
+              <td><span class="t-yes" data-i18n="yes">✓ Oui</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="teaser-actions">
+        <a class="btn btn-primary" href="/compare/" data-i18n="cmp_cta">Voir le comparatif complet (8 acteurs) →</a>
+        <div class="vs-pills">
+          <a class="vs-pill" href="/compare/openclaw/">Ruzu vs OpenClaw</a>
+          <a class="vs-pill" href="/compare/hermes/">Ruzu vs Hermes Agent</a>
+          <a class="vs-pill" href="/compare/openai-dots/">Ruzu vs OpenAI Dots</a>
+          <a class="vs-pill" href="/compare/meta-muse/">Ruzu vs Meta Muse</a>
+        </div>
       </div>
     </section>
 
@@ -284,8 +472,9 @@
     </section>
 
     <footer>
-      <span>© 2026 Ruzu (<code>ruzu.me</code>)</span>
+      <span>© 2027 Ruzu (<code>ruzu.me</code>)</span>
       <span>
+        <a href="/compare/" data-i18n="nav_compare">Comparer</a> ·
         <a href="/privacy/" data-i18n="foot_privacy">Politique de confidentialité</a> ·
         <a href="/support/" data-i18n="foot_support">Support</a> ·
         <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>
@@ -296,6 +485,7 @@
     const I18N = {
       fr: {
         doc_title: "Ruzu — Ton gardien IA · Ta maison numérique privée",
+        nav_compare: "Comparer",
         nav_beta: "Rejoindre la bêta",
         nav_setup: "Installer mon espace",
         nav_privacy: "Confidentialité",
@@ -312,9 +502,40 @@
         c2_tag: "2 · Veille & action",
         c2_title: "Un seul fil, tes vrais outils",
         c2_body: "Gmail, Agenda, Drive, Notion, Slack, GitHub… Ruzu consulte, prépare, crée des synthèses visuelles et t’alerte quand quelque chose compte.",
-        c3_tag: "3 · Privé par conception",
-        c3_title: "Chez toi, sous ton contrôle",
-        c3_body: "Aucun serveur tiers ne lit tes échanges. Tes mots de passe passent par biométrie chiffrée de bout en bout — l’IA ne les voit jamais.",
+        c3_tag: "3 · Ruzu SafePass",
+        c3_title: "Connexion biométrique chez toi",
+        c3_body: "SafePass — Connexion biométrique chez toi : tu valides au doigt ou au visage, ta machine se connecte. Ni l’IA, ni aucun cloud tiers ne voit tes mots de passe.",
+        cmp_title: "Le meilleur des deux mondes",
+        cmp_sub: "La simplicité mobile d’OpenAI Dots et Meta Muse, la souveraineté d’OpenClaw et Hermes Agent — avec Ruzu SafePass sur ta propre machine.",
+        th_crit: "Critère",
+        th_ruzu_sub: "Ta machine · ACP-first",
+        r1_k: "Où tournent tes sessions",
+        r1_ruzu: "✓ Ta machine",
+        r1_ruzu_n: "VPS / serveur perso",
+        r1_dots: "Cloud OpenAI",
+        r1_muse: "Cloud Meta",
+        r1_oc: "✓ Ta machine",
+        r1_he: "✓ Ta machine",
+        r1_he_n: "ou Cloud",
+        r2_k: "Choix libre de l’IA (ACP)",
+        r2_ruzu: "✓ Natif (ACP)",
+        r2_dots: "OpenAI seul",
+        r2_muse: "Meta seul",
+        r2_oc: "◐ API / plugins",
+        r2_he: "◐ API / open-weights",
+        r3_k: "UX mobile grand public",
+        r3_ruzu: "✓ Natif iOS & Android",
+        r3_oc: "◐ Gateway / chat",
+        r3_he: "◐ Supervision dev",
+        r4_k: "SafePass · Connexion biométrique aveugle",
+        r4_ruzu: "✓ Ruzu uniquement",
+        r4_ruzu_n: "Face ID / empreinte local",
+        r5_k: "Mémoire & outils portables",
+        yes: "✓ Oui",
+        no: "Non",
+        no_cloud: "Non (cloud)",
+        no_host: "Non (profil hôte)",
+        cmp_cta: "Voir le comparatif complet (8 acteurs) →",
         beta_badge: "Bêta ouverte · Android & iOS",
         beta_title: "Essayer Ruzu en avant-première",
         beta_desc: "Inscris ton email pour recevoir l’accès bêta Google Play (Android) ou l’invitation TestFlight (iOS) dès son ouverture. L’application inclut un mode Démo immédiat — aucun serveur requis pour tester.",
@@ -339,6 +560,7 @@
       },
       en: {
         doc_title: "Ruzu — Your AI Keeper · Your private digital home",
+        nav_compare: "Compare",
         nav_beta: "Join the beta",
         nav_setup: "Set up your home",
         nav_privacy: "Privacy",
@@ -355,9 +577,40 @@
         c2_tag: "2 · Watch & act",
         c2_title: "One thread, all your tools",
         c2_body: "Gmail, Calendar, Drive, Notion, Slack, GitHub… Ruzu checks, drafts, shows clear visual summaries, and alerts you when it matters.",
-        c3_tag: "3 · Private by design",
-        c3_title: "Yours, under your control",
-        c3_body: "No central cloud reads your conversations. Passwords use biometric end-to-end encrypted handoff — the AI never sees them.",
+        c3_tag: "3 · Ruzu SafePass",
+        c3_title: "Biometric sign-in on your machine",
+        c3_body: "SafePass — Biometric sign-in on your own machine: approve with Face ID or fingerprint, and your server signs in. Neither the AI nor any third-party cloud ever sees your passwords.",
+        cmp_title: "The best of both worlds",
+        cmp_sub: "The calm mobile UX of OpenAI Dots and Meta Muse, the self-hosted freedom of OpenClaw and Hermes Agent — with Ruzu SafePass on your own machine.",
+        th_crit: "Capability",
+        th_ruzu_sub: "Your machine · ACP-first",
+        r1_k: "Where sessions run",
+        r1_ruzu: "✓ Your machine",
+        r1_ruzu_n: "VPS / home server",
+        r1_dots: "OpenAI cloud",
+        r1_muse: "Meta cloud",
+        r1_oc: "✓ Your machine",
+        r1_he: "✓ Your machine",
+        r1_he_n: "or Cloud",
+        r2_k: "Free AI choice (ACP)",
+        r2_ruzu: "✓ Native (ACP)",
+        r2_dots: "OpenAI only",
+        r2_muse: "Meta only",
+        r2_oc: "◐ API / plugins",
+        r2_he: "◐ API / open-weights",
+        r3_k: "Consumer mobile UX",
+        r3_ruzu: "✓ Native iOS & Android",
+        r3_oc: "◐ Gateway / chat",
+        r3_he: "◐ Dev supervision",
+        r4_k: "SafePass · Blind biometric sign-in",
+        r4_ruzu: "✓ Ruzu only",
+        r4_ruzu_n: "Local Face ID / fingerprint",
+        r5_k: "Portable memory & tools",
+        yes: "✓ Yes",
+        no: "No",
+        no_cloud: "No (cloud)",
+        no_host: "No (host profile)",
+        cmp_cta: "See full comparison (8 players) →",
         beta_badge: "Early Beta · Android & iOS",
         beta_title: "Try Ruzu early",
         beta_desc: "Leave your email to get Google Play beta access (Android) or a TestFlight invite (iOS) as soon as it opens. Includes an instant Demo Mode — zero server setup required to explore.",
@@ -383,9 +636,18 @@
     };
 
     const root = document.documentElement;
+    const savedTheme = localStorage.getItem("ruzu_theme");
+    if (savedTheme === "dark" || savedTheme === "light") {
+      root.setAttribute("data-theme", savedTheme);
+    }
     const state = { platform: "android", provider: "gemini" };
 
     function detectLang() {
+      const q = new URLSearchParams(location.search).get("lang");
+      if (q === "fr" || q === "en") {
+        localStorage.setItem("ruzu_lang", q);
+        return q;
+      }
       const saved = localStorage.getItem("ruzu_lang");
       if (saved === "fr" || saved === "en") return saved;
       return (navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en";
@@ -416,7 +678,9 @@
     document.getElementById("theme-toggle").addEventListener("click", () => {
       const dark = root.getAttribute("data-theme") === "dark" ||
         (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
-      root.setAttribute("data-theme", dark ? "light" : "dark");
+      const next = dark ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      localStorage.setItem("ruzu_theme", next);
     });
 
     document.querySelectorAll(".chips-row").forEach((group) => {
