@@ -11,6 +11,20 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         app.launchArguments = ["--uitesting-reset"]
         app.launch()
 
+        // Wait cleanly for the ~1.35s Cartoon Kawaii Launch Reveal overlay to complete naturally
+        let launchOverlay = app.otherElements["ruzu.launch.overlay"].firstMatch
+        if launchOverlay.exists {
+            let launchDone = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: launchOverlay
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [launchDone], timeout: 5),
+                .completed,
+                "Cartoon kawaii launch reveal should auto-dismiss cleanly without sticking"
+            )
+        }
+
         // (a) Verify clean Onboarding screen with QR + manual + Demo entry points
         let demoButton = waitForElement(in: app, identifier: "ruzu.onboarding.demoButton", timeout: 12)
         XCTAssertTrue(
@@ -28,6 +42,11 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         attachScreenshot(app: app, name: "01_onboarding")
 
         // (b) Tap 'Try the demo' -> verify demo thread loads immediately with zero Stop button
+        let demoHittable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isHittable == true"),
+            object: demoButton
+        )
+        _ = XCTWaiter.wait(for: [demoHittable], timeout: 5)
         demoButton.tap()
 
         let composerInput = waitForTextInput(in: app, identifier: "ruzu.composer.input", timeout: 10)
@@ -82,11 +101,7 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         attachScreenshot(app: app, name: "04_demo_elevenlabs_reply")
 
         // (d) Open Settings -> navigate to Accounts, Connectors & Vault sheet without crashes
-        let settingsButton = app.buttons["ruzu.thread.settingsButton"].firstMatch
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 6), "Settings gear button should be visible")
-        settingsButton.tap()
-
-        let accountsVaultButton = waitForElement(in: app, identifier: "ruzu.settings.accountsVaultButton", timeout: 8)
+        let accountsVaultButton = openSettingsSheet(in: app)
         XCTAssertTrue(
             accountsVaultButton.exists,
             "Settings sheet should open with 'Accounts, Connectors & Vault' entry"
@@ -107,12 +122,16 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         attachScreenshot(app: app, name: "06_accounts_vault_sheet")
         extensionsClose.tap()
 
+        let extensionsDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: extensionsClose
+        )
+        _ = XCTWaiter.wait(for: [extensionsDismissed], timeout: 5)
+
         // (e) Return to Settings -> tap 'Switch server' -> verify clean return to Onboarding
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Thread screen should resume after closing Accounts & Vault")
-        settingsButton.tap()
         XCTAssertTrue(
-            waitForElement(in: app, identifier: "ruzu.settings.accountsVaultButton", timeout: 8).exists,
-            "Settings sheet should reopen cleanly"
+            openSettingsSheet(in: app).exists,
+            "Settings sheet should reopen cleanly after closing Accounts & Vault"
         )
 
         let switchServerButton = app.buttons["ruzu.settings.switchServerButton"].firstMatch
@@ -146,6 +165,30 @@ final class RuzuAppStoreE2ETests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Resilient Settings opener hardened against post-sheet dismissal transitions & QuickPath keyboard overlays.
+    @MainActor
+    private func openSettingsSheet(in app: XCUIApplication) -> XCUIElement {
+        dismissKeyboardOnboardingIfNeeded(in: app, refocus: nil)
+        let settingsButton = app.buttons["ruzu.thread.settingsButton"].firstMatch
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Settings gear button should be visible")
+
+        let hittablePred = NSPredicate(format: "isHittable == true")
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittablePred, object: settingsButton)], timeout: 4)
+        settingsButton.tap()
+
+        let accountsVault = waitForElement(in: app, identifier: "ruzu.settings.accountsVaultButton", timeout: 3.5)
+        if accountsVault.exists {
+            return accountsVault
+        }
+
+        // Retry once if a prior sheet dismissal or QuickPath popover absorbed the first tap
+        dismissKeyboardOnboardingIfNeeded(in: app, refocus: nil)
+        if settingsButton.exists && settingsButton.isHittable {
+            settingsButton.tap()
+        }
+        return waitForElement(in: app, identifier: "ruzu.settings.accountsVaultButton", timeout: 8)
+    }
 
     @MainActor
     private func waitForElement(in app: XCUIApplication, identifier: String, timeout: TimeInterval) -> XCUIElement {
@@ -182,17 +225,17 @@ final class RuzuAppStoreE2ETests: XCTestCase {
     }
 
     @MainActor
-    private func dismissKeyboardOnboardingIfNeeded(in app: XCUIApplication, refocus input: XCUIElement) {
+    private func dismissKeyboardOnboardingIfNeeded(in app: XCUIApplication, refocus input: XCUIElement?) {
         let tutorialButtons = ["Continue", "Continuer", "Not Now", "Plus tard"]
         var dismissed = false
         for label in tutorialButtons {
             let btn = app.buttons[label].firstMatch
-            if btn.waitForExistence(timeout: 0.6) && btn.isHittable {
+            if btn.waitForExistence(timeout: 0.45) && btn.isHittable {
                 btn.tap()
                 dismissed = true
             }
         }
-        if dismissed && input.exists {
+        if dismissed, let input, input.exists {
             input.tap()
         }
     }

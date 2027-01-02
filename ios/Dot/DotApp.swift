@@ -58,8 +58,6 @@ private struct DotRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLaunchReveal = true
-    @State private var launchDissolving = false
-    @State private var contentReady = false
 
     private var isWorkspaceReady: Bool {
         viewModel.config.isConfigured || viewModel.config.isDemoMode
@@ -84,51 +82,18 @@ private struct DotRootView: View {
                         )
                 }
             }
-            .scaleEffect((!contentReady && !reduceMotion) ? 0.975 : 1.0)
-            .opacity((!contentReady && !reduceMotion) ? 0.01 : 1.0)
             .animation(
                 RuzuMotion.resolve(RuzuMotion.spatialDefault, reduceMotion: reduceMotion),
                 value: isWorkspaceReady
             )
 
-            // Non-blocking 520ms cold-start Hanko seal reveal (never blocks taps or deep links)
-            if showLaunchReveal && !reduceMotion {
-                ZStack {
-                    RuzuTheme.bg
-                        .opacity(launchDissolving ? 0.0 : 0.94)
-                        .ignoresSafeArea()
-
-                    RuzuMascot(size: 88, state: .launch, showSealBackground: false)
-                        .scaleEffect(launchDissolving ? 1.08 : 1.0)
-                        .opacity(launchDissolving ? 0.0 : 1.0)
-                        .shadow(color: RuzuTheme.seal.opacity(0.20), radius: 22, x: 0, y: 10)
+            // Non-blocking 1.35s Cartoon Kawaii Launch Reveal (content loads underneath; tap anywhere skips)
+            if showLaunchReveal {
+                RuzuLaunchRevealView(mascotSize: 104, showWordmark: false) {
+                    showLaunchReveal = false
                 }
-                .allowsHitTesting(false)
+                .zIndex(10)
             }
-        }
-        .onAppear {
-            startLaunchChoreography()
-        }
-    }
-
-    @MainActor
-    private func startLaunchChoreography() {
-        if reduceMotion {
-            showLaunchReveal = false
-            contentReady = true
-            return
-        }
-        guard showLaunchReveal, !contentReady else { return }
-        withAnimation(RuzuMotion.spatialDefault) {
-            contentReady = true
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(415))
-            withAnimation(.easeOut(duration: 0.20)) {
-                launchDissolving = true
-            }
-            try? await Task.sleep(for: .milliseconds(210))
-            showLaunchReveal = false
         }
     }
 }

@@ -71,14 +71,21 @@ final class VisualSnapshotTests: XCTestCase {
             window.rootViewController = nil
         }
 
-        // Scene 1 (~2.2s): Cold-Start Hanko Seal Launch Reveal (stamp + blink + bloom)
-        present(LaunchShowcaseScene(), in: window, style: .dark)
-        pumpMainRunLoop(seconds: 2.2)
-
-        // Scene 2 (~3.4s): Onboarding Glass Hero — Paper Light -> Matsu Dark transition
+        // Scene 1 (~2.0s): Full Live Cartoon Kawaii Launch Reveal (0.0s -> 1.35s hop + dissolve into Paper Light Onboarding!)
         let onboardingVm = makeOnboardingViewModel()
+        present(
+            ZStack {
+                OnboardingView(viewModel: onboardingVm)
+                RuzuLaunchRevealView(mascotSize: 108, showWordmark: true) {}
+            },
+            in: window,
+            style: .light
+        )
+        pumpMainRunLoop(seconds: 2.0)
+
+        // Scene 2 (~3.2s): Onboarding Glass Hero — Paper Light -> Matsu Dark transition
         present(OnboardingView(viewModel: onboardingVm), in: window, style: .light)
-        pumpMainRunLoop(seconds: 1.7)
+        pumpMainRunLoop(seconds: 1.5)
         present(OnboardingView(viewModel: onboardingVm), in: window, style: .dark)
         pumpMainRunLoop(seconds: 1.7)
 
@@ -291,25 +298,6 @@ final class VisualSnapshotTests: XCTestCase {
 
 // MARK: - Showcase SwiftUI Views (Test Target Only)
 
-private struct LaunchShowcaseScene: View {
-    var body: some View {
-        ZStack {
-            RuzuAmbientCanvas()
-            VStack(spacing: 18) {
-                RuzuMascot(size: 96, state: .launch, showSealBackground: false)
-                    .shadow(color: RuzuTheme.seal.opacity(0.22), radius: 22, x: 0, y: 10)
-                Text("ruzu")
-                    .font(.title.weight(.semibold))
-                    .tracking(-0.5)
-                    .foregroundStyle(RuzuTheme.textHi)
-                Text("Paper by day · Matsu by night")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(RuzuTheme.textMuted)
-            }
-        }
-    }
-}
-
 private struct MascotAndLoadersGalleryView: View {
     var body: some View {
         VStack(spacing: 0) {
@@ -348,13 +336,13 @@ private struct MascotAndLoadersGalleryView: View {
                 ]
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                     ForEach(states, id: \.0) { label, state in
-                        VStack(spacing: 6) {
+                        VStack(spacing: 5) {
                             RuzuMascot(
-                                size: 34,
+                                size: 38,
                                 state: state,
                                 showSealBackground: false
                             )
-                            .frame(height: 46)
+                            .frame(height: 50)
                             Text(label)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(RuzuTheme.textMuted)

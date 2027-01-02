@@ -467,11 +467,13 @@ class VisualSnapshotTest {
             }
         }
 
-        // ---- 1. Onboarding Light (Launch reveal video + crisp PNG) ----
+        // ---- 1. Full Cartoon Kawaii Launch Reveal (0.00s -> 1.35s) + Onboarding Light ----
         scene = VisualScene.OnboardingLight
         launchRevealKey += 1
         pump(16L)
-        captureVideoFrames(count = 60, stepMs = 42L) // 2.5s: Hanko stamp + welcome wink + gentle breath
+        // 60 frames @ 42ms = 2.52s: captures full 0.00-0.22s squish, 0.22-0.82s high hop + ^ ^ eyes
+        // + open D smile + 4-pt stars, 0.82-1.12s jelly landing + blink, 1.12-1.35s dissolve into Onboarding!
+        captureVideoFrames(count = 60, stepMs = 42L)
         capturePng("android_01_onboarding_light.png")
 
         // ---- 2. Onboarding Dark Pairing (PNG) ----
@@ -480,9 +482,11 @@ class VisualSnapshotTest {
         capturePng("android_02_onboarding_dark.png")
 
         // ---- 3. Mascot 8-State + 4-Tier Loaders Gallery (Split Light/Dark PNG + Animated Matsu Dark clip) ----
+        // Pump to 440ms so BOTH Launch (220..820ms apex) & Happy (120..560ms apex) showcase
+        // kawaii peach cheeks, ^ ^ eyes, open D smile + peach tongue, and popping 4-point stars!
         scene = VisualScene.MascotLoadersGallerySplit
         wavyProgress = 0.64f
-        pump(360L)
+        pump(440L)
         capturePng("android_06_mascot_loaders_gallery.png")
 
         scene = VisualScene.MascotLoadersGalleryDarkAnim
