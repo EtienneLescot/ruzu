@@ -31,8 +31,15 @@ struct RuzuGlassModifier<S: InsettableShape>: ViewModifier {
         } else {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
+                // Render passive Liquid Glass in a non-hit-testing background layer and never attach
+                // `.interactive(true)` inside custom `ButtonStyle` labels (iOS 26's interactive glass
+                // gesture recognizer intercepts taps before `Button` actions fire).
                 content
-                    .glassEffect(.regular.tint(ios26Tint).interactive(interactive), in: shape)
+                    .background {
+                        Color.clear
+                            .glassEffect(.regular.tint(ios26Tint), in: shape)
+                            .allowsHitTesting(false)
+                    }
                     .overlay {
                         if style == .sentinelAccent {
                             shape.strokeBorder(
@@ -42,6 +49,7 @@ struct RuzuGlassModifier<S: InsettableShape>: ViewModifier {
                             .allowsHitTesting(false)
                         }
                     }
+                    .contentShape(shape)
             } else {
                 frostedFallback(content)
             }
@@ -59,6 +67,7 @@ struct RuzuGlassModifier<S: InsettableShape>: ViewModifier {
                 shape.strokeBorder(opaqueBorder, lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .contentShape(shape)
             .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: shadowY)
     }
 
@@ -73,6 +82,7 @@ struct RuzuGlassModifier<S: InsettableShape>: ViewModifier {
                     .strokeBorder(specularRimGradient, lineWidth: rimWidth)
                     .allowsHitTesting(false)
             }
+            .contentShape(shape)
             .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: shadowY)
     }
 

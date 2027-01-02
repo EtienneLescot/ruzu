@@ -290,8 +290,10 @@ struct ThreadView: View {
                                 .foregroundStyle(RuzuTheme.textHi)
                                 .frame(width: 38, height: 38)
                                 .ruzuGlass(.floatingBar, in: Circle(), interactive: true)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(RuzuSpringButtonStyle())
+                        .contentShape(Circle())
                         .accessibilityLabel(tr("Aller en bas", "Scroll to bottom"))
                         .padding(.trailing, 14)
                         .padding(.bottom, 12)
@@ -361,8 +363,10 @@ struct ThreadView: View {
                     .padding(.trailing, 14)
                     .padding(.vertical, 6)
                     .ruzuGlassCapsule(.floatingBar, interactive: true)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(RuzuSpringButtonStyle())
+                .contentShape(Capsule())
                 .accessibilityLabel(tr("Fils de discussion Ruzu", "Ruzu threads"))
                 .accessibilityIdentifier("ruzu.thread.threadsButton")
 
@@ -377,8 +381,10 @@ struct ThreadView: View {
                         .foregroundStyle(RuzuTheme.textHi)
                         .frame(width: 40, height: 40)
                         .ruzuGlass(.floatingBar, in: Circle(), interactive: true)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(RuzuSpringButtonStyle())
+                .contentShape(Circle())
                 .accessibilityLabel(tr("Réglages", "Settings"))
                 .accessibilityIdentifier("ruzu.thread.settingsButton")
             }
@@ -403,8 +409,10 @@ struct ThreadView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .ruzuGlassCard(.subtlePill, cornerRadius: 14, interactive: true)
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(RuzuSpringButtonStyle())
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(.horizontal, 14)
                 .accessibilityIdentifier("ruzu.thread.demoBanner")
             }
