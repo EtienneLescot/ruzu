@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,6 +13,7 @@ import {
   getEngineConfigPaths,
   getEngineCredentialMeta,
   isAcpAuthError,
+  killProcessTree,
   type AcpEngineInfo,
 } from "../src/engines.js";
 
@@ -62,6 +65,30 @@ rl.on("line", (line) => {
       const u = new URL(req.url || "/", "http://127.0.0.1");
       if (u.pathname === "/auth/callback" && u.searchParams.get("code")) {
         const codexHome = process.env.CODEX_HOME;
+        const silentRpcFlag = codexHome ? path.join(codexHome, "simulate-silent-rpc") : "";
+        if (silentRpcFlag && fs.existsSync(silentRpcFlag)) {
+          fs.rmSync(silentRpcFlag, { force: true });
+          // Reproduce real prod bug: write auth.json at +150ms, never answer authenticate RPC,
+          // and leave the HTTP callback response open (would previously stall 10s & fail).
+          setTimeout(() => {
+            if (codexHome) {
+              fs.mkdirSync(codexHome, { recursive: true });
+              fs.writeFileSync(
+                path.join(codexHome, "auth.json"),
+                JSON.stringify({
+                  auth_mode: "chatgpt",
+                  tokens: {
+                    access_token: "chatgpt_fast_file_detect_" + u.searchParams.get("code"),
+                    refresh_token: "chatgpt_refresh_fast",
+                    id_token: "chatgpt_id_fast"
+                  }
+                }),
+                "utf8"
+              );
+            }
+          }, 150);
+          return;
+        }
         if (codexHome) {
           fs.mkdirSync(codexHome, { recursive: true });
           fs.writeFileSync(
@@ -837,5 +864,148 @@ describe("Multi-ACP Engine Authentication, Persistence & Guided OAuth", () => {
       if (healHub) await healHub.close();
       fs.rmSync(healDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
+  });
+
+  it("terminates wrapper + grandchild process tree via killProcessTree so no orphan squats the TCP port", async () => {
+    const treeDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-proctree-"));
+    const grandchildScript = path.join(treeDir, "grandchild-tcp.mjs");
+    const wrapperScript = path.join(treeDir, "wrapper-spawner.mjs");
+
+    fs.writeFileSync(
+      grandchildScript,
+      `
+import net from "node:net";
+const srv = net.createServer();
+srv.listen(0, "127.0.0.1", () => {
+  const addr = srv.address();
+  process.stdout.write("PORT=" + addr.port + "\\n");
+});
+setInterval(() => {}, 60000);
+`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      wrapperScript,
+      `
+import { spawn } from "node:child_process";
+const child = spawn(process.execPath, [${JSON.stringify(grandchildScript)}], {
+  stdio: ["ignore", "inherit", "inherit"],
+});
+child.on("exit", (code) => process.exit(code ?? 0));
+setInterval(() => {}, 60000);
+`,
+      "utf8"
+    );
+
+    const wrapper = spawn(process.execPath, [wrapperScript], {
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
+
+    try {
+      const heldPort = await new Promise<number>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error("Timed out waiting for grandchild port")), 5_000);
+        let buf = "";
+        wrapper.stdout.on("data", (chunk: Buffer) => {
+          buf += chunk.toString("utf8");
+          const m = /PORT=(\d+)/.exec(buf);
+          if (m) {
+            clearTimeout(t);
+            resolve(Number(m[1]));
+          }
+        });
+        wrapper.on("error", (err) => {
+          clearTimeout(t);
+          reject(err);
+        });
+      });
+
+      // Confirm port is actively held by grandchild
+      const canBind = (port: number) =>
+        new Promise<boolean>((resolve) => {
+          const probe = net.createServer();
+          probe.once("error", () => resolve(false));
+          probe.listen(port, "127.0.0.1", () => {
+            probe.close(() => resolve(true));
+          });
+        });
+      expect(await canBind(heldPort)).toBe(false);
+
+      // Kill the process tree and verify the grandchild dies and releases the port immediately
+      killProcessTree(wrapper, 500);
+
+      let freed = false;
+      for (let i = 0; i < 40; i++) {
+        if (await canBind(heldPort)) {
+          freed = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      expect(freed).toBe(true);
+    } finally {
+      killProcessTree(wrapper, 200);
+      fs.rmSync(treeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it("completes Codex OAuth in < 2s as soon as CODEX_HOME/auth.json is written even if authenticate RPC and HTTP callback hang", async () => {
+    await fetch(`${baseUrl}/api/engines/codex/credentials`, { method: "DELETE", headers: AUTH });
+    const cfgPaths = getEngineConfigPaths(enginesDir);
+    fs.mkdirSync(cfgPaths.codexHome, { recursive: true });
+    fs.writeFileSync(path.join(cfgPaths.codexHome, "simulate-silent-rpc"), "1", "utf8");
+
+    const startRes = await fetch(`${baseUrl}/api/engines/codex/auth/start`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ openInBrowser: false }),
+    });
+    expect(startRes.status).toBe(200);
+    const started = (await startRes.json()) as { sessionId: string; authUrl: string };
+    const redirectUri = new URL(started.authUrl).searchParams.get("redirect_uri")!;
+    const callbackPort = Number(new URL(redirectUri).port);
+
+    const t0 = Date.now();
+    const completeRes = await fetch(`${baseUrl}/api/engines/codex/auth/complete`, {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: started.sessionId,
+        callbackUrlOrCode: `${redirectUri}?code=silent_rpc_fast&state=state123`,
+        activate: true,
+      }),
+    });
+    const elapsedMs = Date.now() - t0;
+
+    expect(completeRes.status).toBe(200);
+    expect(elapsedMs).toBeLessThan(2_000);
+    const completed = (await completeRes.json()) as {
+      ok: boolean;
+      active: string;
+      engine: AcpEngineInfo;
+    };
+    expect(completed.ok).toBe(true);
+    expect(completed.active).toBe("codex");
+    expect(completed.engine.hasCredentials).toBe(true);
+    expect(completed.engine.authMethod).toBe("oauth");
+    expect(completed.engine.credentialHint).toBe("ChatGPT ✓");
+
+    // Verify callback port is released after cleanup (no lingering process holding port)
+    let portFreed = false;
+    for (let i = 0; i < 30; i++) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const probe = net.createServer();
+        probe.once("error", () => resolve(false));
+        probe.listen(callbackPort, "127.0.0.1", () => {
+          probe.close(() => resolve(true));
+        });
+      });
+      if (ok) {
+        portFreed = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    expect(portFreed).toBe(true);
   });
 });

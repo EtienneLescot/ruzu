@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1038,6 +1038,173 @@ export async function installAcpEngine(
     return { engineId: cleanId, packageName: spec.packageName, enginesDir };
   } finally {
     locks?.delete(cleanId);
+  }
+}
+
+export function inspectPersistedEngineOAuth(
+  engineId: AcpEngineId,
+  enginesDir: string,
+  homeDir = os.homedir()
+): EngineCredentialState {
+  const cfgPaths = getEngineConfigPaths(enginesDir);
+
+  if (engineId === "codex") {
+    const legacyCodexAuth = path.join(homeDir, ".codex", "auth.json");
+    migrateLegacyFileIfNeeded(legacyCodexAuth, cfgPaths.codexAuthFile);
+    const fromPersistent = inspectCodexAuthFile(cfgPaths.codexAuthFile);
+    if (fromPersistent) return fromPersistent;
+    const fromLegacy = inspectCodexAuthFile(legacyCodexAuth);
+    if (fromLegacy) return fromLegacy;
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  if (engineId === "claude") {
+    const legacyClaudeAuth = path.join(homeDir, ".claude", ".credentials.json");
+    migrateLegacyFileIfNeeded(legacyClaudeAuth, cfgPaths.claudeAuthFile);
+    const fromPersistent = inspectClaudeAuthFile(cfgPaths.claudeAuthFile);
+    if (fromPersistent) return fromPersistent;
+    const fromLegacy = inspectClaudeAuthFile(legacyClaudeAuth);
+    if (fromLegacy) return fromLegacy;
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  if (engineId === "opencode") {
+    const legacyOpencodeAuth = path.join(homeDir, ".local", "share", "opencode", "auth.json");
+    migrateLegacyFileIfNeeded(legacyOpencodeAuth, cfgPaths.opencodeAuthFile);
+    const fromPersistent = inspectOpencodeAuthFile(cfgPaths.opencodeAuthFile);
+    if (fromPersistent) return fromPersistent;
+    const fromLegacy = inspectOpencodeAuthFile(legacyOpencodeAuth);
+    if (fromLegacy) return fromLegacy;
+    return { hasCredentials: false, authMethod: "none", credentialHint: null };
+  }
+
+  if (engineId === "agy") {
+    return inspectAgyPersistedAuth(homeDir);
+  }
+
+  return { hasCredentials: false, authMethod: "none", credentialHint: null };
+}
+
+function fileStatSignature(filePath: string): string {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return "absent";
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return "absent";
+  }
+}
+
+export function getPersistedAuthFileSignature(
+  engineId: AcpEngineId,
+  enginesDir: string,
+  homeDir = os.homedir()
+): string {
+  const cfgPaths = getEngineConfigPaths(enginesDir);
+  if (engineId === "codex") {
+    return `${fileStatSignature(cfgPaths.codexAuthFile)}|${fileStatSignature(path.join(homeDir, ".codex", "auth.json"))}`;
+  }
+  if (engineId === "claude") {
+    return `${fileStatSignature(cfgPaths.claudeAuthFile)}|${fileStatSignature(path.join(homeDir, ".claude", ".credentials.json"))}`;
+  }
+  if (engineId === "opencode") {
+    return `${fileStatSignature(cfgPaths.opencodeAuthFile)}|${fileStatSignature(path.join(homeDir, ".local", "share", "opencode", "auth.json"))}`;
+  }
+  if (engineId === "agy") {
+    const agyDir = path.join(homeDir, ".gemini", "antigravity-cli");
+    return [
+      fileStatSignature(path.join(agyDir, "antigravity-oauth-token-unified")),
+      fileStatSignature(path.join(agyDir, "antigravity-oauth-token-unified-session")),
+      fileStatSignature(path.join(homeDir, ".gemini", "oauth_creds.json")),
+      fileStatSignature(path.join(homeDir, ".gemini", "google_accounts.json")),
+    ].join("|");
+  }
+  return "absent";
+}
+
+/**
+ * Terminates a spawned child AND its entire descendant process group (critical for
+ * npm bin wrappers such as `codex-acp` that spawn a native Rust child binary).
+ * Callers MUST spawn with `detached: process.platform !== "win32"` on POSIX so
+ * `-proc.pid` targets only the child's own process group and never the parent Hub.
+ */
+export function killProcessTree(proc: ChildProcess | null | undefined, sigkillAfterMs = 1_500): void {
+  if (!proc) return;
+  try {
+    proc.stdin?.end();
+  } catch {
+    // Ignore
+  }
+  const pid = proc.pid;
+
+  if (process.platform === "win32") {
+    if (proc.exitCode !== null) return;
+    if (typeof pid === "number" && pid > 0) {
+      try {
+        execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+          shell: false,
+          timeout: 3_000,
+          stdio: "ignore",
+        });
+      } catch {
+        if (proc.exitCode === null && !proc.killed) {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    } else if (!proc.killed) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+    }
+    return;
+  }
+
+  // POSIX: send SIGTERM to the entire process group (-pid), then escalate to SIGKILL after 1.5s
+  if (typeof pid === "number" && pid > 0) {
+    let signaledGroup = false;
+    try {
+      process.kill(-pid, "SIGTERM");
+      signaledGroup = true;
+    } catch {
+      if (proc.exitCode === null && !proc.killed) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    if (signaledGroup || proc.exitCode === null) {
+      const escalate = setTimeout(() => {
+        if (signaledGroup) {
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            // Process group already gone (ESRCH)
+          }
+        }
+        if (proc.exitCode === null) {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // Ignore
+          }
+        }
+      }, sigkillAfterMs);
+      escalate.unref?.();
+    }
+  } else if (proc.exitCode === null && !proc.killed) {
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+      // Ignore
+    }
   }
 }
 

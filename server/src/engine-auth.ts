@@ -10,6 +10,9 @@ import {
   deleteEngineCredential,
   ensureEngineConfigDirs,
   getActiveEngineEnv,
+  getPersistedAuthFileSignature,
+  inspectPersistedEngineOAuth,
+  killProcessTree,
   resolveAcpEngineLaunch,
   type AcpEngineId,
   type AcpEngineInfo,
@@ -47,6 +50,7 @@ export interface BrowserTabEntry {
 export interface EngineAuthManagerOptions {
   workspaceDir: string;
   enginesDir: string;
+  homeDir?: string;
   cdpTarget: string;
   customDetector?: EngineDetectorFn;
   defaultAgyCommand?: string;
@@ -80,6 +84,7 @@ interface AuthSessionRecord {
   callbackPath: string;
   openedInBrowser: boolean;
   activateOnComplete: boolean;
+  baselineAuthSignature: string;
   proc: ChildProcessWithoutNullStreams | null;
   rl: readline.Interface | null;
   shimDir: string | null;
@@ -338,12 +343,8 @@ export class EngineAuthManager {
       // Ignore
     }
     session.rl = null;
-    if (session.proc && !session.proc.killed) {
-      try {
-        session.proc.kill("SIGTERM");
-      } catch {
-        // Ignore
-      }
+    if (session.proc) {
+      killProcessTree(session.proc);
     }
     session.proc = null;
     if (session.shimDir) {
@@ -512,12 +513,19 @@ export class EngineAuthManager {
     childEnv.RUZU_AUTH_URL_FILE = urlFile;
     childEnv.BROWSER = browserBin;
 
+    const baselineAuthSignature = getPersistedAuthFileSignature(
+      engineId,
+      this.opts.enginesDir,
+      this.opts.homeDir
+    );
+
     fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
     const proc = spawn(launch.command, launch.args, {
       cwd: this.opts.workspaceDir,
       stdio: ["pipe", "pipe", "pipe"],
       env: childEnv,
       shell: false,
+      detached: process.platform !== "win32",
     });
 
     const pendingRpcs = new Map<number, PendingRpc>();
@@ -586,13 +594,7 @@ export class EngineAuthManager {
       } catch {
         // Ignore
       }
-      if (!proc.killed) {
-        try {
-          proc.kill("SIGTERM");
-        } catch {
-          // Ignore
-        }
-      }
+      killProcessTree(proc);
       try {
         fs.rmSync(shimDir, { recursive: true, force: true });
       } catch {
@@ -657,6 +659,20 @@ export class EngineAuthManager {
 
     if (!authUrl) {
       cleanupFailure();
+      const combinedErr = `${authState.error?.message || ""}\n${stderrTail}`;
+      if (/address\s+already\s+in\s+use|eaddrinuse/i.test(combinedErr)) {
+        throw new Error(
+          `Le port OAuth local (1455) est déjà occupé par une session précédente pour ${engineId}. Réessaie dans quelques secondes ou utilise une clé API.`
+        );
+      }
+      if (authState.settled && !authState.error) {
+        const currentInfo = this.opts.listEnginesInfo().find((e) => e.id === engineId);
+        if (currentInfo?.hasCredentials) {
+          throw new Error(
+            `${currentInfo.name} est déjà connecté sur ta VM. Actualise les réglages pour l'activer.`
+          );
+        }
+      }
       if (engineId === "claude") {
         throw new Error(
           authState.error?.message ||
@@ -680,6 +696,7 @@ export class EngineAuthManager {
       callbackPath,
       openedInBrowser: false,
       activateOnComplete: true,
+      baselineAuthSignature,
       proc,
       rl,
       shimDir,
@@ -693,7 +710,7 @@ export class EngineAuthManager {
     };
 
     proc.on("exit", (code) => {
-      if (session.status === "pending" && !session.inFlightComplete) {
+      if (session.status === "pending" && !session.inFlightComplete && !session.finalizePromise) {
         if (code === 0 && authState.settled && !authState.error) {
           void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
         } else {
@@ -707,12 +724,12 @@ export class EngineAuthManager {
     // If authenticate resolves asynchronously on its own (e.g. external callback), finalize automatically
     void authRpcPromise.then(
       () => {
-        if (session.status === "pending" && !session.inFlightComplete) {
+        if (session.status === "pending" && !session.inFlightComplete && !session.finalizePromise) {
           void this.finalizeSuccess(session, session.activateOnComplete).catch(() => undefined);
         }
       },
       (err) => {
-        if (session.status === "pending" && !session.inFlightComplete) {
+        if (session.status === "pending" && !session.inFlightComplete && !session.finalizePromise) {
           session.status = "failed";
           session.error = err instanceof Error ? err.message : String(err);
           this.cleanupSessionResources(session);
@@ -743,12 +760,19 @@ export class EngineAuthManager {
         ? [...this.opts.defaultAgyArgs, "login", "--no-browser"]
         : ["login", "--no-browser"];
 
+    const baselineAuthSignature = getPersistedAuthFileSignature(
+      "agy",
+      this.opts.enginesDir,
+      this.opts.homeDir
+    );
+
     fs.mkdirSync(this.opts.workspaceDir, { recursive: true });
     const proc = spawn(launch.command, agyArgs, {
       cwd: this.opts.workspaceDir,
       stdio: ["pipe", "pipe", "pipe"],
       env: childEnv,
       shell: false,
+      detached: process.platform !== "win32",
     });
 
     let capturedFromStream: string | null = null;
@@ -789,13 +813,7 @@ export class EngineAuthManager {
     });
 
     if (!authUrl) {
-      if (!proc.killed) {
-        try {
-          proc.kill("SIGTERM");
-        } catch {
-          // Ignore
-        }
-      }
+      killProcessTree(proc);
       try {
         fs.rmSync(shimDir, { recursive: true, force: true });
       } catch {
@@ -817,6 +835,7 @@ export class EngineAuthManager {
       callbackPath,
       openedInBrowser: false,
       activateOnComplete: true,
+      baselineAuthSignature,
       proc,
       rl: null,
       shimDir,
@@ -912,36 +931,7 @@ export class EngineAuthManager {
           throw new Error("Port de callback OAuth indisponible pour cette session.");
         }
         const { localUrl } = buildSafeLocalCallbackUrl(rawInput, session.callbackPort, session.callbackPath);
-
-        let fetchErr: Error | null = null;
-        const controller = new AbortController();
-        const t = setTimeout(() => controller.abort(), 10_000);
-        try {
-          await this.fetchImpl(localUrl, { method: "GET", redirect: "manual", signal: controller.signal });
-        } catch (err) {
-          fetchErr = err instanceof Error ? err : new Error(String(err));
-        } finally {
-          clearTimeout(t);
-        }
-
-        if (fetchErr) {
-          // On shared-loopback hosts, Chrome may have already delivered the callback directly
-          // to codex-acp (closing the callback port while the async token exchange is still running).
-          // Keep awaiting completionPromise if the child process is still alive!
-          const procAlive = Boolean(session.proc && !session.proc.killed && session.proc.exitCode === null);
-          if (!procAlive) {
-            throw new Error(
-              `Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`
-            );
-          }
-          await this.awaitWithTimeout(
-            session.completionPromise,
-            15_000,
-            `Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`
-          );
-        } else {
-          await this.awaitWithTimeout(session.completionPromise, 15_000, "Timeout lors de la validation OAuth.");
-        }
+        await this.relayAndWaitForAcpOAuth(session, localUrl);
       } else {
         // AGY CLI login: supports either localhost callback URL OR raw authorization code via stdin
         const looksLikeUrl = /^https?:\/\//i.test(rawInput);
@@ -991,6 +981,126 @@ export class EngineAuthManager {
       }
       throw err;
     }
+  }
+
+  private hasFreshPersistedCredentials(session: AuthSessionRecord): boolean {
+    const sig = getPersistedAuthFileSignature(session.engineId, this.opts.enginesDir, this.opts.homeDir);
+    if (sig === "absent" || sig === session.baselineAuthSignature) {
+      return false;
+    }
+    return inspectPersistedEngineOAuth(session.engineId, this.opts.enginesDir, this.opts.homeDir).hasCredentials;
+  }
+
+  /**
+   * Relays the callback to the local ACP server while racing:
+   * 1) `session.completionPromise` (`authenticate` JSON-RPC response), AND
+   * 2) a lightweight 200ms watcher detecting freshly-written valid persisted credentials on disk
+   *    (with a 200ms flush-settle re-verification), so valid `auth.json` written at +1.2s finishes
+   *    immediately even if `codex-acp` stalls its HTTP response or `authenticate` RPC reply.
+   */
+  private async relayAndWaitForAcpOAuth(session: AuthSessionRecord, localUrl: string): Promise<void> {
+    const fetchController = new AbortController();
+    const fetchTimer = setTimeout(() => fetchController.abort(), 5_000);
+    fetchTimer.unref?.();
+
+    let fetchErr: Error | null = null;
+    const fetchPromise = Promise.resolve()
+      .then(() =>
+        this.fetchImpl(localUrl, {
+          method: "GET",
+          redirect: "manual",
+          signal: fetchController.signal,
+        })
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        fetchErr = err instanceof Error ? err : new Error(String(err));
+      })
+      .finally(() => {
+        clearTimeout(fetchTimer);
+      });
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let settleDelayTimer: NodeJS.Timeout | null = null;
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(pollTimer);
+        clearTimeout(overallTimer);
+        clearTimeout(fetchTimer);
+        if (settleDelayTimer) clearTimeout(settleDelayTimer);
+        try {
+          fetchController.abort();
+        } catch {
+          // Ignore
+        }
+        if (err) reject(err);
+        else resolve();
+      };
+
+      const checkFreshFile = () => {
+        if (settled || settleDelayTimer) return;
+        if (!this.hasFreshPersistedCredentials(session)) return;
+        // Brief 200ms settle so atomic/non-atomic disk writes finish flushing complete JSON
+        settleDelayTimer = setTimeout(() => {
+          settleDelayTimer = null;
+          if (settled) return;
+          if (this.hasFreshPersistedCredentials(session)) {
+            finish();
+          }
+        }, 200);
+        settleDelayTimer.unref?.();
+      };
+
+      const pollTimer = setInterval(checkFreshFile, 200);
+      pollTimer.unref?.();
+
+      const overallTimer = setTimeout(() => {
+        if (this.hasFreshPersistedCredentials(session)) {
+          finish();
+          return;
+        }
+        finish(
+          new Error(
+            fetchErr
+              ? `Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`
+              : "Timeout lors de la validation OAuth."
+          )
+        );
+      }, 15_000);
+      overallTimer.unref?.();
+
+      // Path A: `authenticate` JSON-RPC response resolves
+      void session.completionPromise.then(
+        () => finish(),
+        (err) => {
+          if (this.hasFreshPersistedCredentials(session)) {
+            finish();
+            return;
+          }
+          finish(err instanceof Error ? err : new Error(String(err)));
+        }
+      );
+
+      // Fail fast ONLY if fetch failed AND the child process is already dead AND no fresh auth file exists
+      void fetchPromise.then(() => {
+        if (settled) return;
+        checkFreshFile();
+        if (fetchErr) {
+          const procAlive = Boolean(session.proc && !session.proc.killed && session.proc.exitCode === null);
+          if (!procAlive && !this.hasFreshPersistedCredentials(session)) {
+            finish(
+              new Error(`Impossible de transmettre le callback OAuth au moteur local : ${fetchErr.message}`)
+            );
+          }
+        }
+      });
+
+      // Check immediately in case auth.json was already written before completeAuth ran
+      checkFreshFile();
+    });
   }
 
   private async awaitWithTimeout(promise: Promise<void>, timeoutMs: number, timeoutMessage: string): Promise<void> {

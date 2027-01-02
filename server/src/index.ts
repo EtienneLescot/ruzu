@@ -436,6 +436,7 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
   const engineAuth = new EngineAuthManager(db, secretCipher, {
     workspaceDir,
     enginesDir,
+    homeDir: engineHomeDir,
     cdpTarget,
     customDetector: opts.engineDetector,
     defaultAgyCommand: opts.acpCommand,

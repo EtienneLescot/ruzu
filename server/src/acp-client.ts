@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import readline from "node:readline";
 import type { HubDatabase, ImageAttachment, MemoryRecord, ToolEventRecord, UserProfile } from "./db.js";
+import { killProcessTree } from "./engines.js";
 
 export type SteeringCapability = "meta_steering" | "concurrent_prompt" | "none";
 export type TurnPriority = "user" | "background";
@@ -291,8 +292,8 @@ export class AcpClient {
     this.runtimeExtraEnv = extraEnv ? { ...extraEnv } : {};
     const prevProc = this.proc;
     this.resetProcessState("engine switched");
-    if (prevProc && !prevProc.killed) {
-      prevProc.kill("SIGTERM");
+    if (prevProc) {
+      killProcessTree(prevProc);
     }
   }
 
@@ -313,9 +314,7 @@ export class AcpClient {
     this.pendingToolsRefresh = false;
     const prevProc = this.proc;
     this.resetProcessState("mcp tools updated");
-    if (!prevProc.killed) {
-      prevProc.kill("SIGTERM");
-    }
+    killProcessTree(prevProc);
   }
 
   /**
@@ -571,6 +570,7 @@ export class AcpClient {
         cwd: this.opts.workspaceDir,
         stdio: ["pipe", "pipe", "pipe"],
         env: childEnv,
+        detached: process.platform !== "win32",
       });
       this.proc = spawned;
 
@@ -600,7 +600,7 @@ export class AcpClient {
         30_000
       );
       if (this.proc !== spawned || this.closed) {
-        if (!spawned.killed) spawned.kill("SIGTERM");
+        killProcessTree(spawned);
         throw new Error("ACP process superseded during initialize");
       }
       const rootMeta = (initRes?._meta || {}) as Record<string, unknown>;
@@ -695,8 +695,8 @@ export class AcpClient {
     const memKey = tid === "main" ? "memory_snapshot_hash" : `memory_snapshot_hash:${tid}`;
     this.db.deleteMeta(sysKey);
     this.db.deleteMeta(memKey);
-    if (tid === "main" && this.proc && !this.proc.killed) {
-      this.proc.kill("SIGTERM");
+    if (tid === "main" && this.proc) {
+      killProcessTree(this.proc);
     }
   }
 
@@ -1011,9 +1011,7 @@ export class AcpClient {
           this.pendingToolsRefresh = false;
           const prevProc = this.proc;
           this.resetProcessState("mcp tools updated");
-          if (!prevProc.killed) {
-            prevProc.kill("SIGTERM");
-          }
+          killProcessTree(prevProc);
         }
       }
     };
@@ -1039,8 +1037,8 @@ export class AcpClient {
     this.closed = true;
     const prevProc = this.proc;
     this.resetProcessState("client closed");
-    if (prevProc && !prevProc.killed) {
-      prevProc.kill("SIGTERM");
+    if (prevProc) {
+      killProcessTree(prevProc);
     }
   }
 }
