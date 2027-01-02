@@ -204,7 +204,7 @@ struct ThreadView: View {
         if viewModel.messages.isEmpty && !viewModel.isSending && !viewModel.hasLoadedMessages {
             VStack(spacing: 14) {
                 Spacer()
-                RuzuMascot(size: 56, state: .thinking, showSealBackground: false)
+                RuzuMascot(size: 64, state: .thinking, showSealBackground: false)
                 Text(tr("Connexion à ta maison numérique…", "Connecting to your digital home…"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(RuzuTheme.textMuted)
@@ -343,7 +343,7 @@ struct ThreadView: View {
                 } label: {
                     HStack(spacing: 9) {
                         RuzuSealBadge(
-                            size: 28,
+                            size: 42,
                             state: headerMascotState,
                             statusColor: statusColor,
                             isPulsing: isConnectionPulsing
@@ -367,7 +367,7 @@ struct ThreadView: View {
                     }
                     .padding(.leading, 6)
                     .padding(.trailing, 14)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                     .ruzuGlassCapsule(.floatingBar, interactive: true)
                     .contentShape(Capsule())
                 }
@@ -508,7 +508,7 @@ struct ThreadView: View {
                     Spacer(minLength: 24)
 
                     RuzuMascot(
-                        size: 76,
+                        size: 92,
                         state: welcomeMascotState,
                         showSealBackground: false,
                         interactive: true
@@ -941,9 +941,9 @@ struct ThreadView: View {
 
     private var streamingCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 RuzuMascot(
-                    size: 28,
+                    size: 48,
                     state: streamingMascotState,
                     showSealBackground: false
                 )

@@ -109,24 +109,59 @@ html, body {
 .link-muted { color: var(--ink-muted); text-decoration: none; font-size: 0.86rem; }
 .link-muted:hover { color: var(--ink); text-decoration: underline; }
 
+/* Mascot Theme Palette (Option B2: Warm Cream + Vermilion on Matsu Dark, Warm Coral + Forest Green on Paper Light) */
+.ruzu-house-svg {
+  flex-shrink: 0;
+  display: block;
+}
+html[data-theme="paper"] .ruzu-house-svg .ruzu-body {
+  fill: #E25B3E;
+}
+html[data-theme="paper"] .ruzu-house-svg .ruzu-feature {
+  fill: #173B27;
+}
+html[data-theme="paper"] .ruzu-house-svg .ruzu-feature-stroke {
+  stroke: #173B27;
+}
+html[data-theme="paper"] .ruzu-house-svg .ruzu-glint {
+  fill: #F5F2E9;
+}
+html[data-theme="paper"] .ruzu-house-svg .ruzu-cheek {
+  fill: #F4A592;
+  opacity: 0.65;
+}
+
 /* Mascot Animations */
 .ruzu-house-svg.thinking {
   animation: ruzu-bob 0.85s ease-in-out infinite alternate;
   transform-origin: center;
 }
-.ruzu-house-svg.thinking .ruzu-eye {
-  animation: ruzu-blink 2.8s infinite;
+.ruzu-house-svg.browsing {
+  animation: ruzu-bob 1.1s ease-in-out infinite alternate;
+  transform-origin: center;
+}
+.ruzu-house-svg.browsing .ruzu-eyes-scan {
+  animation: ruzu-scan 1.6s ease-in-out infinite alternate;
+}
+.ruzu-house-svg.thinking .ruzu-eye,
+.ruzu-house-svg.idle .ruzu-eye {
+  animation: ruzu-blink 3.2s infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
-.ruzu-house-svg.thinking .ruzu-eye-glint {
-  animation: ruzu-blink 2.8s infinite;
+.ruzu-house-svg.thinking .ruzu-eye-glint,
+.ruzu-house-svg.idle .ruzu-eye-glint {
+  animation: ruzu-blink 3.2s infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
 @keyframes ruzu-bob {
-  from { transform: translateY(1.5px); }
-  to { transform: translateY(-3px); }
+  from { transform: translateY(1.5px) rotate(-2deg); }
+  to { transform: translateY(-3px) rotate(2.5deg); }
+}
+@keyframes ruzu-scan {
+  from { transform: translateX(-22px); }
+  to { transform: translateX(22px); }
 }
 @keyframes ruzu-blink {
   0%, 91%, 100% { transform: scaleY(1); }

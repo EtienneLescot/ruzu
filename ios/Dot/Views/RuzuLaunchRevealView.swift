@@ -39,13 +39,19 @@ struct RuzuLaunchRevealView: View {
                         isDarkMode: isDark,
                         showSealBackground: false,
                         showKawaiiDetails: true,
-                        eyeScaleY: 1.0,
-                        gazeX: 0,
-                        gazeY: 0,
-                        happyArc: 0,
-                        smileCurve: 27,
-                        openMouth: 0,
-                        cheekBloom: 0.25
+                        pose: MascotFacePose(
+                            eyeScaleY: 1.0,
+                            leftEyeSquint: 1.0,
+                            gazeX: 0,
+                            gazeY: 0,
+                            happyArc: 0,
+                            smileCurve: 30,
+                            openMouth: 0,
+                            oMouth: 0,
+                            speakOpen: 0,
+                            browMode: 0,
+                            cheekBloom: 0.25
+                        )
                     )
                     .frame(width: mascotSize, height: mascotSize)
                 }
@@ -116,13 +122,19 @@ struct RuzuLaunchRevealView: View {
                                     isDarkMode: isDark,
                                     showSealBackground: false,
                                     showKawaiiDetails: true,
-                                    eyeScaleY: frame.eyeScaleY,
-                                    gazeX: 0,
-                                    gazeY: 0,
-                                    happyArc: frame.happyBlend,
-                                    smileCurve: frame.smileCurve,
-                                    openMouth: frame.openMouthBlend,
-                                    cheekBloom: frame.cheekBloom
+                                    pose: MascotFacePose(
+                                        eyeScaleY: Double(frame.eyeScaleY),
+                                        leftEyeSquint: 1.0,
+                                        gazeX: 0,
+                                        gazeY: 0,
+                                        happyArc: Double(frame.happyBlend),
+                                        smileCurve: Double(frame.smileCurve),
+                                        openMouth: Double(frame.openMouthBlend),
+                                        oMouth: 0,
+                                        speakOpen: 0,
+                                        browMode: 0,
+                                        cheekBloom: Double(frame.cheekBloom)
+                                    )
                                 )
                                 .frame(width: mascotSize, height: mascotSize)
                                 .scaleEffect(

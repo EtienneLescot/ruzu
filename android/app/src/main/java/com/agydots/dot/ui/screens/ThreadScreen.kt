@@ -335,7 +335,7 @@ fun ThreadScreen(
                             else -> DotError
                         }
                         RuzuSealBadge(
-                            size = 30.dp,
+                            size = 44.dp,
                             state = headerMascotState,
                             statusColor = indicatorColor,
                             isPulsingStatus = state.wsState == WsConnectionState.CONNECTING && !state.config.isDemoMode
@@ -534,7 +534,7 @@ fun ThreadScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             RuzuMascot(
-                                size = 50.dp,
+                                size = 64.dp,
                                 state = RuzuMascotState.Thinking,
                                 showSealBackground = false
                             )
@@ -908,7 +908,7 @@ private fun EmptyStateWelcome(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         RuzuMascot(
-            size = 76.dp,
+            size = 92.dp,
             state = if (isLaunchBeat) RuzuMascotState.Launch else RuzuMascotState.Idle,
             showSealBackground = false,
             interactiveTapWiggle = true
@@ -1111,7 +1111,7 @@ private fun AssistantMessageCard(
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             RuzuMascot(
-                size = 18.dp,
+                size = 30.dp,
                 state = if (isSpeaking) RuzuMascotState.Speaking else RuzuMascotState.Idle,
                 showSealBackground = false
             )
@@ -1602,7 +1602,7 @@ private fun StreamingCard(
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             RuzuMascot(
-                size = 24.dp,
+                size = 48.dp,
                 state = streamingMascotState,
                 showSealBackground = false
             )

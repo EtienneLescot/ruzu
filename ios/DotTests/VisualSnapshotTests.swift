@@ -338,11 +338,11 @@ private struct MascotAndLoadersGalleryView: View {
                     ForEach(states, id: \.0) { label, state in
                         VStack(spacing: 5) {
                             RuzuMascot(
-                                size: 38,
+                                size: 44,
                                 state: state,
                                 showSealBackground: false
                             )
-                            .frame(height: 50)
+                            .frame(height: 54)
                             Text(label)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(RuzuTheme.textMuted)

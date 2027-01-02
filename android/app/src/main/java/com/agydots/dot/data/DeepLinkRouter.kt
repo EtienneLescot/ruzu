@@ -20,7 +20,7 @@ sealed interface RuzuDestination {
     data object Routines : RuzuDestination
     data object Extensions : RuzuDestination
     data class Memory(val tabIndex: Int) : RuzuDestination
-    data class Settings(val focusEngines: Boolean = false) : RuzuDestination
+    data class Settings(val focusEngines: Boolean = false, val isAuthRelayReturn: Boolean = false) : RuzuDestination
     data object Permissions : RuzuDestination
     data object Voice : RuzuDestination
     data class Share(val text: String) : RuzuDestination
@@ -127,10 +127,14 @@ object DeepLinkRouter {
 
             "settings" -> {
                 val focus = query["focus"]?.lowercase()?.trim() == "engines"
-                RuzuDestination.Settings(focusEngines = focus)
+                val relay = query["auth"]?.lowercase()?.trim() == "relay"
+                RuzuDestination.Settings(focusEngines = focus || relay, isAuthRelayReturn = relay)
             }
 
-            "engines" -> RuzuDestination.Settings(focusEngines = true)
+            "engines" -> {
+                val relay = query["auth"]?.lowercase()?.trim() == "relay"
+                RuzuDestination.Settings(focusEngines = true, isAuthRelayReturn = relay)
+            }
 
             "permissions" -> RuzuDestination.Permissions
 

@@ -1,15 +1,21 @@
+import SafariServices
 import SwiftUI
 import UIKit
 
+private struct SafariAuthItem: Identifiable {
+    let id: String
+    let url: URL
+}
+
 /// Zero-friction Guided ACP Engine Sign-In sheet supporting Subscription OAuth
-/// (auto-captured in Ruzu Live Browser or via Safari + callback paste) and encrypted API Key fallback.
+/// (natively on this iPhone via `SFSafariViewController` + strict loopback `LoopbackOAuthRelay`,
+/// or in Ruzu's VM Secure Browser) and encrypted API Key fallback.
 struct EngineAuthSheet: View {
     let engine: AcpEngineInfo
     @Bindable var viewModel: DotViewModel
     var onLaunchLiveBrowser: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(RuzuAppearanceMode.storageKey) private var appearanceModeRaw = RuzuAppearanceMode.system.rawValue
 
@@ -38,6 +44,20 @@ struct EngineAuthSheet: View {
 
     private var browserAvailable: Bool {
         activeSession?.browserAvailable ?? (viewModel.health?.browserReady ?? true)
+    }
+
+    private var safariItemBinding: Binding<SafariAuthItem?> {
+        Binding<SafariAuthItem?>(
+            get: {
+                guard let url = viewModel.safariAuthUrl else { return nil }
+                return SafariAuthItem(id: url.absoluteString, url: url)
+            },
+            set: { next in
+                if next == nil {
+                    viewModel.handlePhoneOAuthSafariDismissed()
+                }
+            }
+        )
     }
 
     var body: some View {
@@ -75,6 +95,7 @@ struct EngineAuthSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("Fermer", "Close")) {
+                        viewModel.stopLoopbackRelay()
                         if !viewModel.isEngineAuthInLiveBrowser {
                             viewModel.cancelEngineOAuth(closeLiveBrowser: false)
                         }
@@ -87,9 +108,22 @@ struct EngineAuthSheet: View {
             .sensoryFeedback(.selection, trigger: selectionTrigger)
             .sensoryFeedback(.success, trigger: successTrigger)
             .sensoryFeedback(.warning, trigger: warningTrigger)
+            .sheet(item: safariItemBinding, onDismiss: {
+                viewModel.handlePhoneOAuthSafariDismissed()
+            }) { item in
+                SafariAuthView(url: item.url) {
+                    viewModel.handlePhoneOAuthSafariDismissed()
+                }
+                .ignoresSafeArea()
+            }
             .onAppear {
                 if !liveEngine.supportsOAuth {
                     showApiKeySection = true
+                }
+            }
+            .onDisappear {
+                if !viewModel.isEngineAuthInLiveBrowser {
+                    viewModel.stopLoopbackRelay()
                 }
             }
             .onChange(of: viewModel.engineAuthSuccessTrigger) { _, _ in
@@ -108,8 +142,8 @@ struct EngineAuthSheet: View {
     private var headerCard: some View {
         HStack(spacing: 14) {
             RuzuMascot(
-                size: 46,
-                state: liveEngine.hasCredentials ? .happy : .idle,
+                size: 58,
+                state: liveEngine.hasCredentials ? .happy : (viewModel.isCompletingEngineAuth ? .thinking : .idle),
                 showSealBackground: false
             )
             VStack(alignment: .leading, spacing: 4) {
@@ -182,9 +216,39 @@ struct EngineAuthSheet: View {
             .font(.caption)
             .foregroundStyle(RuzuTheme.textMuted)
 
+            Button {
+                selectionTrigger += 1
+                Task {
+                    await viewModel.startPhoneOAuth(engineId: liveEngine.id)
+                    if liveEngine.hasCredentials && viewModel.authSheetEngineId == nil {
+                        successTrigger += 1
+                        dismiss()
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if viewModel.isStartingEngineAuth || viewModel.isCompletingEngineAuth {
+                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
+                    } else {
+                        Image(systemName: "safari")
+                            .font(.subheadline.weight(.semibold))
+                        Text(tr("Ouvrir sur cet iPhone", "Open on this iPhone"))
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .foregroundStyle(isStartDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(RuzuTheme.jade)
+            .disabled(isStartDisabled)
+            .accessibilityIdentifier("ruzu.engineAuth.safariButton")
+
             if browserAvailable {
                 Button {
                     selectionTrigger += 1
+                    viewModel.stopLoopbackRelay()
                     Task {
                         let resp = await viewModel.startEngineOAuth(engineId: liveEngine.id, openInBrowser: true)
                         if let resp, resp.ok, resp.openedInBrowser {
@@ -196,59 +260,42 @@ struct EngineAuthSheet: View {
                     }
                 } label: {
                     HStack(spacing: 8) {
-                        if viewModel.isStartingEngineAuth {
-                            RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
-                        } else {
-                            Image(systemName: "sparkles")
-                                .font(.subheadline.weight(.semibold))
-                            Text(tr("Connexion auto dans le navigateur Ruzu", "Auto sign-in in Ruzu Browser"))
-                                .font(.subheadline.weight(.semibold))
-                        }
+                        Image(systemName: "globe")
+                            .font(.subheadline.weight(.medium))
+                        Text(tr("Navigateur sécurisé (VM)", "Secure Browser (VM)"))
+                            .font(.subheadline.weight(.medium))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .foregroundStyle(isStartDisabled ? RuzuTheme.textMuted : RuzuTheme.onInk)
+                    .padding(.vertical, 5)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .tint(RuzuTheme.jade)
                 .disabled(isStartDisabled)
                 .accessibilityIdentifier("ruzu.engineAuth.autoBrowserButton")
             }
 
-            Button {
-                selectionTrigger += 1
-                Task {
-                    let resp = await viewModel.startEngineOAuth(engineId: liveEngine.id, openInBrowser: false)
-                    if let resp, resp.ok {
-                        if resp.status == "completed" {
-                            successTrigger += 1
-                            dismiss()
-                        } else if let raw = resp.authUrl, let url = URL(string: raw) {
-                            openURL(url)
-                        }
-                    }
-                }
-            } label: {
+            if viewModel.isLoopbackRelayActive {
                 HStack(spacing: 8) {
-                    if viewModel.isStartingEngineAuth && !browserAvailable {
-                        RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 4)
-                    } else {
-                        Image(systemName: "safari")
-                            .font(.subheadline.weight(.medium))
-                        Text(tr("Ouvrir dans Safari", "Open in Safari"))
-                            .font(.subheadline.weight(.medium))
-                    }
+                    RuzuInlineDots(tint: RuzuTheme.jade, dotSize: 3.5)
+                    Text(tr(
+                        "Capture automatique active — retour immédiat après connexion.",
+                        "Auto-capture active — you'll return here automatically after sign-in."
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(RuzuTheme.jade)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
             }
-            .buttonStyle(.bordered)
-            .tint(RuzuTheme.jade)
-            .disabled(isStartDisabled)
-            .accessibilityIdentifier("ruzu.engineAuth.safariButton")
 
             if let session = activeSession, !session.openedInBrowser {
-                callbackPastePanel(session: session)
+                DisclosureGroup(
+                    tr("Saisie manuelle du lien de retour", "Paste callback URL manually"),
+                    isExpanded: $viewModel.engineAuthShowManualFallback
+                ) {
+                    callbackPastePanel(session: session)
+                        .padding(.top, 8)
+                }
+                .font(.caption.weight(.medium))
+                .tint(RuzuTheme.textMuted)
             }
         }
         .padding(14)
@@ -260,13 +307,11 @@ struct EngineAuthSheet: View {
         let isConfirmDisabled = trimmed.isEmpty || viewModel.isCompletingEngineAuth || viewModel.isStartingEngineAuth
 
         return VStack(alignment: .leading, spacing: 10) {
-            Divider()
-
             Text(
                 session.instructions
                     ?? tr(
-                        "Connecte-toi dans Safari puis colle l'URL de retour (http://localhost:1455/…) ci-dessous :",
-                        "Sign in via Safari, then paste the callback URL (http://localhost:1455/…) below:"
+                        "Si la redirection automatique ne s'est pas déclenchée, colle l'URL de retour (http://localhost:1455/…) ci-dessous :",
+                        "If auto-capture did not trigger, paste the callback URL (http://localhost:1455/…) below:"
                     )
             )
             .font(.caption)
@@ -275,7 +320,7 @@ struct EngineAuthSheet: View {
             if let raw = session.authUrl, let url = URL(string: raw) {
                 Button {
                     selectionTrigger += 1
-                    openURL(url)
+                    viewModel.safariAuthUrl = url
                 } label: {
                     Label(tr("Rouvrir la page de connexion", "Reopen sign-in page"), systemImage: "arrow.up.right.square")
                         .font(.caption.weight(.medium))
@@ -338,7 +383,6 @@ struct EngineAuthSheet: View {
             .disabled(isConfirmDisabled)
             .accessibilityIdentifier("ruzu.engineAuth.confirmCallbackButton")
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
 
     private func apiKeySection(envKey: String) -> some View {
@@ -444,5 +488,40 @@ struct EngineAuthSheet: View {
         .buttonStyle(.bordered)
         .tint(RuzuTheme.accent)
         .disabled(viewModel.isBusyEngine)
+    }
+}
+
+/// Thin `SFSafariViewController` bridge keeping the app active in foreground so `LoopbackOAuthRelay`
+/// captures `http://localhost:<port>/auth/callback` seamlessly with full Apple/Google/Passkey support.
+private struct SafariAuthView: UIViewControllerRepresentable {
+    let url: URL
+    let onDismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onDismiss: onDismiss)
+    }
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let config = SFSafariViewController.Configuration()
+        config.entersReaderIfAvailable = false
+        config.barCollapsingEnabled = false
+        let controller = SFSafariViewController(url: url, configuration: config)
+        controller.dismissButtonStyle = .cancel
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
+
+    final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+        let onDismiss: () -> Void
+
+        init(onDismiss: @escaping () -> Void) {
+            self.onDismiss = onDismiss
+        }
+
+        func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+            onDismiss()
+        }
     }
 }

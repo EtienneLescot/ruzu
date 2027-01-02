@@ -59,13 +59,16 @@
 
   <!-- Initial Boot Loader -->
   <div id="boot-screen" class="boot-screen" aria-live="polite">
-    <svg class="ruzu-house-svg thinking" viewBox="180 200 640 580" width="52" height="52" aria-hidden="true">
-      <path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
-      <ellipse class="ruzu-eye" cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />
-      <circle class="ruzu-eye-glint" cx="371" cy="458" r="11.5" fill="#F5F2E9" />
-      <ellipse class="ruzu-eye" cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />
-      <circle class="ruzu-eye-glint" cx="613" cy="458" r="11.5" fill="#F5F2E9" />
-      <path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />
+    <svg class="ruzu-house-svg thinking" viewBox="205 220 590 540" width="64" height="64" aria-hidden="true">
+      <path class="ruzu-body" fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />
+      <ellipse class="ruzu-cheek" cx="316" cy="542" rx="46" ry="24" fill="#F29E8E" opacity="0.55" />
+      <ellipse class="ruzu-cheek" cx="684" cy="542" rx="46" ry="24" fill="#F29E8E" opacity="0.55" />
+      <ellipse class="ruzu-eye ruzu-feature" cx="403" cy="462" rx="44" ry="40" fill="#B83A24" />
+      <circle class="ruzu-eye-glint ruzu-glint" cx="394" cy="444" r="13" fill="#F5F2E9" />
+      <ellipse class="ruzu-eye ruzu-feature" cx="645" cy="458" rx="44" ry="48" fill="#B83A24" />
+      <circle class="ruzu-eye-glint ruzu-glint" cx="635" cy="436" r="14" fill="#F5F2E9" />
+      <path class="ruzu-feature-stroke" d="M 604 392 C 626 374 662 374 684 390" fill="none" stroke="#B83A24" stroke-width="18" stroke-linecap="round" />
+      <ellipse class="ruzu-feature-stroke" cx="506" cy="548" rx="22" ry="18" fill="none" stroke="#B83A24" stroke-width="24" />
     </svg>
     <p class="muted">Connexion à ta VM Ruzu…</p>
   </div>
@@ -108,7 +111,7 @@
         </button>
         <button type="button" class="nav-item" data-nav="connectors">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
-          <span>Comptes &amp; MCP</span>
+          <span>Plugins</span>
           <span id="badge-connectors" class="nav-badge hidden">0</span>
         </button>
         <button type="button" class="nav-item" data-nav="files">
@@ -223,19 +226,19 @@
         </div>
       </section>
 
-      <!-- VIEW 2: CONNECTORS & REMOTE MCP -->
-      <section id="view-connectors" class="view view-scroll" aria-label="Connecteurs et MCP">
+      <!-- VIEW 2: PLUGINS (SERVICES & COLLAPSIBLE REMOTE MCP) -->
+      <section id="view-connectors" class="view view-scroll" aria-label="Plugins">
         <div class="page-inner">
           <div class="page-head">
             <div>
-              <h2>Connecteurs natifs &amp; Serveurs MCP distants</h2>
-              <p class="muted">Active tes outils et choisis le niveau d'autonomie Sentinel pour chaque connecteur.</p>
+              <h2>Plugins</h2>
+              <p class="muted">Active tes services connectés et choisis leur niveau d'autonomie Sentinel.</p>
             </div>
             <button type="button" id="btn-refresh-connectors" class="btn btn-secondary btn-sm">Actualiser</button>
           </div>
 
           <div class="section-block">
-            <h3 class="section-title">Connecteurs natifs</h3>
+            <h3 class="section-title">Services connectés</h3>
             <div id="native-connectors-grid" class="cards-grid"></div>
           </div>
 
@@ -319,162 +322,46 @@
             </form>
           </div>
 
-          <div class="section-block">
-            <div class="section-head-row">
-              <div>
-                <h3 class="section-title">Serveurs MCP distants</h3>
-                <p class="muted small">Connecte Notion, GitHub, Linear, Slack, Zapier ou tout serveur MCP Streamable HTTP.</p>
-              </div>
-            </div>
+          <details class="card details-subtle" id="remote-mcp-advanced-details">
+            <summary><strong>Avancé · Serveurs MCP distants</strong> <span id="mcp-advanced-count" class="muted small"></span></summary>
+            <div class="stack-md" style="margin-top:14px">
+              <p class="muted small" style="margin:0">Connecte Notion, GitHub, Linear, Slack, Zapier ou tout serveur MCP Streamable HTTP.</p>
+              <div id="remote-mcp-list" class="cards-grid"></div>
 
-            <div id="remote-mcp-list" class="cards-grid"></div>
-
-            <div class="card mcp-add-card">
-              <div class="card-head">
-                <h3>+ Connecter un serveur MCP distant</h3>
-              </div>
-              <div id="mcp-presets-row" class="chips-row"></div>
-              <p id="mcp-preset-hint" class="muted small hidden"></p>
-              <form id="remote-mcp-form" class="form-grid">
-                <div class="field">
-                  <label for="mcp-name">Nom du serveur</label>
-                  <input id="mcp-name" type="text" required placeholder="ex. Notion, GitHub, Linear…" />
-                </div>
-                <div class="field">
-                  <label for="mcp-url">URL HTTPS du serveur MCP</label>
-                  <input id="mcp-url" type="url" required placeholder="https://mcp.example.com/mcp" />
-                </div>
-                <div class="field">
-                  <label for="mcp-token">Jeton Bearer (optionnel, chiffré sur ta VM)</label>
-                  <input id="mcp-token" type="password" placeholder="ntn_… / ghp_… / lin_api_…" autocomplete="off" />
-                </div>
-                <div class="field">
-                  <label for="mcp-autonomy">Autonomie Sentinel</label>
-                  <select id="mcp-autonomy">
-                    <option value="ask_before_write" selected>Valider avant d'écrire (recommandé)</option>
-                    <option value="readonly">Lecture seule</option>
-                    <option value="autonomous">Autonome</option>
-                  </select>
-                </div>
-                <div class="field field-full row-end">
-                  <button type="submit" id="btn-add-mcp" class="btn btn-primary btn-sm">Découvrir les outils &amp; connecter</button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          <!-- EXTERNAL CHANNELS: TELEGRAM & WEBHOOK / WHATSAPP / SLACK -->
-          <div id="external-channels-section" class="section-block">
-            <div class="section-head-row">
-              <div>
-                <h3 class="section-title">Canaux externes (Telegram, Webhook / WhatsApp)</h3>
-                <p class="muted small">Parle à Ruzu depuis Telegram ou relie un pont Webhook / WhatsApp / Slack signé HMAC-SHA256, avec appairage Zero-Trust.</p>
-              </div>
-            </div>
-
-            <div id="external-channels-list" class="cards-grid"></div>
-
-            <!-- One-time Webhook Signing Secret & Inbound Path Banner -->
-            <div id="webhook-secret-banner" class="card secret-reveal-card hidden" role="status" aria-live="polite">
-              <div class="card-head">
-                <div>
-                  <h3>Pont Webhook créé · Conserve ce secret HMAC</h3>
-                  <p class="muted small">Affiché une seule fois à la création. Utilise-le pour signer l'en-tête <code>X-Ruzu-Signature: sha256=…</code>.</p>
-                </div>
-                <button type="button" id="btn-dismiss-webhook-secret" class="btn-icon" aria-label="Fermer">✕</button>
-              </div>
-              <div class="secret-kv-list">
-                <div class="secret-kv-row">
-                  <span class="secret-kv-label">Endpoint entrant (POST)</span>
-                  <div class="secret-kv-val">
-                    <code id="wh-reveal-inbound"></code>
-                    <button type="button" id="btn-copy-wh-inbound" class="btn btn-secondary btn-sm">Copier</button>
-                  </div>
-                </div>
-                <div class="secret-kv-row">
-                  <span class="secret-kv-label">Secret HMAC-SHA256</span>
-                  <div class="secret-kv-val">
-                    <code id="wh-reveal-secret"></code>
-                    <button type="button" id="btn-copy-wh-secret" class="btn btn-secondary btn-sm">Copier</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="channels-setup-grid">
-              <!-- Telegram Bot Bridge Setup Card -->
-              <div class="card channel-setup-card">
+              <div class="card mcp-add-card">
                 <div class="card-head">
-                  <div>
-                    <h3>Telegram · Pont Zero-Trust</h3>
-                    <p class="muted small">Long-polling sortant (aucun port à ouvrir). Crée ton bot via <code>@BotFather</code> puis appaire ton compte avec le code <code>RUZU-XXXXXX</code>.</p>
-                  </div>
-                  <span class="pill-badge positive">Zero-Trust</span>
+                  <h3>+ Connecter un serveur MCP distant</h3>
                 </div>
-                <form id="telegram-channel-form" class="stack-md" autocomplete="off">
+                <div id="mcp-presets-row" class="chips-row"></div>
+                <p id="mcp-preset-hint" class="muted small hidden"></p>
+                <form id="remote-mcp-form" class="form-grid">
                   <div class="field">
-                    <label for="tg-bot-token">Jeton du bot (@BotFather)</label>
-                    <input id="tg-bot-token" type="password" required placeholder="123456789:AAH…" autocomplete="off" spellcheck="false" />
-                  </div>
-                  <div class="field">
-                    <label for="tg-display-name">Nom d'affichage (optionnel)</label>
-                    <input id="tg-display-name" type="text" maxlength="60" placeholder="ex. Mon Bot Ruzu" />
-                  </div>
-                  <div class="stack-sm">
-                    <label class="checkbox-label">
-                      <input type="checkbox" id="tg-forward-watchers" checked />
-                      <span>Transférer la veille proactive</span>
-                    </label>
-                    <label class="checkbox-label">
-                      <input type="checkbox" id="tg-forward-sentinel" checked />
-                      <span>Validations Sentinel sur Telegram</span>
-                    </label>
-                  </div>
-                  <div class="row-end">
-                    <button type="submit" id="btn-save-telegram" class="btn btn-primary btn-sm">Connecter Telegram</button>
-                  </div>
-                </form>
-              </div>
-
-              <!-- Generic Webhook / WhatsApp / Slack Bridge Setup Card -->
-              <div class="card channel-setup-card">
-                <div class="card-head">
-                  <div>
-                    <h3>Webhook / WhatsApp / Slack</h3>
-                    <p class="muted small">Envoi HTTPS signé HMAC-SHA256 (protection SSRF) + endpoint entrant authentifié pour tes ponts WhatsApp, Slack ou n8n.</p>
-                  </div>
-                  <span class="pill-badge">HMAC-SHA256</span>
-                </div>
-                <form id="webhook-channel-form" class="stack-md" autocomplete="off">
-                  <div class="field">
-                    <label for="wh-display-name">Nom du pont</label>
-                    <input id="wh-display-name" type="text" required maxlength="60" placeholder="ex. Pont WhatsApp, Slack perso…" />
+                    <label for="mcp-name">Nom du serveur</label>
+                    <input id="mcp-name" type="text" required placeholder="ex. Notion, GitHub, Linear…" />
                   </div>
                   <div class="field">
-                    <label for="wh-url">URL HTTPS du webhook sortant</label>
-                    <input id="wh-url" type="url" required placeholder="https://hooks.example.com/ruzu" />
+                    <label for="mcp-url">URL HTTPS du serveur MCP</label>
+                    <input id="mcp-url" type="url" required placeholder="https://mcp.example.com/mcp" />
                   </div>
                   <div class="field">
-                    <label for="wh-secret">Secret HMAC personnalisé (optionnel, généré auto sinon)</label>
-                    <input id="wh-secret" type="password" placeholder="Laisse vide pour génération sécurisée" autocomplete="off" spellcheck="false" />
+                    <label for="mcp-token">Jeton Bearer (optionnel, chiffré sur ta VM)</label>
+                    <input id="mcp-token" type="password" placeholder="ntn_… / ghp_… / lin_api_…" autocomplete="off" />
                   </div>
-                  <div class="stack-sm">
-                    <label class="checkbox-label">
-                      <input type="checkbox" id="wh-forward-watchers" checked />
-                      <span>Transférer la veille proactive</span>
-                    </label>
-                    <label class="checkbox-label">
-                      <input type="checkbox" id="wh-forward-sentinel" checked />
-                      <span>Transférer les validations Sentinel</span>
-                    </label>
+                  <div class="field">
+                    <label for="mcp-autonomy">Autonomie Sentinel</label>
+                    <select id="mcp-autonomy">
+                      <option value="ask_before_write" selected>Valider avant d'écrire (recommandé)</option>
+                      <option value="readonly">Lecture seule</option>
+                      <option value="autonomous">Autonome</option>
+                    </select>
                   </div>
-                  <div class="row-end">
-                    <button type="submit" id="btn-save-webhook" class="btn btn-primary btn-sm">Créer le pont Webhook</button>
+                  <div class="field field-full row-end">
+                    <button type="submit" id="btn-add-mcp" class="btn btn-primary btn-sm">Découvrir les outils &amp; connecter</button>
                   </div>
                 </form>
               </div>
             </div>
-          </div>
+          </details>
         </div>
       </section>
 
@@ -835,25 +722,28 @@
           <div class="page-head">
             <div>
               <h2>Réglages</h2>
-              <p class="muted">Ton IA, autorisations et serveur privé.</p>
+              <p class="muted">Mon IA, préférences de l'app et serveur privé.</p>
             </div>
             <button type="button" id="btn-refresh-settings" class="btn btn-secondary btn-sm">Actualiser</button>
           </div>
 
           <div class="segmented settings-tabs" id="settings-tabs" role="tablist" aria-label="Onglets Réglages">
             <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-stab="ai">Mon IA</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-stab="permissions">Autorisations</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-stab="app">App</button>
             <button type="button" class="seg-btn" role="tab" aria-selected="false" data-stab="server">Serveur</button>
           </div>
 
-          <!-- TAB 0: MON IA -->
+          <!-- TAB 0: MON IA (100% dédié aux moteurs IA) -->
           <div id="settings-panel-ai" class="settings-panel" role="tabpanel">
             <div class="section-block">
               <h3 class="section-title">Ton IA</h3>
               <p class="muted small">Choisis ton moteur IA et connecte ton compte ou ta clé API en un geste.</p>
               <div id="engines-grid" class="cards-grid"></div>
             </div>
+          </div>
 
+          <!-- TAB 1: APP (Apparence + Voix + Autorisations) -->
+          <div id="settings-panel-app" class="settings-panel hidden" role="tabpanel">
             <div class="section-block">
               <h3 class="section-title">Apparence &amp; Voix</h3>
               <div class="card stack-md">
@@ -880,10 +770,7 @@
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- TAB 1: AUTORISATIONS -->
-          <div id="settings-panel-permissions" class="settings-panel hidden" role="tabpanel">
             <div id="permissions-section" class="section-block">
               <h3 class="section-title">Notifications &amp; Autorisations</h3>
               <div class="card stack-md" id="permissions-card">
@@ -975,7 +862,7 @@
               </div>
             </div>
 
-            <p class="settings-version-footer">Ruzu v1.8.4 (23)</p>
+            <p class="settings-version-footer">Ruzu v1.8.5 (24)</p>
           </div>
         </div>
       </section>

@@ -533,7 +533,10 @@ data class EngineAuthSessionUi(
     val browserAvailable: Boolean = true,
     val instructions: String? = null,
     val status: String = "idle",
-    val error: String? = null
+    val error: String? = null,
+    val loopbackRelayActive: Boolean = false,
+    val loopbackRelayPort: Int? = null,
+    val loopbackRelayError: String? = null
 )
 
 @OptIn(ExperimentalSerializationApi::class)

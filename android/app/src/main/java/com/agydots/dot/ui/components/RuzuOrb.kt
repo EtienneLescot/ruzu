@@ -76,12 +76,12 @@ enum class RuzuMascotState {
 }
 
 /**
- * Official vectorized Ruzu mascot with Option B2 free-standing palette, cartoon kawaii
- * expressions (peach-rose cheek blushes, double twinkling eye catchlights, joyful `^ ^` eyes,
- * open `D` happy smile with peach tongue, 4-point kawaii stars & top joy ticks), organic
- * randomized blinks/glances, optional playful tap-wiggle, draw-phase deferred animations
- * (zero per-frame recompositions), lightweight static micro-idle avatars (`size <= 20.dp && Idle`),
- * and strict [LocalRuzuReduceMotion] accessibility fallback.
+ * Official vectorized Ruzu mascot with Option B2 free-standing palette, bold cartoon kawaii
+ * proportions (`rigScale = minDim / 560f`, generous eyes/brows/mouth/cheeks), 8 immediately
+ * recognizable facial expressions (`Idle`, `Launch`, `Thinking`, `Browsing`, `Listening`,
+ * `Speaking`, `Shield`, `Happy`), draw-phase deferred animations (zero per-frame recompositions),
+ * lightweight static micro-idle avatars (`size <= 20.dp && Idle`), and strict
+ * [LocalRuzuReduceMotion] accessibility fallback.
  */
 @Composable
 fun RuzuMascot(
@@ -101,16 +101,16 @@ fun RuzuMascot(
     val faceColor = if (useDarkOrSealPolarity) RuzuSeal else MascotForestLight
     val catchlightColor = if (useDarkOrSealPolarity) MascotPaper else Color.White
     val blushColor = if (palette.isDark) MascotBlushDark else MascotBlushLight
-    val blushBaseAlpha = if (palette.isDark) 0.26f else 0.42f
-    val blushPeakAlpha = if (palette.isDark) 0.64f else 0.72f
+    val blushBaseAlpha = if (palette.isDark) 0.30f else 0.46f
+    val blushPeakAlpha = if (palette.isDark) 0.68f else 0.76f
     val positiveColor = palette.positive
     val accentColor = palette.accent
 
     val showAccessories = size > 22.dp
-    val showKawaiiDetails = size >= 36.dp
-    val showOrbitDots = size >= 32.dp && !reduceMotion
+    val showKawaiiDetails = size >= 28.dp
+    val showOrbitDots = size >= 28.dp && !reduceMotion
 
-    // Micro historical message avatars stay battery-friendly & static while Idle,
+    // Micro historical avatars stay battery-friendly & static while Idle,
     // waking immediately when state transitions (e.g., to Speaking).
     val isMicroStaticIdle = size <= 20.dp && state == RuzuMascotState.Idle && !interactiveTapWiggle
     val freezeAnimations = reduceMotion || isMicroStaticIdle
@@ -122,7 +122,11 @@ fun RuzuMascot(
     val gazeY = remember { Animatable(0f) }
     val happyArc = remember { Animatable(0f) }
     val openMouth = remember { Animatable(0f) }
-    val smileDepth = remember { Animatable(25f) }
+    val mouthOMode = remember { Animatable(0f) }
+    val speakingMouth = remember { Animatable(0f) }
+    val thinkBrow = remember { Animatable(0f) }
+    val shieldBrow = remember { Animatable(0f) }
+    val smileDepth = remember { Animatable(28f) }
     val stateOffsetY = remember { Animatable(0f) }
     val stateTilt = remember { Animatable(0f) }
     val stateScaleX = remember { Animatable(1f) }
@@ -167,91 +171,150 @@ fun RuzuMascot(
         wiggleTilt.animateTo(0f, RuzuMotion.playfulBounce(reduceMotion = false))
     }
 
-    // State-driven organic choreography
+    // State-driven organic choreography across all 8 distinct expressions
     LaunchedEffect(state, freezeAnimations) {
         bloomProgress.snapTo(0f)
         sparkleProgress.snapTo(0f)
-        leftEyeWink.snapTo(1f)
         sealScale.snapTo(1f)
 
         if (freezeAnimations) {
             stateOffsetY.snapTo(0f)
-            stateTilt.snapTo(0f)
             stateScaleX.snapTo(1f)
             stateScaleY.snapTo(1f)
             when (state) {
                 RuzuMascotState.Idle, RuzuMascotState.Launch -> {
                     eyeScaleY.snapTo(1f)
+                    leftEyeWink.snapTo(1f)
                     gazeX.snapTo(0f)
                     gazeY.snapTo(0f)
                     happyArc.snapTo(0f)
                     openMouth.snapTo(0f)
-                    smileDepth.snapTo(25f)
+                    mouthOMode.snapTo(0f)
+                    speakingMouth.snapTo(0f)
+                    thinkBrow.snapTo(0f)
+                    shieldBrow.snapTo(0f)
+                    stateTilt.snapTo(0f)
+                    smileDepth.snapTo(28f)
                 }
                 RuzuMascotState.Thinking -> {
                     eyeScaleY.snapTo(1f)
-                    gazeX.snapTo(16f)
-                    gazeY.snapTo(-12f)
+                    leftEyeWink.snapTo(0.82f)
+                    gazeX.snapTo(36f)
+                    gazeY.snapTo(-26f)
                     happyArc.snapTo(0f)
                     openMouth.snapTo(0f)
-                    smileDepth.snapTo(10f)
+                    mouthOMode.snapTo(1f)
+                    speakingMouth.snapTo(0f)
+                    thinkBrow.snapTo(1f)
+                    shieldBrow.snapTo(0f)
+                    stateTilt.snapTo(3.5f)
+                    smileDepth.snapTo(8f)
                 }
                 RuzuMascotState.Browsing -> {
-                    eyeScaleY.snapTo(1f)
-                    gazeX.snapTo(-18f)
+                    eyeScaleY.snapTo(1.08f)
+                    leftEyeWink.snapTo(1f)
+                    gazeX.snapTo(-36f)
                     gazeY.snapTo(-4f)
                     happyArc.snapTo(0f)
                     openMouth.snapTo(0f)
-                    smileDepth.snapTo(18f)
+                    mouthOMode.snapTo(0.85f)
+                    speakingMouth.snapTo(0f)
+                    thinkBrow.snapTo(0f)
+                    shieldBrow.snapTo(0f)
+                    stateTilt.snapTo(-3f)
+                    smileDepth.snapTo(14f)
                 }
                 RuzuMascotState.Listening -> {
-                    eyeScaleY.snapTo(1.06f)
+                    eyeScaleY.snapTo(1.16f)
+                    leftEyeWink.snapTo(1f)
                     gazeX.snapTo(0f)
-                    gazeY.snapTo(-4f)
+                    gazeY.snapTo(-6f)
                     happyArc.snapTo(0f)
-                    openMouth.snapTo(0f)
-                    smileDepth.snapTo(22f)
+                    openMouth.snapTo(0.45f)
+                    mouthOMode.snapTo(0f)
+                    speakingMouth.snapTo(0f)
+                    thinkBrow.snapTo(0f)
+                    shieldBrow.snapTo(0f)
+                    stateTilt.snapTo(-5.5f)
+                    smileDepth.snapTo(36f)
                 }
                 RuzuMascotState.Speaking -> {
-                    eyeScaleY.snapTo(0.95f)
+                    eyeScaleY.snapTo(0.96f)
+                    leftEyeWink.snapTo(1f)
                     gazeX.snapTo(0f)
                     gazeY.snapTo(0f)
                     happyArc.snapTo(0f)
                     openMouth.snapTo(0f)
+                    mouthOMode.snapTo(0f)
+                    speakingMouth.snapTo(0.78f)
+                    thinkBrow.snapTo(0f)
+                    shieldBrow.snapTo(0f)
+                    stateTilt.snapTo(0f)
                     smileDepth.snapTo(30f)
                 }
                 RuzuMascotState.Shield -> {
-                    eyeScaleY.snapTo(1f)
+                    eyeScaleY.snapTo(0.96f)
+                    leftEyeWink.snapTo(1f)
                     gazeX.snapTo(0f)
                     gazeY.snapTo(0f)
                     happyArc.snapTo(0f)
                     openMouth.snapTo(0f)
-                    smileDepth.snapTo(14f)
+                    mouthOMode.snapTo(0f)
+                    speakingMouth.snapTo(0f)
+                    thinkBrow.snapTo(0f)
+                    shieldBrow.snapTo(1f)
+                    stateTilt.snapTo(0f)
+                    smileDepth.snapTo(4f)
                 }
                 RuzuMascotState.Happy -> {
                     eyeScaleY.snapTo(1f)
+                    leftEyeWink.snapTo(1f)
                     gazeX.snapTo(0f)
                     gazeY.snapTo(0f)
                     happyArc.snapTo(1f)
                     openMouth.snapTo(1f)
-                    smileDepth.snapTo(40f)
+                    mouthOMode.snapTo(0f)
+                    speakingMouth.snapTo(0f)
+                    thinkBrow.snapTo(0f)
+                    shieldBrow.snapTo(0f)
+                    stateTilt.snapTo(0f)
+                    smileDepth.snapTo(42f)
                     delay(600)
                     launch { openMouth.animateTo(0f, tween(180)) }
                     happyArc.animateTo(0f, tween(180))
-                    smileDepth.animateTo(25f, tween(180))
+                    smileDepth.animateTo(28f, tween(180))
                 }
             }
             return@LaunchedEffect
         }
 
-        // Explicitly reset all channels that the target state does not overwrite so interrupted
-        // hops, tilts, scales, mouth states, or gaze offsets never leak across state transitions.
+        // Explicitly reset all un-driven channels on state transitions so nothing leaks across states.
         if (state != RuzuMascotState.Happy && state != RuzuMascotState.Launch) {
             launch { happyArc.animateTo(0f, RuzuMotion.effectsFast()) }
-            launch { openMouth.animateTo(0f, RuzuMotion.effectsFast()) }
             launch { stateOffsetY.animateTo(0f, RuzuMotion.spatialDefault()) }
             launch { stateScaleX.animateTo(1f, RuzuMotion.spatialDefault()) }
             launch { stateScaleY.animateTo(1f, RuzuMotion.spatialDefault()) }
+        }
+        if (state != RuzuMascotState.Happy &&
+            state != RuzuMascotState.Launch &&
+            state != RuzuMascotState.Listening
+        ) {
+            launch { openMouth.animateTo(0f, RuzuMotion.effectsFast()) }
+        }
+        if (state != RuzuMascotState.Thinking && state != RuzuMascotState.Browsing) {
+            launch { mouthOMode.animateTo(0f, RuzuMotion.effectsFast()) }
+            launch { gazeX.animateTo(0f, RuzuMotion.spatialDefault()) }
+            launch { gazeY.animateTo(0f, RuzuMotion.spatialDefault()) }
+        }
+        if (state != RuzuMascotState.Thinking) {
+            launch { leftEyeWink.animateTo(1f, RuzuMotion.effectsFast()) }
+            launch { thinkBrow.animateTo(0f, RuzuMotion.effectsFast()) }
+        }
+        if (state != RuzuMascotState.Shield) {
+            launch { shieldBrow.animateTo(0f, RuzuMotion.effectsFast()) }
+        }
+        if (state != RuzuMascotState.Speaking) {
+            launch { speakingMouth.animateTo(0f, RuzuMotion.effectsFast()) }
         }
         if (state != RuzuMascotState.Browsing &&
             state != RuzuMascotState.Listening &&
@@ -260,17 +323,17 @@ fun RuzuMascot(
         ) {
             launch { stateTilt.animateTo(0f, RuzuMotion.spatialDefault()) }
         }
-        if (state != RuzuMascotState.Listening && state != RuzuMascotState.Speaking) {
+        if (state != RuzuMascotState.Listening &&
+            state != RuzuMascotState.Browsing &&
+            state != RuzuMascotState.Speaking &&
+            state != RuzuMascotState.Shield
+        ) {
             launch { eyeScaleY.animateTo(1f, RuzuMotion.effectsFast()) }
-        }
-        if (state != RuzuMascotState.Thinking && state != RuzuMascotState.Browsing) {
-            launch { gazeX.animateTo(0f, RuzuMotion.spatialDefault()) }
-            launch { gazeY.animateTo(0f, RuzuMotion.spatialDefault()) }
         }
 
         when (state) {
             RuzuMascotState.Idle -> {
-                launch { smileDepth.animateTo(25f, RuzuMotion.effectsDefault()) }
+                launch { smileDepth.animateTo(28f, RuzuMotion.effectsDefault()) }
 
                 // Randomized organic blink
                 launch {
@@ -289,7 +352,7 @@ fun RuzuMascot(
                 launch {
                     while (isActive) {
                         delay(Random.nextLong(8000L, 14000L))
-                        val tx = if (Random.nextBoolean()) 12f else -12f
+                        val tx = if (Random.nextBoolean()) 14f else -14f
                         val ty = Random.nextInt(-5, 4).toFloat()
                         launch { gazeX.animateTo(tx, RuzuMotion.spatialDefault()) }
                         gazeY.animateTo(ty, RuzuMotion.spatialDefault())
@@ -307,7 +370,7 @@ fun RuzuMascot(
                 // 0.82-1.12s springy jelly wobble landing + happy blink!
                 happyArc.snapTo(0f)
                 openMouth.snapTo(0f)
-                smileDepth.snapTo(26f)
+                smileDepth.snapTo(28f)
                 stateOffsetY.snapTo(0f)
                 stateTilt.snapTo(0f)
                 stateScaleX.snapTo(1f)
@@ -334,7 +397,6 @@ fun RuzuMascot(
                     stateOffsetY.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
                 }
                 launch {
-                    // Launch stretch -> apex plump -> fall stretch
                     stateScaleX.animateTo(0.93f, tween(130, easing = FastOutSlowInEasing))
                     stateScaleX.animateTo(1.03f, tween(220, easing = FastOutSlowInEasing))
                     stateScaleX.animateTo(0.94f, tween(230, easing = FastOutSlowInEasing))
@@ -345,7 +407,6 @@ fun RuzuMascot(
                     stateScaleY.animateTo(1.07f, tween(230, easing = FastOutSlowInEasing))
                 }
                 launch {
-                    // Playful +/-9deg mid-air tilt wiggle
                     stateTilt.animateTo(9f, tween(180, easing = FastOutSlowInEasing))
                     stateTilt.animateTo(-9f, tween(200, easing = FastOutSlowInEasing))
                     stateTilt.animateTo(3.5f, tween(180, easing = FastOutSlowInEasing))
@@ -356,7 +417,7 @@ fun RuzuMascot(
 
                 // Phase 3 (820..1120ms): springy jelly wobble landing + glossy eyes + quick happy blink
                 launch { happyArc.animateTo(0f, tween(90)) }
-                launch { smileDepth.animateTo(27f, tween(140)) }
+                launch { smileDepth.animateTo(28f, tween(140)) }
                 launch { stateTilt.animateTo(0f, RuzuMotion.playfulBounce()) }
                 launch {
                     stateScaleX.animateTo(1.09f, tween(80, easing = FastOutSlowInEasing))
@@ -378,95 +439,114 @@ fun RuzuMascot(
             }
 
             RuzuMascotState.Thinking -> {
-                launch { smileDepth.animateTo(10f, RuzuMotion.effectsDefault()) }
+                // Distinct thinking expression: clear up-right gaze (+36, -26), curious asymmetric
+                // left squint (0.82), raised right brow, pensive small "o" mouth, orbiting dots.
+                launch { leftEyeWink.animateTo(0.82f, RuzuMotion.effectsDefault()) }
+                launch { thinkBrow.animateTo(1f, RuzuMotion.effectsDefault()) }
+                launch { mouthOMode.animateTo(1f, RuzuMotion.effectsDefault()) }
+                launch { smileDepth.animateTo(8f, RuzuMotion.effectsDefault()) }
                 launch {
                     while (isActive) {
-                        delay(Random.nextLong(2800L, 4400L))
-                        eyeScaleY.animateTo(0.10f, tween(70))
+                        delay(Random.nextLong(2600L, 4200L))
+                        eyeScaleY.animateTo(0.12f, tween(70))
                         eyeScaleY.animateTo(1f, tween(100))
                     }
                 }
-                // Soft upward-right thoughtful gaze drift
                 launch {
+                    // Immediate clear up-right shift, then soft contemplative drift
+                    launch { gazeX.animateTo(36f, RuzuMotion.spatialDefault()) }
+                    gazeY.animateTo(-26f, RuzuMotion.spatialDefault())
                     while (isActive) {
-                        launch { gazeX.animateTo(18f, tween(1200, easing = FastOutSlowInEasing)) }
-                        gazeY.animateTo(-14f, tween(1200, easing = FastOutSlowInEasing))
-                        delay(600L)
-                        launch { gazeX.animateTo(10f, tween(1200, easing = FastOutSlowInEasing)) }
-                        gazeY.animateTo(-16f, tween(1200, easing = FastOutSlowInEasing))
-                        delay(500L)
+                        delay(520L)
+                        launch { gazeX.animateTo(28f, tween(1100, easing = FastOutSlowInEasing)) }
+                        gazeY.animateTo(-28f, tween(1100, easing = FastOutSlowInEasing))
+                        delay(420L)
+                        launch { gazeX.animateTo(38f, tween(1100, easing = FastOutSlowInEasing)) }
+                        gazeY.animateTo(-24f, tween(1100, easing = FastOutSlowInEasing))
                     }
                 }
             }
 
             RuzuMascotState.Browsing -> {
-                launch { smileDepth.animateTo(18f, RuzuMotion.effectsDefault()) }
+                // Wide eyes (1.08) actively sweeping left <-> right (+/-38), curious small "o" mouth + radar arc.
+                launch { eyeScaleY.animateTo(1.08f, RuzuMotion.spatialFast()) }
+                launch { mouthOMode.animateTo(0.85f, RuzuMotion.effectsDefault()) }
+                launch { smileDepth.animateTo(14f, RuzuMotion.effectsDefault()) }
                 launch {
                     while (isActive) {
-                        launch { gazeX.animateTo(-26f, RuzuMotion.spatialDefault()) }
+                        launch { gazeX.animateTo(-38f, RuzuMotion.spatialDefault()) }
                         launch { gazeY.animateTo(-4f, RuzuMotion.spatialDefault()) }
-                        stateTilt.animateTo(-3f, RuzuMotion.spatialDefault())
-                        delay(550L)
-                        launch { gazeX.animateTo(26f, RuzuMotion.spatialDefault()) }
+                        stateTilt.animateTo(-4f, RuzuMotion.spatialDefault())
+                        delay(480L)
+                        launch { gazeX.animateTo(38f, RuzuMotion.spatialDefault()) }
                         launch { gazeY.animateTo(-4f, RuzuMotion.spatialDefault()) }
-                        stateTilt.animateTo(3f, RuzuMotion.spatialDefault())
-                        delay(550L)
+                        stateTilt.animateTo(4f, RuzuMotion.spatialDefault())
+                        delay(480L)
                         launch { gazeX.animateTo(0f, RuzuMotion.spatialFast()) }
                         launch { gazeY.animateTo(0f, RuzuMotion.spatialFast()) }
                         stateTilt.animateTo(0f, RuzuMotion.spatialFast())
-                        eyeScaleY.animateTo(0.10f, tween(60))
-                        eyeScaleY.animateTo(1f, tween(85))
-                        delay(420L)
+                        eyeScaleY.animateTo(0.12f, tween(60))
+                        eyeScaleY.animateTo(1.08f, tween(85))
+                        delay(360L)
                     }
                 }
             }
 
             RuzuMascotState.Listening -> {
-                launch { stateTilt.animateTo(-3f, RuzuMotion.spatialDefault()) }
-                launch { gazeY.animateTo(-4f, RuzuMotion.spatialDefault()) }
-                launch { smileDepth.animateTo(22f, RuzuMotion.effectsDefault()) }
-                launch { eyeScaleY.animateTo(1.08f, RuzuMotion.spatialFast()) }
+                // Big sparkling wide eyes (1.16), attentive -5.5 deg tilt, open attentive smile, sound rings.
+                launch { stateTilt.animateTo(-5.5f, RuzuMotion.spatialDefault()) }
+                launch { gazeY.animateTo(-6f, RuzuMotion.spatialDefault()) }
+                launch { eyeScaleY.animateTo(1.16f, RuzuMotion.spatialFast()) }
+                launch { openMouth.animateTo(0.45f, RuzuMotion.effectsDefault()) }
+                launch { smileDepth.animateTo(36f, RuzuMotion.effectsDefault()) }
                 launch {
                     while (isActive) {
-                        delay(Random.nextLong(3500L, 5200L))
+                        delay(Random.nextLong(3200L, 4800L))
                         eyeScaleY.animateTo(0.12f, tween(65))
-                        eyeScaleY.animateTo(1.08f, tween(95))
+                        eyeScaleY.animateTo(1.16f, tween(95))
                     }
                 }
             }
 
             RuzuMascotState.Speaking -> {
-                launch { eyeScaleY.animateTo(0.94f, RuzuMotion.effectsDefault()) }
+                // Lively animated talking mouth (rhythmic oval / D opening & closing) + dynamic eyes!
+                launch { eyeScaleY.animateTo(0.96f, RuzuMotion.effectsDefault()) }
+                launch { smileDepth.animateTo(30f, RuzuMotion.effectsDefault()) }
                 launch {
                     while (isActive) {
-                        smileDepth.animateTo(34f, tween(130, easing = FastOutSlowInEasing))
-                        smileDepth.animateTo(16f, tween(130, easing = FastOutSlowInEasing))
+                        speakingMouth.animateTo(1f, tween(135, easing = FastOutSlowInEasing))
+                        speakingMouth.animateTo(0.18f, tween(125, easing = FastOutSlowInEasing))
+                        speakingMouth.animateTo(0.82f, tween(115, easing = FastOutSlowInEasing))
+                        speakingMouth.animateTo(0.12f, tween(130, easing = FastOutSlowInEasing))
                     }
                 }
                 launch {
                     while (isActive) {
-                        delay(Random.nextLong(3400L, 5000L))
+                        delay(Random.nextLong(3200L, 4800L))
                         eyeScaleY.animateTo(0.12f, tween(65))
-                        eyeScaleY.animateTo(0.94f, tween(90))
+                        eyeScaleY.animateTo(0.96f, tween(90))
                     }
                 }
             }
 
             RuzuMascotState.Shield -> {
-                // Composed, rock-steady, reassuring — ZERO bounce or tilt
-                launch { smileDepth.animateTo(14f, RuzuMotion.effectsDefault()) }
+                // Composed, resolute Sentinel guardian: determined angled brows (\ /), steady eyes,
+                // calm resolute flat-ish mouth, zero bounce or tilt, vermilion Sentinel ring.
+                launch { eyeScaleY.snapTo(0.96f) }
+                launch { shieldBrow.animateTo(1f, RuzuMotion.effectsDefault()) }
+                launch { smileDepth.animateTo(4f, RuzuMotion.effectsDefault()) }
                 launch {
                     while (isActive) {
-                        delay(Random.nextLong(5000L, 7000L))
+                        delay(Random.nextLong(4800L, 6800L))
                         eyeScaleY.animateTo(0.12f, tween(90))
-                        eyeScaleY.animateTo(1f, tween(120))
+                        eyeScaleY.animateTo(0.96f, tween(120))
                     }
                 }
             }
 
             RuzuMascotState.Happy -> {
                 // Juicy cartoon kawaii celebration hop + ^ ^ eyes + open D smile + 4-pt stars!
-                launch { smileDepth.animateTo(40f, tween(100)) }
+                launch { smileDepth.animateTo(42f, tween(100)) }
                 launch { happyArc.animateTo(1f, tween(90)) }
                 launch { openMouth.animateTo(1f, tween(110)) }
                 // Anticipation squish
@@ -496,7 +576,7 @@ fun RuzuMascot(
                 delay(200L)
                 launch { openMouth.animateTo(0f, tween(140)) }
                 launch { happyArc.animateTo(0f, tween(160)) }
-                smileDepth.animateTo(25f, tween(180))
+                smileDepth.animateTo(28f, tween(180))
             }
         }
     }
@@ -522,7 +602,7 @@ fun RuzuMascot(
             RuzuMascotState.Thinking -> 900
             RuzuMascotState.Browsing -> 750
             RuzuMascotState.Listening -> 650
-            RuzuMascotState.Speaking -> 520
+            RuzuMascotState.Speaking -> 480
             RuzuMascotState.Shield -> 3200
             RuzuMascotState.Launch, RuzuMascotState.Happy -> 2400
         }
@@ -531,7 +611,7 @@ fun RuzuMascot(
             RuzuMascotState.Thinking -> -22f
             RuzuMascotState.Browsing -> -18f
             RuzuMascotState.Listening -> -6f
-            RuzuMascotState.Speaking -> -12f
+            RuzuMascotState.Speaking -> -14f
             RuzuMascotState.Shield, RuzuMascotState.Launch, RuzuMascotState.Happy -> 0f
         }
         bobState = if (bobAmp != 0f) {
@@ -549,10 +629,10 @@ fun RuzuMascot(
         }
         thinkingTiltState = if (state == RuzuMascotState.Thinking) {
             transition.animateFloat(
-                initialValue = -4.5f,
-                targetValue = 4.5f,
+                initialValue = -5f,
+                targetValue = 5.5f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                    animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "ruzuThinkTilt"
@@ -562,8 +642,8 @@ fun RuzuMascot(
         }
         val rawScaleAmp = when (state) {
             RuzuMascotState.Idle -> 1.015f
-            RuzuMascotState.Listening -> 1.04f
-            RuzuMascotState.Speaking -> 1.02f
+            RuzuMascotState.Listening -> 1.045f
+            RuzuMascotState.Speaking -> 1.028f
             RuzuMascotState.Shield -> 1.012f
             else -> 1f
         }
@@ -584,7 +664,7 @@ fun RuzuMascot(
             state == RuzuMascotState.Shield ||
                 state == RuzuMascotState.Listening ||
                 state == RuzuMascotState.Browsing ||
-                (state == RuzuMascotState.Thinking && size >= 32.dp)
+                (state == RuzuMascotState.Thinking && size >= 28.dp)
             )
         ambientPhaseState = if (needsAmbientPhase) {
             transition.animateFloat(
@@ -593,10 +673,10 @@ fun RuzuMascot(
                 animationSpec = infiniteRepeatable(
                     animation = tween(
                         durationMillis = when (state) {
-                            RuzuMascotState.Shield -> 3600
-                            RuzuMascotState.Listening -> 1500
-                            RuzuMascotState.Browsing -> 2000
-                            else -> 2400
+                            RuzuMascotState.Shield -> 3400
+                            RuzuMascotState.Listening -> 1450
+                            RuzuMascotState.Browsing -> 1850
+                            else -> 2200
                         },
                         easing = LinearEasing
                     ),
@@ -655,10 +735,11 @@ fun RuzuMascot(
         val h = this.size.height
         val baseS = minOf(w, h) / 1000f
         val center = Offset(w / 2f, h / 2f)
+        // Tighter fill (+12% bigger mascot & face at equal dp!) while keeping room for rings
         val rigScale = when {
             showSealBackground -> baseS
-            state == RuzuMascotState.Shield && showAccessories -> minOf(w, h) / 720f
-            else -> minOf(w, h) / 620f
+            state == RuzuMascotState.Shield && showAccessories -> minOf(w, h) / 620f
+            else -> minOf(w, h) / 560f
         }
         val totalYShift = (cycleBob + stateOffsetY.value) * rigScale
 
@@ -682,25 +763,25 @@ fun RuzuMascot(
                             color = accentColor.copy(alpha = 0.28f * (1f - bp)),
                             radius = ringRadius,
                             center = center,
-                            style = Stroke(width = (w * 0.034f).coerceAtLeast(1.5f))
+                            style = Stroke(width = (w * 0.036f).coerceAtLeast(1.6f))
                         )
                     }
                 }
                 RuzuMascotState.Listening -> {
-                    val strokeW = (w * 0.032f).coerceAtLeast(1.5f)
+                    val strokeW = (w * 0.036f).coerceAtLeast(1.8f)
                     if (reduceMotion) {
                         drawCircle(
-                            color = positiveColor.copy(alpha = 0.28f),
-                            radius = minOf(w, h) * 0.55f,
+                            color = positiveColor.copy(alpha = 0.34f),
+                            radius = minOf(w, h) * 0.56f,
                             center = center,
                             style = Stroke(width = strokeW)
                         )
                     } else {
                         for (ring in 0..1) {
                             val p = (ambientPhase + ring * 0.5f) % 1f
-                            val radius = minOf(w, h) * (0.48f + 0.20f * p)
+                            val radius = minOf(w, h) * (0.48f + 0.22f * p)
                             drawCircle(
-                                color = positiveColor.copy(alpha = 0.40f * (1f - p)),
+                                color = positiveColor.copy(alpha = 0.48f * (1f - p)),
                                 radius = radius,
                                 center = center,
                                 style = Stroke(width = strokeW)
@@ -709,11 +790,11 @@ fun RuzuMascot(
                     }
                 }
                 RuzuMascotState.Shield -> {
-                    val strokeW = (w * 0.038f).coerceAtLeast(1.8f)
+                    val strokeW = (w * 0.044f).coerceAtLeast(2.2f)
                     val ringRadius = minOf(w, h) * 0.54f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(accentColor.copy(alpha = 0.10f), Color.Transparent),
+                            colors = listOf(accentColor.copy(alpha = 0.14f), Color.Transparent),
                             center = center,
                             radius = ringRadius
                         ),
@@ -721,7 +802,7 @@ fun RuzuMascot(
                         center = center
                     )
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.30f),
+                        color = accentColor.copy(alpha = 0.38f),
                         radius = ringRadius,
                         center = center,
                         style = Stroke(width = strokeW)
@@ -729,9 +810,9 @@ fun RuzuMascot(
                     if (!reduceMotion) {
                         val sweepStart = ambientPhase * 360f
                         drawArc(
-                            color = accentColor.copy(alpha = 0.85f),
+                            color = accentColor.copy(alpha = 0.92f),
                             startAngle = sweepStart,
-                            sweepAngle = 80f,
+                            sweepAngle = 86f,
                             useCenter = false,
                             topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
                             size = Size(ringRadius * 2f, ringRadius * 2f),
@@ -742,7 +823,7 @@ fun RuzuMascot(
                 RuzuMascotState.Thinking -> {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(positiveColor.copy(alpha = 0.16f), Color.Transparent),
+                            colors = listOf(positiveColor.copy(alpha = 0.18f), Color.Transparent),
                             center = center,
                             radius = minOf(w, h) * 0.62f
                         ),
@@ -751,13 +832,13 @@ fun RuzuMascot(
                     )
                     if (showOrbitDots) {
                         val orbitR = minOf(w, h) * 0.56f
-                        val dotR = (w * 0.042f).coerceIn(2f, 5f)
+                        val dotR = (w * 0.048f).coerceIn(2.2f, 5.5f)
                         for (i in 0..2) {
                             val angleRad = (ambientPhase * 2.0 * PI) + (i * 2.0 * PI / 3.0)
                             val dx = center.x + (cos(angleRad) * orbitR).toFloat()
                             val dy = center.y + (sin(angleRad) * orbitR).toFloat()
                             drawCircle(
-                                color = positiveColor.copy(alpha = 0.45f + 0.35f * ((i + 1) / 3f)),
+                                color = positiveColor.copy(alpha = 0.52f + 0.38f * ((i + 1) / 3f)),
                                 radius = dotR,
                                 center = Offset(dx, dy)
                             )
@@ -765,20 +846,26 @@ fun RuzuMascot(
                     }
                 }
                 RuzuMascotState.Browsing -> {
-                    val strokeW = (w * 0.035f).coerceAtLeast(1.5f)
+                    val strokeW = (w * 0.042f).coerceAtLeast(2.0f)
                     val ringR = minOf(w, h) * 0.55f
+                    drawCircle(
+                        color = positiveColor.copy(alpha = 0.18f),
+                        radius = ringR,
+                        center = center,
+                        style = Stroke(width = strokeW * 0.65f)
+                    )
                     if (reduceMotion) {
                         drawCircle(
-                            color = positiveColor.copy(alpha = 0.30f),
+                            color = positiveColor.copy(alpha = 0.42f),
                             radius = ringR,
                             center = center,
                             style = Stroke(width = strokeW)
                         )
                     } else {
                         drawArc(
-                            color = positiveColor.copy(alpha = 0.65f),
+                            color = positiveColor.copy(alpha = 0.85f),
                             startAngle = ambientPhase * 360f,
-                            sweepAngle = 90f,
+                            sweepAngle = 105f,
                             useCenter = false,
                             topLeft = Offset(center.x - ringR, center.y - ringR),
                             size = Size(ringR * 2f, ringR * 2f),
@@ -789,7 +876,7 @@ fun RuzuMascot(
                 RuzuMascotState.Speaking -> {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(positiveColor.copy(alpha = 0.18f), Color.Transparent),
+                            colors = listOf(positiveColor.copy(alpha = 0.20f), Color.Transparent),
                             center = center,
                             radius = minOf(w, h) * 0.60f
                         ),
@@ -800,7 +887,7 @@ fun RuzuMascot(
                 RuzuMascotState.Happy -> {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(accentColor.copy(alpha = 0.14f), Color.Transparent),
+                            colors = listOf(accentColor.copy(alpha = 0.15f), Color.Transparent),
                             center = center,
                             radius = minOf(w, h) * 0.62f
                         ),
@@ -849,7 +936,7 @@ fun RuzuMascot(
             )
         }
 
-        // 3. Official 1000x1000 House Mascot Rig
+        // 3. Official 1000x1000 House Mascot Rig (bold cartoon kawaii proportions)
         val scale = rigScale
         val ox = if (showSealBackground) 0f else (w - 1000f * scale) / 2f
         val oy = if (showSealBackground) 0f else (h - 976f * scale) / 2f
@@ -863,6 +950,10 @@ fun RuzuMascot(
         val pivot = Offset(sx(500f), sy(720f))
         val joyIntensity = maxOf(happyArc.value, wiggleJoy.value).coerceIn(0f, 1f)
         val openMouthIntensity = maxOf(openMouth.value, wiggleJoy.value).coerceIn(0f, 1f)
+        val oMouthIntensity = mouthOMode.value.coerceIn(0f, 1f)
+        val speakIntensity = speakingMouth.value.coerceIn(0f, 1f)
+        val thinkBrowIntensity = thinkBrow.value.coerceIn(0f, 1f)
+        val shieldBrowIntensity = shieldBrow.value.coerceIn(0f, 1f)
 
         withTransform({
             rotate(degrees = totalTilt, pivot = pivot)
@@ -881,7 +972,7 @@ fun RuzuMascot(
             }
             drawPath(path = bodyPath, color = bodyColor)
 
-            // Subtle plump cartoon top-left gloss highlight on dome (sizes >= 36.dp)
+            // Subtle plump cartoon top-left gloss highlight on dome (sizes >= 28.dp)
             if (showKawaiiDetails && !showSealBackground) {
                 val glossPath = Path().apply {
                     moveTo(sx(442f), sy(292f))
@@ -894,52 +985,54 @@ fun RuzuMascot(
                 )
             }
 
-            // Soft peach-rose kawaii cheek blushes (sizes >= 36.dp; bloom brighter during joy/launch/wiggle)
+            // Generous peach-rose kawaii cheek blushes (sizes >= 28.dp; bloom brighter on joy/launch/wiggle)
             val gx = gazeX.value
             val gy = gazeY.value
             if (showKawaiiDetails) {
                 val cheekAlpha = blushBaseAlpha + (blushPeakAlpha - blushBaseAlpha) * joyIntensity
-                val cheekRx = (38f + 6f * joyIntensity) * scale
-                val cheekRy = 20f * scale
-                val cheekShiftX = gx * 0.35f
-                val cheekCy = sy(532f + gy * 0.20f - joyIntensity * 5f)
+                val cheekRx = (46f + 6f * joyIntensity) * scale
+                val cheekRy = 24f * scale
+                val cheekShiftX = gx * 0.28f
+                val cheekCy = sy(538f + gy * 0.18f - joyIntensity * 5f)
                 drawOval(
                     color = blushColor.copy(alpha = cheekAlpha),
-                    topLeft = Offset(sx(316f + cheekShiftX) - cheekRx, cheekCy - cheekRy),
+                    topLeft = Offset(sx(308f + cheekShiftX) - cheekRx, cheekCy - cheekRy),
                     size = Size(cheekRx * 2f, cheekRy * 2f)
                 )
                 drawOval(
                     color = blushColor.copy(alpha = cheekAlpha),
-                    topLeft = Offset(sx(684f + cheekShiftX) - cheekRx, cheekCy - cheekRy),
+                    topLeft = Offset(sx(692f + cheekShiftX) - cheekRx, cheekCy - cheekRy),
                     size = Size(cheekRx * 2f, cheekRy * 2f)
                 )
             }
 
-            // Eyes with organic gaze, twinkling double catchlights & joyful ^ ^ arcs
-            val eyeRx = (if (showKawaiiDetails) 38f else 36f) * scale
-            val baseEyeRy = (if (showKawaiiDetails) 42f else 40f) * scale
-            val leftEyeRy = baseEyeRy * eyeScaleY.value * leftEyeWink.value
-            val rightEyeRy = baseEyeRy * eyeScaleY.value
-            val leftEyeCx = sx(379f + gx)
-            val rightEyeCx = sx(621f + gx)
-            val eyeCy = sy(477f + gy)
+            // Generous expressive eyes (`rx = 44f, ry = 48f`) with double twinkling catchlights & ^ ^ arcs
+            val eyeRx = (if (showKawaiiDetails) 44f else 40f) * scale
+            val baseEyeRy = (if (showKawaiiDetails) 48f else 44f) * scale
+            val leftEyeOpen = (eyeScaleY.value * leftEyeWink.value).coerceAtLeast(0.08f)
+            val rightEyeOpen = eyeScaleY.value.coerceAtLeast(0.08f)
+            val leftEyeRy = baseEyeRy * leftEyeOpen
+            val rightEyeRy = baseEyeRy * rightEyeOpen
+            val leftEyeCx = sx(378f + gx)
+            val rightEyeCx = sx(622f + gx)
+            val eyeCy = sy(476f + gy)
 
             if (joyIntensity > 0.5f) {
-                val arcStroke = Stroke(width = (if (showKawaiiDetails) 25f else 22f) * scale, cap = StrokeCap.Round)
+                val arcStroke = Stroke(width = (if (showKawaiiDetails) 28f else 24f) * scale, cap = StrokeCap.Round)
                 val leftArc = Path().apply {
-                    moveTo(leftEyeCx - eyeRx, eyeCy + 10f * scale)
+                    moveTo(leftEyeCx - eyeRx, eyeCy + 12f * scale)
                     cubicTo(
-                        leftEyeCx - eyeRx * 0.45f, eyeCy - 38f * scale,
-                        leftEyeCx + eyeRx * 0.45f, eyeCy - 38f * scale,
-                        leftEyeCx + eyeRx, eyeCy + 10f * scale
+                        leftEyeCx - eyeRx * 0.45f, eyeCy - 42f * scale,
+                        leftEyeCx + eyeRx * 0.45f, eyeCy - 42f * scale,
+                        leftEyeCx + eyeRx, eyeCy + 12f * scale
                     )
                 }
                 val rightArc = Path().apply {
-                    moveTo(rightEyeCx - eyeRx, eyeCy + 10f * scale)
+                    moveTo(rightEyeCx - eyeRx, eyeCy + 12f * scale)
                     cubicTo(
-                        rightEyeCx - eyeRx * 0.45f, eyeCy - 38f * scale,
-                        rightEyeCx + eyeRx * 0.45f, eyeCy - 38f * scale,
-                        rightEyeCx + eyeRx, eyeCy + 10f * scale
+                        rightEyeCx - eyeRx * 0.45f, eyeCy - 42f * scale,
+                        rightEyeCx + eyeRx * 0.45f, eyeCy - 42f * scale,
+                        rightEyeCx + eyeRx, eyeCy + 12f * scale
                     )
                 }
                 drawPath(path = leftArc, color = faceColor, style = arcStroke)
@@ -956,15 +1049,12 @@ fun RuzuMascot(
                     size = Size(eyeRx * 2f, rightEyeRy * 2f)
                 )
 
-                val catchPx = (gx * 1.15f).coerceIn(-22f, 22f)
-                val catchPy = (gy * 1.15f).coerceIn(-16f, 16f)
-                val mainCatchR = (if (showKawaiiDetails) 13f else 11.5f) * scale
-                val mainCatchXLeft = if (showKawaiiDetails) 368f else 371f
-                val mainCatchXRight = if (showKawaiiDetails) 610f else 613f
-                val mainCatchY = if (showKawaiiDetails) 457f else 458f
-
-                val leftEyeOpen = eyeScaleY.value * leftEyeWink.value
-                val rightEyeOpen = eyeScaleY.value
+                val catchPx = (gx * 1.12f).coerceIn(-36f, 36f)
+                val catchPy = (gy * 1.12f).coerceIn(-26f, 22f)
+                val mainCatchR = (if (showKawaiiDetails) 15f else 13f) * scale
+                val mainCatchXLeft = if (showKawaiiDetails) 364f else 368f
+                val mainCatchXRight = if (showKawaiiDetails) 608f else 612f
+                val mainCatchY = if (showKawaiiDetails) 454f else 456f
 
                 if (leftEyeOpen > 0.5f) {
                     drawCircle(
@@ -973,13 +1063,13 @@ fun RuzuMascot(
                         center = Offset(sx(mainCatchXLeft + catchPx), sy(mainCatchY + catchPy))
                     )
                     if (showKawaiiDetails && leftEyeOpen > 0.68f) {
-                        val microR = (4.6f + 1.4f * twinkle) * scale
-                        val microAlpha = 0.72f + 0.28f * twinkle
-                        val microY = 477f + 19f * leftEyeOpen + gy * 1.05f
+                        val microR = (5.4f + 1.4f * twinkle) * scale
+                        val microAlpha = 0.75f + 0.25f * twinkle
+                        val microY = 476f + 21f * leftEyeOpen + gy * 1.05f
                         drawCircle(
                             color = catchlightColor.copy(alpha = microAlpha),
                             radius = microR,
-                            center = Offset(sx(395f + gx * 1.05f), sy(microY))
+                            center = Offset(sx(396f + gx * 1.05f), sy(microY))
                         )
                     }
                 }
@@ -990,64 +1080,168 @@ fun RuzuMascot(
                         center = Offset(sx(mainCatchXRight + catchPx), sy(mainCatchY + catchPy))
                     )
                     if (showKawaiiDetails && rightEyeOpen > 0.68f) {
-                        val microR = (4.6f + 1.4f * twinkle) * scale
-                        val microAlpha = 0.72f + 0.28f * twinkle
-                        val microY = 477f + 19f * rightEyeOpen + gy * 1.05f
+                        val microR = (5.4f + 1.4f * twinkle) * scale
+                        val microAlpha = 0.75f + 0.25f * twinkle
+                        val microY = 476f + 21f * rightEyeOpen + gy * 1.05f
                         drawCircle(
                             color = catchlightColor.copy(alpha = microAlpha),
                             radius = microR,
-                            center = Offset(sx(637f + gx * 1.05f), sy(microY))
+                            center = Offset(sx(640f + gx * 1.05f), sy(microY))
                         )
                     }
                 }
             }
 
-            // Expressive Smile OR Cheerful Open Cartoon D Mouth with cute peach tongue
-            if (showKawaiiDetails && openMouthIntensity > 0.35f) {
-                val mScale = 0.72f + 0.28f * openMouthIntensity
-                val mouthPivot = Offset(sx(500f), sy(536f))
-                withTransform({
-                    scale(scaleX = mScale, scaleY = mScale, pivot = mouthPivot)
-                }) {
-                    val mouthPath = Path().apply {
-                        moveTo(sx(438f), sy(518f))
-                        cubicTo(sx(474f), sy(525f), sx(526f), sy(525f), sx(562f), sy(518f))
-                        cubicTo(sx(562f), sy(586f), sx(438f), sy(586f), sx(438f), sy(518f))
+            // Expressive Eyebrows for Thinking (raised curious right brow) & Shield (determined \ / brows)
+            if (joyIntensity <= 0.5f && thinkBrowIntensity > 0.2f) {
+                val browStroke = Stroke(width = 20f * scale, cap = StrokeCap.Round)
+                val browAlpha = thinkBrowIntensity
+                val rx0 = rightEyeCx - 42f * scale
+                val rx1 = rightEyeCx + 42f * scale
+                val ryBase = eyeCy - baseEyeRy - 22f * scale
+                val curiousBrow = Path().apply {
+                    moveTo(rx0, ryBase + 6f * scale)
+                    cubicTo(
+                        rightEyeCx - 10f * scale, ryBase - 26f * scale,
+                        rightEyeCx + 18f * scale, ryBase - 24f * scale,
+                        rx1, ryBase + 2f * scale
+                    )
+                }
+                drawPath(path = curiousBrow, color = faceColor.copy(alpha = browAlpha), style = browStroke)
+            }
+            if (joyIntensity <= 0.5f && shieldBrowIntensity > 0.2f) {
+                val browStroke = Stroke(width = 24f * scale, cap = StrokeCap.Round)
+                val browAlpha = shieldBrowIntensity
+                val topY = eyeCy - baseEyeRy - 18f * scale
+                // Left determined brow (\)
+                drawLine(
+                    color = faceColor.copy(alpha = browAlpha),
+                    start = Offset(leftEyeCx - 46f * scale, topY - 10f * scale),
+                    end = Offset(leftEyeCx + 42f * scale, topY + 20f * scale),
+                    strokeWidth = browStroke.width,
+                    cap = StrokeCap.Round
+                )
+                // Right determined brow (/)
+                drawLine(
+                    color = faceColor.copy(alpha = browAlpha),
+                    start = Offset(rightEyeCx + 46f * scale, topY - 10f * scale),
+                    end = Offset(rightEyeCx - 42f * scale, topY + 20f * scale),
+                    strokeWidth = browStroke.width,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Expressive Mouth Rig:
+            // 1. Happy/Launch/Listening cheerful open D smile with peach tongue
+            // 2. Speaking lively rhythmic oval/D talking mouth
+            // 3. Thinking/Browsing curious small pensive "o" mouth
+            // 4. Idle/Shield bold curved or resolute line smile
+            when {
+                showKawaiiDetails && openMouthIntensity > 0.35f -> {
+                    val mScale = 0.72f + 0.28f * openMouthIntensity
+                    val mouthPivot = Offset(sx(500f), sy(542f))
+                    withTransform({
+                        scale(scaleX = mScale, scaleY = mScale, pivot = mouthPivot)
+                    }) {
+                        val mouthPath = Path().apply {
+                            moveTo(sx(430f), sy(520f))
+                            cubicTo(sx(470f), sy(528f), sx(530f), sy(528f), sx(570f), sy(520f))
+                            cubicTo(sx(570f), sy(598f), sx(430f), sy(598f), sx(430f), sy(520f))
+                            close()
+                        }
+                        drawPath(path = mouthPath, color = faceColor)
+                        clipPath(mouthPath) {
+                            val tongueRx = 48f * scale
+                            val tongueRy = 28f * scale
+                            drawOval(
+                                color = MascotBlushLight,
+                                topLeft = Offset(sx(500f) - tongueRx, sy(586f) - tongueRy),
+                                size = Size(tongueRx * 2f, tongueRy * 2f)
+                            )
+                        }
+                        drawPath(
+                            path = mouthPath,
+                            color = faceColor,
+                            style = Stroke(width = 11f * scale, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+
+                speakIntensity > 0.10f -> {
+                    val mouthCx = sx(500f + gx * 0.25f)
+                    val mouthCy = sy(548f + gy * 0.18f)
+                    val rx = (34f + 22f * speakIntensity) * scale
+                    val ry = (14f + 30f * speakIntensity) * scale
+                    val talkPath = Path().apply {
+                        moveTo(mouthCx - rx, mouthCy - ry * 0.25f)
+                        cubicTo(
+                            mouthCx - rx * 0.4f, mouthCy - ry * 0.65f,
+                            mouthCx + rx * 0.4f, mouthCy - ry * 0.65f,
+                            mouthCx + rx, mouthCy - ry * 0.25f
+                        )
+                        cubicTo(
+                            mouthCx + rx, mouthCy + ry * 1.15f,
+                            mouthCx - rx, mouthCy + ry * 1.15f,
+                            mouthCx - rx, mouthCy - ry * 0.25f
+                        )
                         close()
                     }
-                    drawPath(path = mouthPath, color = faceColor)
-                    clipPath(mouthPath) {
-                        val tongueRx = 44f * scale
-                        val tongueRy = 26f * scale
+                    drawPath(path = talkPath, color = faceColor)
+                    if (showKawaiiDetails && speakIntensity > 0.45f) {
+                        clipPath(talkPath) {
+                            val tRx = rx * 0.72f
+                            val tRy = ry * 0.56f
+                            drawOval(
+                                color = MascotBlushLight,
+                                topLeft = Offset(mouthCx - tRx, mouthCy + ry * 0.55f - tRy),
+                                size = Size(tRx * 2f, tRy * 2f)
+                            )
+                        }
+                    }
+                }
+
+                oMouthIntensity > 0.35f -> {
+                    // Distinct small pensive/curious "o" mouth (unmistakably different from Idle smile!)
+                    val oShiftX = if (thinkBrowIntensity > 0.3f) 14f else gx * 0.25f
+                    val oCx = sx(500f + oShiftX)
+                    val oCy = sy(548f + gy * 0.16f)
+                    val oRx = (21f + 4f * oMouthIntensity) * scale
+                    val oRy = (25f + 4f * oMouthIntensity) * scale
+                    drawOval(
+                        color = faceColor,
+                        topLeft = Offset(oCx - oRx, oCy - oRy),
+                        size = Size(oRx * 2f, oRy * 2f)
+                    )
+                    if (showKawaiiDetails) {
+                        val innerRx = oRx * 0.46f
+                        val innerRy = oRy * 0.46f
                         drawOval(
-                            color = MascotBlushLight,
-                            topLeft = Offset(sx(500f) - tongueRx, sy(576f) - tongueRy),
-                            size = Size(tongueRx * 2f, tongueRy * 2f)
+                            color = MascotBlushLight.copy(alpha = 0.65f),
+                            topLeft = Offset(oCx - innerRx, oCy + oRy * 0.18f - innerRy),
+                            size = Size(innerRx * 2f, innerRy * 2f)
+                        )
+                    }
+                }
+
+                else -> {
+                    val smileCurve = (smileDepth.value + wiggleSmileBoost.value).coerceIn(2f, 48f)
+                    val smileY = 532f + (gy * 0.22f)
+                    val smileControlY = smileY + smileCurve
+                    val halfSpan = if (shieldBrowIntensity > 0.5f) 42f else 52f
+                    val smilePath = Path().apply {
+                        moveTo(sx(500f - halfSpan + gx * 0.30f), sy(smileY))
+                        cubicTo(
+                            sx(500f - halfSpan * 0.58f + gx * 0.30f), sy(smileControlY),
+                            sx(500f + halfSpan * 0.58f + gx * 0.30f), sy(smileControlY),
+                            sx(500f + halfSpan + gx * 0.30f), sy(smileY)
                         )
                     }
                     drawPath(
-                        path = mouthPath,
+                        path = smilePath,
                         color = faceColor,
-                        style = Stroke(width = 9f * scale, join = StrokeJoin.Round)
+                        style = Stroke(width = 26f * scale, cap = StrokeCap.Round)
                     )
                 }
-            } else {
-                val smileCurve = (smileDepth.value + wiggleSmileBoost.value).coerceIn(4f, 44f)
-                val smileY = 522f + (gy * 0.25f)
-                val smileControlY = smileY + smileCurve
-                val smilePath = Path().apply {
-                    moveTo(sx(454f + gx * 0.35f), sy(smileY))
-                    cubicTo(
-                        sx(472f + gx * 0.35f), sy(smileControlY),
-                        sx(528f + gx * 0.35f), sy(smileControlY),
-                        sx(546f + gx * 0.35f), sy(smileY)
-                    )
-                }
-                drawPath(
-                    path = smilePath,
-                    color = faceColor,
-                    style = Stroke(width = 20f * scale, cap = StrokeCap.Round)
-                )
             }
         }
     }
@@ -1075,23 +1269,23 @@ private fun DrawScope.drawKawaiiJoyAccents(
     // 3 crisp 4-point kawaii stars (zero per-frame allocations)
     val starScale = 0.35f + 0.65f * popScale
     drawFourPointKawaiiStar(
-        cx = center.x + (-0.36f - 0.12f * easeOut) * minDim,
-        cy = center.y + (-0.32f - 0.11f * easeOut) * minDim,
-        radius = (minDim * 0.095f * starScale).coerceAtLeast(2.5f),
+        cx = center.x + (-0.38f - 0.12f * easeOut) * minDim,
+        cy = center.y + (-0.34f - 0.11f * easeOut) * minDim,
+        radius = (minDim * 0.10f * starScale).coerceAtLeast(2.5f),
         rotationDeg = 48f * u,
         color = positiveColor.copy(alpha = alpha)
     )
     drawFourPointKawaiiStar(
-        cx = center.x + (0.36f + 0.12f * easeOut) * minDim,
-        cy = center.y + (-0.34f - 0.10f * easeOut) * minDim,
-        radius = (minDim * 0.086f * starScale).coerceAtLeast(2.5f),
+        cx = center.x + (0.38f + 0.12f * easeOut) * minDim,
+        cy = center.y + (-0.36f - 0.10f * easeOut) * minDim,
+        radius = (minDim * 0.09f * starScale).coerceAtLeast(2.5f),
         rotationDeg = -48f * u,
         color = accentColor.copy(alpha = alpha)
     )
     drawFourPointKawaiiStar(
-        cx = center.x + (0.42f + 0.08f * easeOut) * minDim,
+        cx = center.x + (0.44f + 0.08f * easeOut) * minDim,
         cy = center.y + (-0.02f + 0.04f * easeOut) * minDim,
-        radius = (minDim * 0.070f * starScale).coerceAtLeast(2.2f),
+        radius = (minDim * 0.075f * starScale).coerceAtLeast(2.2f),
         rotationDeg = 36f * u,
         color = positiveColor.copy(alpha = alpha)
     )
@@ -1099,11 +1293,10 @@ private fun DrawScope.drawKawaiiJoyAccents(
     if (showBurstTicks) {
         val tickAlpha = (sin(u * PI).toFloat() * 0.85f).coerceIn(0f, 1f)
         if (tickAlpha > 0.03f) {
-            val strokeW = (minDim * 0.026f).coerceIn(1.8f, 5.5f)
+            val strokeW = (minDim * 0.028f).coerceIn(1.8f, 5.5f)
             val lift = 0.05f * easeOut * minDim
-            val topBaseY = center.y - minDim * 0.44f - lift
+            val topBaseY = center.y - minDim * 0.45f - lift
             val tickLen = minDim * 0.11f
-            // Left diagonal joy tick
             drawLine(
                 color = accentColor.copy(alpha = tickAlpha),
                 start = Offset(center.x - minDim * 0.14f, topBaseY + minDim * 0.03f),
@@ -1111,7 +1304,6 @@ private fun DrawScope.drawKawaiiJoyAccents(
                 strokeWidth = strokeW,
                 cap = StrokeCap.Round
             )
-            // Center vertical joy tick
             drawLine(
                 color = positiveColor.copy(alpha = tickAlpha),
                 start = Offset(center.x, topBaseY - minDim * 0.01f),
@@ -1119,7 +1311,6 @@ private fun DrawScope.drawKawaiiJoyAccents(
                 strokeWidth = strokeW,
                 cap = StrokeCap.Round
             )
-            // Right diagonal joy tick
             drawLine(
                 color = accentColor.copy(alpha = tickAlpha),
                 start = Offset(center.x + minDim * 0.14f, topBaseY + minDim * 0.03f),
@@ -1155,13 +1346,13 @@ private fun DrawScope.drawFourPointKawaiiStar(
 }
 
 /**
- * Compact header brand badge combining the free-standing Ruzu mascot with an integrated
+ * Header brand badge combining the free-standing Ruzu mascot with an integrated
  * connection status indicator at bottom-right. Status pulse is deferred to graphicsLayer
  * for zero per-frame recomposition.
  */
 @Composable
 fun RuzuSealBadge(
-    size: Dp = 30.dp,
+    size: Dp = 44.dp,
     state: RuzuMascotState = RuzuMascotState.Idle,
     statusColor: Color? = null,
     isPulsingStatus: Boolean = false,
@@ -1184,6 +1375,10 @@ fun RuzuSealBadge(
         null
     }
 
+    val outerDotSize = if (size >= 40.dp) 13.dp else 11.dp
+    val innerDotSize = if (size >= 40.dp) 8.dp else 7.dp
+    val dotOffset = if (size >= 40.dp) (-1).dp else 1.dp
+
     Box(modifier = modifier.size(size)) {
         RuzuMascot(
             size = size,
@@ -1195,8 +1390,8 @@ fun RuzuSealBadge(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = 1.dp, y = 1.dp)
-                    .size(11.dp)
+                    .offset(x = dotOffset, y = dotOffset)
+                    .size(outerDotSize)
                     .clip(CircleShape)
                     .background(DotBg)
                     .border(width = 2.dp, color = DotBg, shape = CircleShape)
@@ -1204,7 +1399,7 @@ fun RuzuSealBadge(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(7.dp)
+                        .size(innerDotSize)
                         .graphicsLayer { alpha = pulseAlphaState?.value ?: 1f }
                         .clip(CircleShape)
                         .background(statusColor)

@@ -12,10 +12,115 @@ enum RuzuMascotState: Equatable, Sendable {
     case happy
 }
 
+/// Smoothly animatable facial rig parameters for `RuzuMascotFaceCanvas`.
+/// Uses `VectorArithmetic` directly so all 10 expressive channels interpolate cleanly at 120fps.
+struct MascotFacePose: Equatable, VectorArithmetic {
+    var eyeScaleY: Double
+    var leftEyeSquint: Double
+    var gazeX: Double
+    var gazeY: Double
+    var happyArc: Double
+    var smileCurve: Double
+    var openMouth: Double
+    var oMouth: Double
+    var speakOpen: Double
+    var browMode: Double // -1.0 = curious raised right brow (.thinking), 0.0 = neutral, +1.0 = determined \ / (.shield)
+    var cheekBloom: Double
+
+    static let zero = MascotFacePose(
+        eyeScaleY: 0,
+        leftEyeSquint: 0,
+        gazeX: 0,
+        gazeY: 0,
+        happyArc: 0,
+        smileCurve: 0,
+        openMouth: 0,
+        oMouth: 0,
+        speakOpen: 0,
+        browMode: 0,
+        cheekBloom: 0
+    )
+
+    static let idleDefault = MascotFacePose(
+        eyeScaleY: 1.0,
+        leftEyeSquint: 1.0,
+        gazeX: 0,
+        gazeY: 0,
+        happyArc: 0,
+        smileCurve: 30.0,
+        openMouth: 0,
+        oMouth: 0,
+        speakOpen: 0,
+        browMode: 0,
+        cheekBloom: 0.18
+    )
+
+    static func + (lhs: MascotFacePose, rhs: MascotFacePose) -> MascotFacePose {
+        MascotFacePose(
+            eyeScaleY: lhs.eyeScaleY + rhs.eyeScaleY,
+            leftEyeSquint: lhs.leftEyeSquint + rhs.leftEyeSquint,
+            gazeX: lhs.gazeX + rhs.gazeX,
+            gazeY: lhs.gazeY + rhs.gazeY,
+            happyArc: lhs.happyArc + rhs.happyArc,
+            smileCurve: lhs.smileCurve + rhs.smileCurve,
+            openMouth: lhs.openMouth + rhs.openMouth,
+            oMouth: lhs.oMouth + rhs.oMouth,
+            speakOpen: lhs.speakOpen + rhs.speakOpen,
+            browMode: lhs.browMode + rhs.browMode,
+            cheekBloom: lhs.cheekBloom + rhs.cheekBloom
+        )
+    }
+
+    static func - (lhs: MascotFacePose, rhs: MascotFacePose) -> MascotFacePose {
+        MascotFacePose(
+            eyeScaleY: lhs.eyeScaleY - rhs.eyeScaleY,
+            leftEyeSquint: lhs.leftEyeSquint - rhs.leftEyeSquint,
+            gazeX: lhs.gazeX - rhs.gazeX,
+            gazeY: lhs.gazeY - rhs.gazeY,
+            happyArc: lhs.happyArc - rhs.happyArc,
+            smileCurve: lhs.smileCurve - rhs.smileCurve,
+            openMouth: lhs.openMouth - rhs.openMouth,
+            oMouth: lhs.oMouth - rhs.oMouth,
+            speakOpen: lhs.speakOpen - rhs.speakOpen,
+            browMode: lhs.browMode - rhs.browMode,
+            cheekBloom: lhs.cheekBloom - rhs.cheekBloom
+        )
+    }
+
+    mutating func scale(by rhs: Double) {
+        eyeScaleY *= rhs
+        leftEyeSquint *= rhs
+        gazeX *= rhs
+        gazeY *= rhs
+        happyArc *= rhs
+        smileCurve *= rhs
+        openMouth *= rhs
+        oMouth *= rhs
+        speakOpen *= rhs
+        browMode *= rhs
+        cheekBloom *= rhs
+    }
+
+    var magnitudeSquared: Double {
+        eyeScaleY * eyeScaleY
+            + leftEyeSquint * leftEyeSquint
+            + gazeX * gazeX
+            + gazeY * gazeY
+            + happyArc * happyArc
+            + smileCurve * smileCurve
+            + openMouth * openMouth
+            + oMouth * oMouth
+            + speakOpen * speakOpen
+            + browMode * browMode
+            + cheekBloom * cheekBloom
+    }
+}
+
 /// Official vectorized Ruzu mascot (1000×1000 house silhouette, free-standing in-app),
-/// upgraded with cartoon kawaii cheek blushes, double specular catchlights, cheerful open `D` smile
-/// with peach tongue, 4-point kawaii stars (`✦`), top joy burst ticks, 8 expressive states,
-/// organic randomized blinking/glancing, interactive tap-wiggle, and full Reduce Motion support.
+/// with generous cartoon kawaii proportions (`rigScale / 560`), large expressive eyes,
+/// soft peach-rose cheek blushes, double specular catchlights, 8 instantly distinguishable
+/// facial expressions (Idle, Launch, Thinking, Browsing, Listening, Speaking, Shield, Happy),
+/// organic blinking/glancing, interactive tap-wiggle, and full Reduce Motion support.
 struct RuzuMascot: View {
     var size: CGFloat = 56
     var state: RuzuMascotState = .idle
@@ -25,14 +130,8 @@ struct RuzuMascot: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    // Discrete & organic animated facial channels
-    @State private var eyeScaleY: CGFloat = 1.0
-    @State private var gazeX: CGFloat = 0.0
-    @State private var gazeY: CGFloat = 0.0
-    @State private var happyArc: CGFloat = 0.0
-    @State private var smileCurve: CGFloat = 25.0
-    @State private var openMouth: CGFloat = 0.0
-    @State private var cheekBloom: CGFloat = 0.0
+    // Smoothly animated facial pose channels
+    @State private var facePose: MascotFacePose = .idleDefault
 
     // Body transform & accent channels
     @State private var breathPhase = false
@@ -83,7 +182,7 @@ struct RuzuMascot: View {
     }
 
     private var canTapWiggle: Bool {
-        interactive && size >= 48 && state != .shield && state != .launch
+        interactive && size >= 44 && state != .shield && state != .launch
     }
 
     static let lightCoralBody = Color(red: 0xD8 / 255.0, green: 0x4E / 255.0, blue: 0x36 / 255.0)
@@ -95,16 +194,13 @@ struct RuzuMascot: View {
         let bodyColor = isDarkOrSeal ? RuzuTheme.mascotPaper : Self.lightCoralBody
         let faceColor = isDarkOrSeal ? RuzuTheme.seal : Self.lightForestFace
         let catchlightColor = isDarkOrSeal ? RuzuTheme.mascotPaper : Color.white
-        let showKawaiiDetails = size >= 36
+        let showKawaiiDetails = size >= 28
 
         Group {
             if needsActiveTimeline {
-                // Single consolidated TimelineView driving both halo and mascot body
                 TimelineView(.animation(paused: reduceMotion)) { timeline in
                     let t = timeline.date.timeIntervalSinceReferenceDate
-                    let liveSmile = state == .speaking
-                        ? 24.0 + 9.0 * CGFloat(sin(t * 24.0))
-                        : smileCurve
+                    let livePose = liveAnimatedPose(at: t)
                     let liveTilt = animatedBodyTilt(at: t)
                     let liveOffsetY = animatedBodyOffsetY(at: t)
                     let liveScale = animatedBodyScale(at: t)
@@ -120,13 +216,7 @@ struct RuzuMascot: View {
                             isDarkMode: colorScheme == .dark,
                             showSealBackground: showSealBackground,
                             showKawaiiDetails: showKawaiiDetails,
-                            eyeScaleY: eyeScaleY,
-                            gazeX: gazeX,
-                            gazeY: gazeY,
-                            happyArc: happyArc,
-                            smileCurve: liveSmile,
-                            openMouth: openMouth,
-                            cheekBloom: cheekBloom
+                            pose: livePose
                         )
                         .frame(width: size, height: size)
                         .scaleEffect(
@@ -150,20 +240,14 @@ struct RuzuMascot: View {
                         isDarkMode: colorScheme == .dark,
                         showSealBackground: showSealBackground,
                         showKawaiiDetails: showKawaiiDetails,
-                        eyeScaleY: eyeScaleY,
-                        gazeX: gazeX,
-                        gazeY: gazeY,
-                        happyArc: happyArc,
-                        smileCurve: smileCurve,
-                        openMouth: openMouth,
-                        cheekBloom: cheekBloom
+                        pose: facePose
                     )
                     .frame(width: size, height: size)
                     .scaleEffect(x: breathScaleX, y: breathScaleY, anchor: UnitPoint(x: 0.5, y: 0.72))
                     .rotationEffect(.degrees(reduceMotion ? 0 : tiltDeg))
                     .offset(y: reduceMotion ? 0 : (extraOffsetY + idleBreathOffset))
 
-                    if !reduceMotion && size >= 32 {
+                    if !reduceMotion && size >= 28 {
                         RuzuKawaiiAccentsLayer(
                             size: size,
                             progress: joyAccentProgress,
@@ -184,6 +268,20 @@ struct RuzuMascot: View {
         }
     }
 
+    private func liveAnimatedPose(at t: TimeInterval) -> MascotFacePose {
+        var pose = facePose
+        if state == .speaking {
+            // Animated talking oval / D mouth opening and closing rhythmically + lively eyes
+            let primaryWave = 0.5 + 0.5 * sin(t * 15.5)
+            let secondaryWave = 0.5 + 0.5 * sin(t * 7.2 + 0.9)
+            pose.speakOpen = 0.18 + 0.82 * (0.68 * primaryWave + 0.32 * secondaryWave)
+            if pose.eyeScaleY > 0.5 {
+                pose.eyeScaleY = 1.02 + 0.06 * sin(t * 4.2)
+            }
+        }
+        return pose
+    }
+
     private var idleBreathOffset: CGFloat {
         guard !reduceMotion, state == .idle else { return 0 }
         return breathPhase ? -(size * 0.025) : 0
@@ -202,13 +300,13 @@ struct RuzuMascot: View {
     private func animatedBodyTilt(at t: TimeInterval) -> Double {
         switch state {
         case .thinking:
-            return sin(t * (.pi * 2.0 / 3.6)) * 4.2
+            return 4.5 + sin(t * (.pi * 2.0 / 3.4)) * 3.8
         case .browsing:
-            return sin(t * (.pi * 2.0 / 2.6)) * 2.8
+            return sin(t * (.pi * 2.0 / 2.2)) * 3.4
         case .listening:
-            return -2.8
+            return -5.5 + sin(t * (.pi * 2.0 / 2.8)) * 1.2
         case .speaking:
-            return sin(t * (.pi * 2.0 / 1.4)) * 1.4
+            return sin(t * (.pi * 2.0 / 1.3)) * 2.2
         default:
             return 0.0
         }
@@ -221,7 +319,7 @@ struct RuzuMascot: View {
         case .browsing:
             return CGFloat((sin(t * (.pi * 2.0 / 1.5)) - 1.0) * 0.5) * (size * 0.036)
         case .speaking:
-            return CGFloat((sin(t * (.pi * 2.0 / 0.52)) - 1.0) * 0.5) * (size * 0.024)
+            return CGFloat((sin(t * (.pi * 2.0 / 0.50)) - 1.0) * 0.5) * (size * 0.028)
         default:
             return 0
         }
@@ -230,10 +328,10 @@ struct RuzuMascot: View {
     private func animatedBodyScale(at t: TimeInterval) -> (x: CGFloat, y: CGFloat) {
         switch state {
         case .listening:
-            let s = CGFloat(1.0 + 0.02 * (1.0 + sin(t * (.pi * 2.0 / 0.65))))
+            let s = CGFloat(1.0 + 0.022 * (1.0 + sin(t * (.pi * 2.0 / 0.65))))
             return (s, s)
         case .speaking:
-            let wave = CGFloat(sin(t * (.pi * 2.0 / 0.52))) * 0.018
+            let wave = CGFloat(sin(t * (.pi * 2.0 / 0.50))) * 0.022
             return (1.0 + wave, 1.0 - wave)
         default:
             return (1.0, 1.0)
@@ -248,18 +346,18 @@ struct RuzuMascot: View {
         case .thinking:
             ZStack {
                 Circle()
-                    .fill(RuzuTheme.positive.opacity(0.10 + 0.05 * sin(t * 2.4)))
-                    .frame(width: size * 1.26, height: size * 1.26)
+                    .fill(RuzuTheme.positive.opacity(0.11 + 0.05 * sin(t * 2.4)))
+                    .frame(width: size * 1.28, height: size * 1.28)
                     .blur(radius: size * 0.12)
 
-                if size >= 32 {
+                if size >= 28 {
                     ForEach(0..<3, id: \.self) { idx in
                         let angle = t * 1.9 + Double(idx) * (.pi * 2.0 / 3.0)
                         let orbitR = size * 0.62
                         Circle()
                             .fill(idx == 0 ? RuzuTheme.accent : RuzuTheme.positive)
-                            .frame(width: max(3.5, size * 0.085), height: max(3.5, size * 0.085))
-                            .opacity(0.55 + 0.35 * sin(t * 3.0 + Double(idx)))
+                            .frame(width: max(4.0, size * 0.092), height: max(4.0, size * 0.092))
+                            .opacity(0.62 + 0.32 * sin(t * 3.0 + Double(idx)))
                             .offset(
                                 x: CGFloat(cos(angle)) * orbitR,
                                 y: CGFloat(sin(angle)) * orbitR * 0.72
@@ -271,16 +369,16 @@ struct RuzuMascot: View {
 
         case .browsing:
             Circle()
-                .trim(from: 0.0, to: 0.28)
+                .trim(from: 0.0, to: 0.30)
                 .stroke(
                     AngularGradient(
-                        colors: [.clear, RuzuTheme.positive.opacity(0.75)],
+                        colors: [.clear, RuzuTheme.positive.opacity(0.88)],
                         center: .center
                     ),
-                    style: StrokeStyle(lineWidth: max(1.6, size * 0.045), lineCap: .round)
+                    style: StrokeStyle(lineWidth: max(2.0, size * 0.052), lineCap: .round)
                 )
-                .frame(width: size * 1.22, height: size * 1.22)
-                .rotationEffect(.radians(t * 2.4))
+                .frame(width: size * 1.24, height: size * 1.24)
+                .rotationEffect(.radians(t * 2.6))
                 .allowsHitTesting(false)
 
         case .listening:
@@ -288,19 +386,19 @@ struct RuzuMascot: View {
                 ForEach(0..<2, id: \.self) { idx in
                     let phase = (t * 0.85 + Double(idx) * 0.5).truncatingRemainder(dividingBy: 1.0)
                     Circle()
-                        .stroke(RuzuTheme.positive.opacity((1.0 - phase) * 0.45), lineWidth: max(1.4, size * 0.032))
+                        .stroke(RuzuTheme.positive.opacity((1.0 - phase) * 0.52), lineWidth: max(1.6, size * 0.036))
                         .frame(
-                            width: size * (1.02 + CGFloat(phase) * 0.46),
-                            height: size * (1.02 + CGFloat(phase) * 0.46)
+                            width: size * (1.02 + CGFloat(phase) * 0.48),
+                            height: size * (1.02 + CGFloat(phase) * 0.48)
                         )
                 }
             }
             .allowsHitTesting(false)
 
         case .speaking:
-            let pulse = CGFloat(1.16 + 0.08 * sin(t * 7.5))
+            let pulse = CGFloat(1.18 + 0.09 * sin(t * 7.8))
             Circle()
-                .fill(RuzuTheme.positive.opacity(0.14))
+                .fill(RuzuTheme.positive.opacity(0.16))
                 .frame(width: size * pulse, height: size * pulse)
                 .blur(radius: size * 0.10)
                 .allowsHitTesting(false)
@@ -333,37 +431,37 @@ struct RuzuMascot: View {
 
         case .thinking:
             Circle()
-                .stroke(RuzuTheme.positive.opacity(0.28), lineWidth: 1.2)
+                .stroke(RuzuTheme.positive.opacity(0.32), lineWidth: 1.4)
                 .frame(width: size * 1.18, height: size * 1.18)
                 .allowsHitTesting(false)
 
         case .browsing:
             Circle()
-                .stroke(RuzuTheme.positive.opacity(0.38), lineWidth: 1.5)
+                .stroke(RuzuTheme.positive.opacity(0.42), lineWidth: 1.6)
                 .frame(width: size * 1.18, height: size * 1.18)
                 .allowsHitTesting(false)
 
         case .listening:
             Circle()
-                .stroke(RuzuTheme.positive.opacity(0.42), lineWidth: 1.5)
+                .stroke(RuzuTheme.positive.opacity(0.46), lineWidth: 1.6)
                 .frame(width: size * 1.20, height: size * 1.20)
                 .allowsHitTesting(false)
 
         case .speaking:
             Circle()
-                .fill(RuzuTheme.positive.opacity(0.14))
+                .fill(RuzuTheme.positive.opacity(0.16))
                 .frame(width: size * 1.22, height: size * 1.22)
                 .allowsHitTesting(false)
 
         case .shield:
-            let ringDiameter = size * 1.36
+            let ringDiameter = size * 1.34
             if reduceMotion {
                 ZStack {
                     Circle()
-                        .fill(RuzuTheme.accent.opacity(0.08))
+                        .fill(RuzuTheme.accent.opacity(0.10))
                         .frame(width: ringDiameter, height: ringDiameter)
                     Circle()
-                        .stroke(RuzuTheme.accent.opacity(0.55), lineWidth: max(1.6, size * 0.04))
+                        .stroke(RuzuTheme.accent.opacity(0.62), lineWidth: max(1.8, size * 0.044))
                         .frame(width: ringDiameter, height: ringDiameter)
                 }
                 .allowsHitTesting(false)
@@ -372,16 +470,16 @@ struct RuzuMascot: View {
                     let t = timeline.date.timeIntervalSinceReferenceDate
                     ZStack {
                         Circle()
-                            .fill(RuzuTheme.accent.opacity(0.07))
+                            .fill(RuzuTheme.accent.opacity(0.08))
                             .frame(width: ringDiameter, height: ringDiameter)
                         Circle()
-                            .stroke(RuzuTheme.accent.opacity(0.24), lineWidth: max(1.4, size * 0.035))
+                            .stroke(RuzuTheme.accent.opacity(0.28), lineWidth: max(1.5, size * 0.036))
                             .frame(width: ringDiameter, height: ringDiameter)
                         Circle()
-                            .trim(from: 0.0, to: 0.32)
+                            .trim(from: 0.0, to: 0.34)
                             .stroke(
-                                RuzuTheme.accent.opacity(0.80),
-                                style: StrokeStyle(lineWidth: max(1.8, size * 0.045), lineCap: .round)
+                                RuzuTheme.accent.opacity(0.86),
+                                style: StrokeStyle(lineWidth: max(2.0, size * 0.048), lineCap: .round)
                             )
                             .frame(width: ringDiameter, height: ringDiameter)
                             .rotationEffect(.radians(t * (.pi * 2.0 / 3.6)))
@@ -419,13 +517,7 @@ struct RuzuMascot: View {
         switch state {
         case .idle:
             withAnimation(.easeInOut(duration: 0.22)) {
-                eyeScaleY = 1.0
-                gazeX = 0
-                gazeY = 0
-                happyArc = 0
-                smileCurve = 25
-                openMouth = 0
-                cheekBloom = 0
+                facePose = .idleDefault
             }
             try? await Task.sleep(for: .milliseconds(16))
             guard !Task.isCancelled else { return }
@@ -435,15 +527,20 @@ struct RuzuMascot: View {
             await runOrganicIdleLoop()
 
         case .launch:
-            // Cartoon kawaii launch hop: anticipation squish -> joyful ^ ^ + open D smile + ✦ stars -> jelly landing + blink
             withTransaction(resetTx) {
-                eyeScaleY = 1.0
-                gazeX = 0
-                gazeY = 0
-                happyArc = 0
-                smileCurve = 24
-                openMouth = 0
-                cheekBloom = 0.25
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.0,
+                    leftEyeSquint: 1.0,
+                    gazeX: 0,
+                    gazeY: 0,
+                    happyArc: 0,
+                    smileCurve: 26,
+                    openMouth: 0,
+                    oMouth: 0,
+                    speakOpen: 0,
+                    browMode: 0,
+                    cheekBloom: 0.30
+                )
                 bodyScaleX = 1.15
                 bodyScaleY = 0.86
                 extraOffsetY = size * 0.07
@@ -455,7 +552,6 @@ struct RuzuMascot: View {
             try? await Task.sleep(for: .milliseconds(16))
             guard !Task.isCancelled else { return }
 
-            // Anticipation hold -> elastic cartoon hop apex
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
 
@@ -464,9 +560,19 @@ struct RuzuMascot: View {
                 bodyScaleY = 1.09
                 extraOffsetY = -(size * 0.16)
                 tiltDeg = 7.5
-                happyArc = 1.0
-                openMouth = 1.0
-                cheekBloom = 1.0
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.0,
+                    leftEyeSquint: 1.0,
+                    gazeX: 0,
+                    gazeY: 0,
+                    happyArc: 1.0,
+                    smileCurve: 42,
+                    openMouth: 1.0,
+                    oMouth: 0,
+                    speakOpen: 0,
+                    browMode: 0,
+                    cheekBloom: 1.0
+                )
                 joyAccentOpacity = 1.0
             }
             withAnimation(.easeOut(duration: 0.62)) {
@@ -482,7 +588,6 @@ struct RuzuMascot: View {
             }
             try? await Task.sleep(for: .milliseconds(340))
             guard !Task.isCancelled else { return }
-            // Springy jelly wobble landing
             withAnimation(.spring(response: 0.22, dampingFraction: 0.52)) {
                 bodyScaleX = 1.09
                 bodyScaleY = 0.91
@@ -497,10 +602,7 @@ struct RuzuMascot: View {
                 bodyScaleY = 1.0
                 extraOffsetY = 0
                 tiltDeg = 0
-                happyArc = 0.0
-                openMouth = 0.0
-                cheekBloom = 0.0
-                smileCurve = 25
+                facePose = .idleDefault
             }
             try? await Task.sleep(for: .milliseconds(110))
             guard !Task.isCancelled else { return }
@@ -508,59 +610,91 @@ struct RuzuMascot: View {
 
         case .thinking:
             withAnimation(RuzuMotion.spatialDefault) {
-                eyeScaleY = 1.0
-                gazeX = 18
-                gazeY = -14
-                happyArc = 0
-                smileCurve = 10
-                openMouth = 0
-                cheekBloom = 0
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.0,
+                    leftEyeSquint: 0.82,
+                    gazeX: 36,
+                    gazeY: -26,
+                    happyArc: 0,
+                    smileCurve: 6,
+                    openMouth: 0,
+                    oMouth: 1.0,
+                    speakOpen: 0,
+                    browMode: -1.0,
+                    cheekBloom: 0.12
+                )
             }
             await runThinkingLoop()
 
         case .browsing:
             withAnimation(RuzuMotion.spatialFast) {
-                eyeScaleY = 1.0
-                happyArc = 0
-                smileCurve = 18
-                openMouth = 0
-                cheekBloom = 0.15
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.08,
+                    leftEyeSquint: 1.0,
+                    gazeX: -38,
+                    gazeY: -4,
+                    happyArc: 0,
+                    smileCurve: 16,
+                    openMouth: 0,
+                    oMouth: 0.85,
+                    speakOpen: 0,
+                    browMode: 0,
+                    cheekBloom: 0.22
+                )
             }
             await runBrowsingLoop()
 
         case .listening:
             withAnimation(RuzuMotion.spatialFast) {
-                eyeScaleY = 1.08
-                gazeX = 0
-                gazeY = -4
-                happyArc = 0
-                smileCurve = 22
-                openMouth = 0
-                cheekBloom = 0.20
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.16,
+                    leftEyeSquint: 1.0,
+                    gazeX: 0,
+                    gazeY: -6,
+                    happyArc: 0,
+                    smileCurve: 34,
+                    openMouth: 0.35,
+                    oMouth: 0,
+                    speakOpen: 0,
+                    browMode: 0,
+                    cheekBloom: 0.32
+                )
             }
             await runSlowBlinkLoop(minMs: 3600, maxMs: 5600)
 
         case .speaking:
             withAnimation(RuzuMotion.spatialFast) {
-                eyeScaleY = 0.94
-                gazeX = 0
-                gazeY = 0
-                happyArc = 0
-                smileCurve = 24
-                openMouth = 0
-                cheekBloom = 0.20
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.02,
+                    leftEyeSquint: 1.0,
+                    gazeX: 0,
+                    gazeY: 0,
+                    happyArc: 0,
+                    smileCurve: 26,
+                    openMouth: 0,
+                    oMouth: 0,
+                    speakOpen: 0.65,
+                    browMode: 0,
+                    cheekBloom: 0.28
+                )
             }
             await runSlowBlinkLoop(minMs: 3000, maxMs: 5000)
 
         case .shield:
             withAnimation(.easeInOut(duration: 0.25)) {
-                eyeScaleY = 1.0
-                gazeX = 0
-                gazeY = 0
-                happyArc = 0
-                smileCurve = 14
-                openMouth = 0
-                cheekBloom = 0
+                facePose = MascotFacePose(
+                    eyeScaleY: 0.96,
+                    leftEyeSquint: 1.0,
+                    gazeX: 0,
+                    gazeY: 0,
+                    happyArc: 0,
+                    smileCurve: -6,
+                    openMouth: 0,
+                    oMouth: 0,
+                    speakOpen: 0,
+                    browMode: 1.0,
+                    cheekBloom: 0.0
+                )
             }
             await runSlowBlinkLoop(minMs: 5000, maxMs: 7000)
 
@@ -569,26 +703,33 @@ struct RuzuMascot: View {
                 joyAccentProgress = 0.0
                 joyAccentOpacity = 0.0
             }
-            // Juicy anticipation squish
             withAnimation(.easeOut(duration: 0.09)) {
                 bodyScaleX = 1.13
                 bodyScaleY = 0.88
                 extraOffsetY = size * 0.05
                 tiltDeg = -2.5
-                cheekBloom = 0.65
+                facePose.cheekBloom = 0.70
             }
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            // Joyful elastic cartoon hop + ^ ^ eyes + open D mouth + peach tongue + ✦ stars
             withAnimation(RuzuMotion.playfulBounce) {
                 bodyScaleX = 0.94
                 bodyScaleY = 1.08
                 extraOffsetY = -(size * 0.14)
                 tiltDeg = 8.0
-                happyArc = 1.0
-                openMouth = 1.0
-                cheekBloom = 1.0
-                smileCurve = 40
+                facePose = MascotFacePose(
+                    eyeScaleY: 1.0,
+                    leftEyeSquint: 1.0,
+                    gazeX: 0,
+                    gazeY: 0,
+                    happyArc: 1.0,
+                    smileCurve: 42,
+                    openMouth: 1.0,
+                    oMouth: 0,
+                    speakOpen: 0,
+                    browMode: 0,
+                    cheekBloom: 1.0
+                )
                 joyAccentOpacity = 1.0
             }
             withAnimation(.easeOut(duration: 0.56)) {
@@ -603,7 +744,6 @@ struct RuzuMascot: View {
             }
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
-            // Jelly landing wobble & return to gentle smile
             withAnimation(.spring(response: 0.24, dampingFraction: 0.58)) {
                 bodyScaleX = 1.06
                 bodyScaleY = 0.94
@@ -617,10 +757,7 @@ struct RuzuMascot: View {
                 bodyScaleX = 1.0
                 bodyScaleY = 1.0
                 extraOffsetY = 0
-                happyArc = 0.0
-                openMouth = 0.0
-                cheekBloom = 0.0
-                smileCurve = 25
+                facePose = .idleDefault
             }
         }
     }
@@ -629,21 +766,42 @@ struct RuzuMascot: View {
     private func applyStaticStatePose() {
         switch state {
         case .idle:
-            eyeScaleY = 1.0; gazeX = 0; gazeY = 0; happyArc = 0; smileCurve = 25; openMouth = 0; cheekBloom = 0
+            facePose = .idleDefault
         case .launch:
-            eyeScaleY = 1.0; gazeX = 0; gazeY = 0; happyArc = 1.0; smileCurve = 32; openMouth = 1.0; cheekBloom = 0.85
+            facePose = MascotFacePose(
+                eyeScaleY: 1.0, leftEyeSquint: 1.0, gazeX: 0, gazeY: 0,
+                happyArc: 1.0, smileCurve: 38, openMouth: 1.0, oMouth: 0, speakOpen: 0, browMode: 0, cheekBloom: 0.90
+            )
         case .thinking:
-            eyeScaleY = 1.0; gazeX = 16; gazeY = -12; happyArc = 0; smileCurve = 10; openMouth = 0; cheekBloom = 0
+            facePose = MascotFacePose(
+                eyeScaleY: 1.0, leftEyeSquint: 0.82, gazeX: 36, gazeY: -26,
+                happyArc: 0, smileCurve: 6, openMouth: 0, oMouth: 1.0, speakOpen: 0, browMode: -1.0, cheekBloom: 0.12
+            )
         case .browsing:
-            eyeScaleY = 1.0; gazeX = 18; gazeY = -4; happyArc = 0; smileCurve = 18; openMouth = 0; cheekBloom = 0.1
+            facePose = MascotFacePose(
+                eyeScaleY: 1.08, leftEyeSquint: 1.0, gazeX: 34, gazeY: -4,
+                happyArc: 0, smileCurve: 16, openMouth: 0, oMouth: 0.85, speakOpen: 0, browMode: 0, cheekBloom: 0.22
+            )
         case .listening:
-            eyeScaleY = 1.06; gazeX = 0; gazeY = -4; happyArc = 0; smileCurve = 22; openMouth = 0; cheekBloom = 0.15
+            facePose = MascotFacePose(
+                eyeScaleY: 1.16, leftEyeSquint: 1.0, gazeX: 0, gazeY: -6,
+                happyArc: 0, smileCurve: 34, openMouth: 0.35, oMouth: 0, speakOpen: 0, browMode: 0, cheekBloom: 0.32
+            )
         case .speaking:
-            eyeScaleY = 0.96; gazeX = 0; gazeY = 0; happyArc = 0; smileCurve = 28; openMouth = 0; cheekBloom = 0.15
+            facePose = MascotFacePose(
+                eyeScaleY: 1.04, leftEyeSquint: 1.0, gazeX: 0, gazeY: 0,
+                happyArc: 0, smileCurve: 26, openMouth: 0, oMouth: 0, speakOpen: 0.72, browMode: 0, cheekBloom: 0.28
+            )
         case .shield:
-            eyeScaleY = 1.0; gazeX = 0; gazeY = 0; happyArc = 0; smileCurve = 14; openMouth = 0; cheekBloom = 0
+            facePose = MascotFacePose(
+                eyeScaleY: 0.96, leftEyeSquint: 1.0, gazeX: 0, gazeY: 0,
+                happyArc: 0, smileCurve: -6, openMouth: 0, oMouth: 0, speakOpen: 0, browMode: 1.0, cheekBloom: 0.0
+            )
         case .happy:
-            eyeScaleY = 1.0; gazeX = 0; gazeY = 0; happyArc = 1.0; smileCurve = 40; openMouth = 1.0; cheekBloom = 1.0
+            facePose = MascotFacePose(
+                eyeScaleY: 1.0, leftEyeSquint: 1.0, gazeX: 0, gazeY: 0,
+                happyArc: 1.0, smileCurve: 42, openMouth: 1.0, oMouth: 0, speakOpen: 0, browMode: 0, cheekBloom: 1.0
+            )
         }
     }
 
@@ -664,17 +822,17 @@ struct RuzuMascot: View {
                 elapsedSinceGlanceMs = 0
                 nextGlanceTargetMs = Int.random(in: 8000...14000)
 
-                let gx = CGFloat(Bool.random() ? Double.random(in: 9...15) : Double.random(in: -15 ... -9))
-                let gy = CGFloat(Double.random(in: -5...4))
+                let gx = Bool.random() ? Double.random(in: 12...19) : Double.random(in: -19 ... -12)
+                let gy = Double.random(in: -6...5)
                 withAnimation(RuzuMotion.spatialFast) {
-                    gazeX = gx
-                    gazeY = gy
+                    facePose.gazeX = gx
+                    facePose.gazeY = gy
                 }
                 try? await Task.sleep(for: .milliseconds(Int.random(in: 750...1050)))
                 guard !Task.isCancelled else { return }
                 withAnimation(RuzuMotion.spatialDefault) {
-                    gazeX = 0
-                    gazeY = 0
+                    facePose.gazeX = 0
+                    facePose.gazeY = 0
                 }
             }
         }
@@ -682,17 +840,17 @@ struct RuzuMascot: View {
 
     @MainActor
     private func runThinkingLoop() async {
-        var driftRight = true
+        var driftFar = true
         while !Task.isCancelled {
-            let waitMs = Int.random(in: 2400...4000)
+            let waitMs = Int.random(in: 2200...3600)
             try? await Task.sleep(for: .milliseconds(waitMs))
             guard !Task.isCancelled else { return }
 
             await performBlink(doubleBlinkAllowed: false)
-            driftRight.toggle()
+            driftFar.toggle()
             withAnimation(.easeInOut(duration: 0.7)) {
-                gazeX = driftRight ? 18 : 10
-                gazeY = driftRight ? -14 : -17
+                facePose.gazeX = driftFar ? 36 : 26
+                facePose.gazeY = driftFar ? -26 : -29
             }
         }
     }
@@ -701,22 +859,22 @@ struct RuzuMascot: View {
     private func runBrowsingLoop() async {
         while !Task.isCancelled {
             withAnimation(RuzuMotion.spatialFast) {
-                gazeX = -24
-                gazeY = -4
+                facePose.gazeX = -38
+                facePose.gazeY = -4
             }
-            try? await Task.sleep(for: .milliseconds(550))
+            try? await Task.sleep(for: .milliseconds(520))
             guard !Task.isCancelled else { return }
 
             withAnimation(RuzuMotion.spatialFast) {
-                gazeX = 24
-                gazeY = -4
+                facePose.gazeX = 38
+                facePose.gazeY = -4
             }
-            try? await Task.sleep(for: .milliseconds(550))
+            try? await Task.sleep(for: .milliseconds(520))
             guard !Task.isCancelled else { return }
 
             withAnimation(RuzuMotion.spatialFast) {
-                gazeX = 0
-                gazeY = -2
+                facePose.gazeX = 0
+                facePose.gazeY = -2
             }
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
@@ -735,25 +893,33 @@ struct RuzuMascot: View {
 
     @MainActor
     private func performBlink(doubleBlinkAllowed: Bool) async {
-        let baseScale: CGFloat = (state == .listening) ? 1.08 : (state == .speaking ? 0.94 : 1.0)
+        let baseScale: Double
+        switch state {
+        case .listening: baseScale = 1.16
+        case .browsing: baseScale = 1.08
+        case .speaking: baseScale = 1.02
+        case .shield: baseScale = 0.96
+        default: baseScale = 1.0
+        }
+
         withAnimation(.easeIn(duration: 0.065)) {
-            eyeScaleY = 0.10
+            facePose.eyeScaleY = 0.10
         }
         try? await Task.sleep(for: .milliseconds(70))
         guard !Task.isCancelled else { return }
         withAnimation(.easeOut(duration: 0.095)) {
-            eyeScaleY = baseScale
+            facePose.eyeScaleY = baseScale
         }
         if doubleBlinkAllowed && Int.random(in: 0..<100) < 15 {
             try? await Task.sleep(for: .milliseconds(115))
             guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.06)) {
-                eyeScaleY = 0.10
+                facePose.eyeScaleY = 0.10
             }
             try? await Task.sleep(for: .milliseconds(65))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.09)) {
-                eyeScaleY = baseScale
+                facePose.eyeScaleY = baseScale
             }
         }
     }
@@ -765,17 +931,14 @@ struct RuzuMascot: View {
         wiggleTask = Task { @MainActor in
             if reduceMotion {
                 withAnimation(.easeInOut(duration: 0.16)) {
-                    happyArc = 1.0
-                    openMouth = 1.0
-                    cheekBloom = 1.0
+                    facePose.happyArc = 1.0
+                    facePose.openMouth = 1.0
+                    facePose.cheekBloom = 1.0
                 }
                 try? await Task.sleep(for: .milliseconds(400))
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeInOut(duration: 0.18)) {
-                    happyArc = 0.0
-                    openMouth = 0.0
-                    cheekBloom = 0.0
-                    smileCurve = 25
+                    applyStaticStatePose()
                 }
                 return
             }
@@ -791,9 +954,10 @@ struct RuzuMascot: View {
 
             withAnimation(.spring(response: 0.16, dampingFraction: 0.52)) {
                 tiltDeg = -9
-                happyArc = 1.0
-                openMouth = 1.0
-                cheekBloom = 1.0
+                facePose.happyArc = 1.0
+                facePose.openMouth = 1.0
+                facePose.oMouth = 0.0
+                facePose.cheekBloom = 1.0
                 bodyScaleX = 1.08
                 bodyScaleY = 0.92
                 extraOffsetY = -(size * 0.08)
@@ -825,10 +989,7 @@ struct RuzuMascot: View {
                 tiltDeg = 0
                 bodyScaleX = 1.0
                 bodyScaleY = 1.0
-                happyArc = 0.0
-                openMouth = 0.0
-                cheekBloom = 0.0
-                smileCurve = 25
+                facePose = .idleDefault
             }
         }
     }
@@ -988,7 +1149,7 @@ struct RuzuKawaiiAccentsLayer: View, Animatable {
     }
 }
 
-/// Crisp 4-point kawaii sparkle star (`✦`) matching `render-mascot-cute.py`.
+/// Crisp 4-point kawaii sparkle star (`✦`).
 private struct RuzuFourPointStarShape: Shape {
     func path(in rect: CGRect) -> Path {
         let cx = rect.midX
@@ -1023,8 +1184,9 @@ private struct RuzuOptionalTapModifier: ViewModifier {
     }
 }
 
-/// Animatable Canvas rendering the canonical 1000×1000 Ruzu silhouette, kawaii cheek blushes,
-/// glossy double-catchlight eyes, curved `^ ^` happy eyes, and closed/open `D` smile with peach tongue.
+/// Animatable Canvas rendering the canonical 1000×1000 Ruzu silhouette, generous kawaii proportions
+/// (`rigScale / 560`), cheeks, double-catchlight eyes, asymmetric thinking squint, curious/Sentinel
+/// eyebrows, curved `^ ^` happy eyes, pensive `"o"` mouth, animated speaking mouth, and open `D` smile.
 struct RuzuMascotFaceCanvas: View, Animatable {
     let bodyColor: Color
     let faceColor: Color
@@ -1033,38 +1195,29 @@ struct RuzuMascotFaceCanvas: View, Animatable {
     let showSealBackground: Bool
     let showKawaiiDetails: Bool
 
-    var eyeScaleY: CGFloat
-    var gazeX: CGFloat
-    var gazeY: CGFloat
-    var happyArc: CGFloat
-    var smileCurve: CGFloat
-    var openMouth: CGFloat
-    var cheekBloom: CGFloat
+    var pose: MascotFacePose
 
-    var animatableData: AnimatablePair<
-        AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>>,
-        AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
-    > {
-        get {
-            AnimatablePair(
-                AnimatablePair(
-                    AnimatablePair(eyeScaleY, gazeX),
-                    AnimatablePair(gazeY, happyArc)
-                ),
-                AnimatablePair(
-                    smileCurve,
-                    AnimatablePair(openMouth, cheekBloom)
-                )
-            )
+    var animatableData: MascotFacePose {
+        get { pose }
+        set { pose = newValue }
+    }
+
+    private struct CanvasTransform {
+        let s: CGFloat
+        let ox: CGFloat
+        let oy: CGFloat
+
+        func pt(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: ox + CGFloat(x) * s, y: oy + CGFloat(y) * s)
         }
-        set {
-            eyeScaleY = newValue.first.first.first
-            gazeX = newValue.first.first.second
-            gazeY = newValue.first.second.first
-            happyArc = newValue.first.second.second
-            smileCurve = newValue.second.first
-            openMouth = newValue.second.second.first
-            cheekBloom = newValue.second.second.second
+
+        func ellipseRect(cx: Double, cy: Double, rx: Double, ry: Double) -> CGRect {
+            CGRect(
+                x: ox + CGFloat(cx - rx) * s,
+                y: oy + CGFloat(cy - ry) * s,
+                width: CGFloat(rx * 2.0) * s,
+                height: CGFloat(ry * 2.0) * s
+            )
         }
     }
 
@@ -1082,214 +1235,280 @@ struct RuzuMascotFaceCanvas: View, Animatable {
                 )
             }
 
-            let s = showSealBackground ? baseS : min(w, h) / 620.0
+            // Tighter 560 divisor for free-standing in-app mascot (+12% fuller, more readable face!)
+            let s = showSealBackground ? baseS : min(w, h) / 560.0
             let ox = showSealBackground ? 0.0 : (w - 1000.0 * s) / 2.0
             let oy = showSealBackground ? 0.0 : (h - 976.0 * s) / 2.0
-            func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: ox + CGFloat(x) * s, y: oy + CGFloat(y) * s) }
+            let xf = CanvasTransform(s: s, ox: ox, oy: oy)
 
-            // Canonical peaked-roof cozy house silhouette
-            var silhouette = Path()
-            silhouette.move(to: pt(474, 250))
-            silhouette.addCurve(to: pt(526, 250), control1: pt(492, 234), control2: pt(508, 234))
-            silhouette.addCurve(to: pt(742, 434), control1: pt(580, 292), control2: pt(688, 374))
-            silhouette.addCurve(to: pt(776, 518), control1: pt(765, 460), control2: pt(776, 485))
-            silhouette.addCurve(to: pt(500, 738), control1: pt(776, 628), control2: pt(672, 738))
-            silhouette.addCurve(to: pt(224, 518), control1: pt(328, 738), control2: pt(224, 628))
-            silhouette.addCurve(to: pt(258, 434), control1: pt(224, 485), control2: pt(235, 460))
-            silhouette.addCurve(to: pt(474, 250), control1: pt(312, 374), control2: pt(420, 292))
-            silhouette.closeSubpath()
-            ctx.fill(silhouette, with: .color(bodyColor))
+            drawSilhouette(in: &ctx, xf: xf)
+            drawKawaiiGlossAndCheeks(in: &ctx, xf: xf)
+            drawOvalEyes(in: &ctx, xf: xf)
+            drawHappyEyes(in: &ctx, xf: xf)
+            drawEyebrows(in: &ctx, xf: xf)
+            drawMouth(in: &ctx, xf: xf)
+        }
+    }
 
-            let clampedHappy = min(max(happyArc, 0), 1)
-            let clampedOpen = min(max(openMouth, 0), 1)
-            let clampedBloom = min(max(cheekBloom, 0), 1)
-            let gx = Double(gazeX)
-            let gy = Double(gazeY)
+    private func drawSilhouette(in ctx: inout GraphicsContext, xf: CanvasTransform) {
+        var silhouette = Path()
+        silhouette.move(to: xf.pt(474, 250))
+        silhouette.addCurve(to: xf.pt(526, 250), control1: xf.pt(492, 234), control2: xf.pt(508, 234))
+        silhouette.addCurve(to: xf.pt(742, 434), control1: xf.pt(580, 292), control2: xf.pt(688, 374))
+        silhouette.addCurve(to: xf.pt(776, 518), control1: xf.pt(765, 460), control2: xf.pt(776, 485))
+        silhouette.addCurve(to: xf.pt(500, 738), control1: xf.pt(776, 628), control2: xf.pt(672, 738))
+        silhouette.addCurve(to: xf.pt(224, 518), control1: xf.pt(328, 738), control2: xf.pt(224, 628))
+        silhouette.addCurve(to: xf.pt(258, 434), control1: xf.pt(224, 485), control2: xf.pt(235, 460))
+        silhouette.addCurve(to: xf.pt(474, 250), control1: xf.pt(312, 374), control2: xf.pt(420, 292))
+        silhouette.closeSubpath()
+        ctx.fill(silhouette, with: .color(bodyColor))
+    }
 
-            // Subtle cartoon top-left gloss highlight on dome + soft kawaii peach-rose cheek blushes (size >= 36)
-            if showKawaiiDetails && !showSealBackground {
-                var gloss = Path()
-                gloss.move(to: pt(442, 292))
-                gloss.addCurve(to: pt(294, 432), control1: pt(392, 332), control2: pt(336, 382))
-                ctx.stroke(
-                    gloss,
-                    with: .color(Color.white.opacity(isDarkMode ? 0.08 : 0.14)),
-                    style: StrokeStyle(lineWidth: 18.0 * s, lineCap: .round)
-                )
+    private func drawKawaiiGlossAndCheeks(in ctx: inout GraphicsContext, xf: CanvasTransform) {
+        guard showKawaiiDetails && !showSealBackground else { return }
 
-                let baseBlushAlpha = isDarkMode ? 0.26 : 0.40
-                let peakBlushBoost = isDarkMode ? 0.36 : 0.32
-                let blushAlpha = baseBlushAlpha + peakBlushBoost * Double(clampedBloom)
-                let cheekShiftX = gx * 0.35
-                let cheekShiftY = gy * 0.20 - Double(clampedBloom) * 5.0
-                let cheekRx = 38.0 + 6.0 * Double(clampedBloom)
-                let cheekRy = 20.0
-                let leftCheek = CGRect(
-                    x: ox + CGFloat(316.0 + cheekShiftX - cheekRx) * s,
-                    y: oy + CGFloat(532.0 + cheekShiftY - cheekRy) * s,
-                    width: CGFloat(cheekRx * 2.0) * s,
-                    height: CGFloat(cheekRy * 2.0) * s
-                )
-                let rightCheek = CGRect(
-                    x: ox + CGFloat(684.0 + cheekShiftX - cheekRx) * s,
-                    y: oy + CGFloat(532.0 + cheekShiftY - cheekRy) * s,
-                    width: CGFloat(cheekRx * 2.0) * s,
-                    height: CGFloat(cheekRy * 2.0) * s
-                )
-                ctx.fill(Path(ellipseIn: leftCheek), with: .color(RuzuMascot.kawaiiPeachBlush.opacity(blushAlpha)))
-                ctx.fill(Path(ellipseIn: rightCheek), with: .color(RuzuMascot.kawaiiPeachBlush.opacity(blushAlpha)))
+        var gloss = Path()
+        gloss.move(to: xf.pt(442, 292))
+        gloss.addCurve(to: xf.pt(294, 432), control1: xf.pt(392, 332), control2: xf.pt(336, 382))
+        ctx.stroke(
+            gloss,
+            with: .color(Color.white.opacity(isDarkMode ? 0.08 : 0.14)),
+            style: StrokeStyle(lineWidth: 20.0 * xf.s, lineCap: .round)
+        )
+
+        let clampedBloom = min(max(pose.cheekBloom, 0.0), 1.0)
+        let shieldAttenuation = max(0.0, 1.0 - max(0.0, pose.browMode) * 0.85)
+        let baseBlushAlpha = isDarkMode ? 0.28 : 0.44
+        let peakBlushBoost = isDarkMode ? 0.36 : 0.30
+        let blushAlpha = (baseBlushAlpha + peakBlushBoost * clampedBloom) * shieldAttenuation
+        guard blushAlpha > 0.02 else { return }
+
+        let cheekShiftX = pose.gazeX * 0.30
+        let cheekShiftY = pose.gazeY * 0.18 - clampedBloom * 5.0
+        let cheekRx = 46.0 + 6.0 * clampedBloom
+        let cheekRy = 24.0
+        let leftCheek = xf.ellipseRect(cx: 312.0 + cheekShiftX, cy: 538.0 + cheekShiftY, rx: cheekRx, ry: cheekRy)
+        let rightCheek = xf.ellipseRect(cx: 688.0 + cheekShiftX, cy: 538.0 + cheekShiftY, rx: cheekRx, ry: cheekRy)
+        ctx.fill(Path(ellipseIn: leftCheek), with: .color(RuzuMascot.kawaiiPeachBlush.opacity(blushAlpha)))
+        ctx.fill(Path(ellipseIn: rightCheek), with: .color(RuzuMascot.kawaiiPeachBlush.opacity(blushAlpha)))
+    }
+
+    private func drawOvalEyes(in ctx: inout GraphicsContext, xf: CanvasTransform) {
+        let clampedHappy = min(max(pose.happyArc, 0.0), 1.0)
+        let ovalAlpha = 1.0 - clampedHappy
+        guard ovalAlpha > 0.01 else { return }
+
+        let gx = pose.gazeX
+        let gy = pose.gazeY
+        let eyeRx = showKawaiiDetails ? 44.0 : 40.0
+        let eyeBaseRy = showKawaiiDetails ? 48.0 : 43.0
+        let leftScale = max(0.10, pose.eyeScaleY * max(0.5, pose.leftEyeSquint))
+        let rightScale = max(0.10, pose.eyeScaleY)
+        let leftRy = max(5.0, eyeBaseRy * leftScale)
+        let rightRy = max(5.0, eyeBaseRy * rightScale)
+
+        let leftCenterX = 376.0 + gx
+        let rightCenterX = 624.0 + gx
+        let eyeCenterY = 472.0 + gy
+
+        let leftEye = xf.ellipseRect(cx: leftCenterX, cy: eyeCenterY, rx: eyeRx, ry: leftRy)
+        let rightEye = xf.ellipseRect(cx: rightCenterX, cy: eyeCenterY, rx: eyeRx, ry: rightRy)
+        ctx.fill(Path(ellipseIn: leftEye), with: .color(faceColor.opacity(ovalAlpha)))
+        ctx.fill(Path(ellipseIn: rightEye), with: .color(faceColor.opacity(ovalAlpha)))
+
+        if pose.eyeScaleY > 0.45 {
+            let hlAlpha = ovalAlpha * min(1.0, (pose.eyeScaleY - 0.45) / 0.35)
+            let hlX = gx * 1.15
+            let hlY = gy * 1.15
+            let mainR = showKawaiiDetails ? 15.5 : 13.0
+            let leftHl = xf.ellipseRect(cx: 363.0 + hlX, cy: 451.0 + hlY, rx: mainR, ry: mainR)
+            let rightHl = xf.ellipseRect(cx: 611.0 + hlX, cy: 451.0 + hlY, rx: mainR, ry: mainR)
+            ctx.fill(Path(ellipseIn: leftHl), with: .color(catchlightColor.opacity(hlAlpha)))
+            ctx.fill(Path(ellipseIn: rightHl), with: .color(catchlightColor.opacity(hlAlpha)))
+
+            if showKawaiiDetails && pose.eyeScaleY > 0.68 {
+                let microR = 6.5
+                let microAlpha = hlAlpha * 0.90
+                let leftMicroY = eyeCenterY + 21.0 * leftScale
+                let rightMicroY = eyeCenterY + 21.0 * rightScale
+                let leftMicro = xf.ellipseRect(cx: 394.0 + gx * 1.05, cy: leftMicroY, rx: microR, ry: microR)
+                let rightMicro = xf.ellipseRect(cx: 642.0 + gx * 1.05, cy: rightMicroY, rx: microR, ry: microR)
+                ctx.fill(Path(ellipseIn: leftMicro), with: .color(catchlightColor.opacity(microAlpha)))
+                ctx.fill(Path(ellipseIn: rightMicro), with: .color(catchlightColor.opacity(microAlpha)))
             }
+        }
+    }
 
-            // Standard glossy oval eyes + double specular catchlights
-            let ovalAlpha = Double(1.0 - clampedHappy)
-            if ovalAlpha > 0.01 {
-                let eyeW = showKawaiiDetails ? 76.0 : 72.0
-                let eyeBaseH = showKawaiiDetails ? 86.0 : 80.0
-                let eyeH = max(8.0, eyeBaseH * Double(eyeScaleY))
-                let leftEye = CGRect(
-                    x: ox + CGFloat(379.0 + gx - eyeW / 2.0) * s,
-                    y: oy + CGFloat(477.0 + gy - eyeH / 2.0) * s,
-                    width: CGFloat(eyeW) * s,
-                    height: CGFloat(eyeH) * s
-                )
-                let rightEye = CGRect(
-                    x: ox + CGFloat(621.0 + gx - eyeW / 2.0) * s,
-                    y: oy + CGFloat(477.0 + gy - eyeH / 2.0) * s,
-                    width: CGFloat(eyeW) * s,
-                    height: CGFloat(eyeH) * s
-                )
-                ctx.fill(Path(ellipseIn: leftEye), with: .color(faceColor.opacity(ovalAlpha)))
-                ctx.fill(Path(ellipseIn: rightEye), with: .color(faceColor.opacity(ovalAlpha)))
+    private func drawHappyEyes(in ctx: inout GraphicsContext, xf: CanvasTransform) {
+        let clampedHappy = min(max(pose.happyArc, 0.0), 1.0)
+        guard clampedHappy > 0.01 else { return }
 
-                if eyeScaleY > 0.45 {
-                    let hlAlpha = ovalAlpha * Double(min(1.0, (eyeScaleY - 0.45) / 0.35))
-                    let hlX = gx * 1.18
-                    let hlY = gy * 1.18
-                    let mainR = showKawaiiDetails ? 13.0 : 11.5
-                    let leftHl = CGRect(
-                        x: ox + CGFloat(368.0 + hlX - mainR) * s,
-                        y: oy + CGFloat(457.0 + hlY - mainR) * s,
-                        width: CGFloat(mainR * 2.0) * s,
-                        height: CGFloat(mainR * 2.0) * s
-                    )
-                    let rightHl = CGRect(
-                        x: ox + CGFloat(610.0 + hlX - mainR) * s,
-                        y: oy + CGFloat(457.0 + hlY - mainR) * s,
-                        width: CGFloat(mainR * 2.0) * s,
-                        height: CGFloat(mainR * 2.0) * s
-                    )
-                    ctx.fill(Path(ellipseIn: leftHl), with: .color(catchlightColor.opacity(hlAlpha)))
-                    ctx.fill(Path(ellipseIn: rightHl), with: .color(catchlightColor.opacity(hlAlpha)))
+        let gx = pose.gazeX * 0.5
+        let gy = pose.gazeY * 0.5
+        let arcStyle = StrokeStyle(lineWidth: (showKawaiiDetails ? 28.0 : 24.0) * xf.s, lineCap: .round)
 
-                    // Bottom-right twinkling micro-catchlight (when size >= 36, scaled inside closing eye)
-                    if showKawaiiDetails && eyeScaleY > 0.68 {
-                        let microR = 5.4
-                        let microAlpha = hlAlpha * 0.88
-                        let microY = 477.0 + 19.0 * Double(eyeScaleY) + gy * 1.05
-                        let leftMicro = CGRect(
-                            x: ox + CGFloat(395.0 + gx * 1.05 - microR) * s,
-                            y: oy + CGFloat(microY - microR) * s,
-                            width: CGFloat(microR * 2.0) * s,
-                            height: CGFloat(microR * 2.0) * s
-                        )
-                        let rightMicro = CGRect(
-                            x: ox + CGFloat(637.0 + gx * 1.05 - microR) * s,
-                            y: oy + CGFloat(microY - microR) * s,
-                            width: CGFloat(microR * 2.0) * s,
-                            height: CGFloat(microR * 2.0) * s
-                        )
-                        ctx.fill(Path(ellipseIn: leftMicro), with: .color(catchlightColor.opacity(microAlpha)))
-                        ctx.fill(Path(ellipseIn: rightMicro), with: .color(catchlightColor.opacity(microAlpha)))
-                    }
-                }
-            }
+        var leftArc = Path()
+        leftArc.move(to: xf.pt(332 + gx, 488 + gy))
+        leftArc.addCurve(
+            to: xf.pt(420 + gx, 488 + gy),
+            control1: xf.pt(354 + gx, 432 + gy),
+            control2: xf.pt(398 + gx, 432 + gy)
+        )
+        var rightArc = Path()
+        rightArc.move(to: xf.pt(580 + gx, 488 + gy))
+        rightArc.addCurve(
+            to: xf.pt(668 + gx, 488 + gy),
+            control1: xf.pt(602 + gx, 432 + gy),
+            control2: xf.pt(646 + gx, 432 + gy)
+        )
+        ctx.stroke(leftArc, with: .color(faceColor.opacity(clampedHappy)), style: arcStyle)
+        ctx.stroke(rightArc, with: .color(faceColor.opacity(clampedHappy)), style: arcStyle)
+    }
 
-            // Super happy ^ ^ curved cartoon eyes
-            if clampedHappy > 0.01 {
-                let arcStyle = StrokeStyle(lineWidth: (showKawaiiDetails ? 26.0 : 22.0) * s, lineCap: .round)
-                var leftArc = Path()
-                leftArc.move(to: pt(339 + gx * 0.5, 488 + gy * 0.5))
-                leftArc.addCurve(
-                    to: pt(419 + gx * 0.5, 488 + gy * 0.5),
-                    control1: pt(359 + gx * 0.5, 438 + gy * 0.5),
-                    control2: pt(399 + gx * 0.5, 438 + gy * 0.5)
-                )
-                var rightArc = Path()
-                rightArc.move(to: pt(581 + gx * 0.5, 488 + gy * 0.5))
-                rightArc.addCurve(
-                    to: pt(661 + gx * 0.5, 488 + gy * 0.5),
-                    control1: pt(601 + gx * 0.5, 438 + gy * 0.5),
-                    control2: pt(641 + gx * 0.5, 438 + gy * 0.5)
-                )
-                ctx.stroke(leftArc, with: .color(faceColor.opacity(Double(clampedHappy))), style: arcStyle)
-                ctx.stroke(rightArc, with: .color(faceColor.opacity(Double(clampedHappy))), style: arcStyle)
-            }
+    private func drawEyebrows(in ctx: inout GraphicsContext, xf: CanvasTransform) {
+        let clampedHappy = min(max(pose.happyArc, 0.0), 1.0)
+        let browVisibility = 1.0 - clampedHappy
+        guard browVisibility > 0.05 else { return }
 
-            // Closed gentle smile line (crossfades out when open happy D mouth blooms)
-            let mouthOffsetX = gx * 0.28
-            let mouthOffsetY = gy * 0.20
-            let closedAlpha = Double(1.0 - clampedOpen)
-            if closedAlpha > 0.01 {
-                let curveY = 522.0 + Double(smileCurve)
-                var smile = Path()
-                smile.move(to: pt(454 + mouthOffsetX, 522 + mouthOffsetY))
-                smile.addCurve(
-                    to: pt(546 + mouthOffsetX, 522 + mouthOffsetY),
-                    control1: pt(472 + mouthOffsetX, curveY + mouthOffsetY),
-                    control2: pt(528 + mouthOffsetX, curveY + mouthOffsetY)
-                )
-                ctx.stroke(
-                    smile,
-                    with: .color(faceColor.opacity(closedAlpha)),
-                    style: StrokeStyle(lineWidth: 21.0 * s, lineCap: .round)
-                )
-            }
+        let gx = pose.gazeX * 0.45
+        let gy = pose.gazeY * 0.45
 
-            // Cheerful open cartoon happy D mouth with cute clipped peach tongue crescent
-            if clampedOpen > 0.01 {
-                let openAlpha = Double(clampedOpen)
-                let mScale = 0.70 + 0.30 * Double(clampedOpen)
-                func mpt(_ x: Double, _ y: Double) -> CGPoint {
-                    let sx = 500.0 + (x - 500.0) * mScale + mouthOffsetX
-                    let sy = 536.0 + (y - 536.0) * mScale + mouthOffsetY
-                    return pt(sx, sy)
-                }
+        // Determined angled Sentinel eyebrows (\ /) when browMode > 0
+        let shieldStrength = min(max(pose.browMode, 0.0), 1.0) * browVisibility
+        if shieldStrength > 0.05 {
+            let browStyle = StrokeStyle(lineWidth: 24.0 * xf.s, lineCap: .round)
+            var leftBrow = Path()
+            leftBrow.move(to: xf.pt(324 + gx, 398 + gy))
+            leftBrow.addLine(to: xf.pt(428 + gx, 426 + gy))
+            var rightBrow = Path()
+            rightBrow.move(to: xf.pt(676 + gx, 398 + gy))
+            rightBrow.addLine(to: xf.pt(572 + gx, 426 + gy))
+            ctx.stroke(leftBrow, with: .color(faceColor.opacity(shieldStrength)), style: browStyle)
+            ctx.stroke(rightBrow, with: .color(faceColor.opacity(shieldStrength)), style: browStyle)
+        }
 
-                var dMouth = Path()
-                dMouth.move(to: mpt(438, 518))
-                dMouth.addQuadCurve(to: mpt(562, 518), control: mpt(500, 526))
-                dMouth.addCurve(
-                    to: mpt(438, 518),
-                    control1: mpt(562, 586),
-                    control2: mpt(438, 586)
-                )
-                dMouth.closeSubpath()
+        // Curious raised right eyebrow when browMode < 0 (.thinking)
+        let curiousStrength = min(max(-pose.browMode, 0.0), 1.0) * browVisibility
+        if curiousStrength > 0.05 {
+            let browStyle = StrokeStyle(lineWidth: 20.0 * xf.s, lineCap: .round)
+            var rightCurio = Path()
+            rightCurio.move(to: xf.pt(586 + gx, 398 + gy))
+            rightCurio.addQuadCurve(
+                to: xf.pt(668 + gx, 394 + gy),
+                control: xf.pt(628 + gx, 372 + gy)
+            )
+            ctx.stroke(rightCurio, with: .color(faceColor.opacity(curiousStrength)), style: browStyle)
+        }
+    }
 
-                ctx.fill(dMouth, with: .color(faceColor.opacity(openAlpha)))
+    private func drawMouth(in ctx: inout GraphicsContext, xf: CanvasTransform) {
+        let mouthOffsetX = pose.gazeX * 0.26
+        let mouthOffsetY = pose.gazeY * 0.18
+        let clampedOpen = min(max(pose.openMouth, 0.0), 1.0)
+        let clampedO = min(max(pose.oMouth, 0.0), 1.0)
+        let clampedSpeak = min(max(pose.speakOpen, 0.0), 1.0)
 
+        // 1. Animated talking mouth (.speaking): dynamic rhythmic oval/D with subtle peach tongue peek
+        if clampedSpeak > 0.02 {
+            let rx = 38.0 + 18.0 * clampedSpeak
+            let ry = 16.0 + 28.0 * clampedSpeak
+            let cx = 500.0 + mouthOffsetX
+            let cy = 548.0 + mouthOffsetY
+            let mouthRect = xf.ellipseRect(cx: cx, cy: cy, rx: rx, ry: ry)
+            let mouthPath = Path(ellipseIn: mouthRect)
+            ctx.fill(mouthPath, with: .color(faceColor.opacity(clampedSpeak)))
+
+            if clampedSpeak > 0.35 {
                 ctx.drawLayer { layerCtx in
-                    layerCtx.clip(to: dMouth)
-                    let tRx = 44.0 * mScale
-                    let tRy = 26.0 * mScale
-                    let tCenter = mpt(500, 576)
-                    let tongueRect = CGRect(
-                        x: tCenter.x - CGFloat(tRx) * s,
-                        y: tCenter.y - CGFloat(tRy) * s,
-                        width: CGFloat(tRx * 2.0) * s,
-                        height: CGFloat(tRy * 2.0) * s
-                    )
+                    layerCtx.clip(to: mouthPath)
+                    let tongueRect = xf.ellipseRect(cx: cx, cy: cy + ry * 0.72, rx: rx * 0.72, ry: ry * 0.62)
                     layerCtx.fill(
                         Path(ellipseIn: tongueRect),
-                        with: .color(RuzuMascot.kawaiiPeachBlush.opacity(openAlpha))
+                        with: .color(RuzuMascot.kawaiiPeachBlush.opacity(clampedSpeak))
                     )
                 }
+            }
+        }
 
-                ctx.stroke(
-                    dMouth,
-                    with: .color(faceColor.opacity(openAlpha)),
-                    style: StrokeStyle(lineWidth: 10.0 * s, lineJoin: .round)
+        // 2. Curious / pensive "o" mouth (.thinking & .browsing)
+        let oEffective = clampedO * (1.0 - clampedSpeak) * (1.0 - clampedOpen)
+        if oEffective > 0.02 {
+            let isThinking = pose.browMode < -0.2
+            let cx = 500.0 + mouthOffsetX + (isThinking ? 12.0 : 0.0)
+            let cy = 550.0 + mouthOffsetY
+            let rx = 25.0 + 5.0 * oEffective
+            let ry = 23.0 + 5.0 * oEffective
+            let oRect = xf.ellipseRect(cx: cx, cy: cy, rx: rx, ry: ry)
+            ctx.fill(Path(ellipseIn: oRect), with: .color(faceColor.opacity(oEffective)))
+            // Soft inner cavity ring for unmistakable cartoon "o" silhouette
+            let innerRect = xf.ellipseRect(cx: cx, cy: cy, rx: rx * 0.44, ry: ry * 0.44)
+            ctx.fill(Path(ellipseIn: innerRect), with: .color(bodyColor.opacity(oEffective * 0.88)))
+        }
+
+        // 3. Cheerful open cartoon happy D mouth with clipped peach tongue (.happy, .launch, .listening)
+        let openEffective = clampedOpen * (1.0 - clampedSpeak)
+        if openEffective > 0.02 {
+            let mScale = 0.68 + 0.32 * openEffective
+            func mpt(_ x: Double, _ y: Double) -> CGPoint {
+                let sx = 500.0 + (x - 500.0) * mScale + mouthOffsetX
+                let sy = 538.0 + (y - 538.0) * mScale + mouthOffsetY
+                return xf.pt(sx, sy)
+            }
+
+            var dMouth = Path()
+            dMouth.move(to: mpt(432, 518))
+            dMouth.addQuadCurve(to: mpt(568, 518), control: mpt(500, 526))
+            dMouth.addCurve(
+                to: mpt(432, 518),
+                control1: mpt(568, 594),
+                control2: mpt(432, 594)
+            )
+            dMouth.closeSubpath()
+
+            ctx.fill(dMouth, with: .color(faceColor.opacity(openEffective)))
+
+            ctx.drawLayer { layerCtx in
+                layerCtx.clip(to: dMouth)
+                let tRx = 48.0 * mScale
+                let tRy = 28.0 * mScale
+                let tCenter = mpt(500, 580)
+                let tongueRect = CGRect(
+                    x: tCenter.x - CGFloat(tRx) * xf.s,
+                    y: tCenter.y - CGFloat(tRy) * xf.s,
+                    width: CGFloat(tRx * 2.0) * xf.s,
+                    height: CGFloat(tRy * 2.0) * xf.s
+                )
+                layerCtx.fill(
+                    Path(ellipseIn: tongueRect),
+                    with: .color(RuzuMascot.kawaiiPeachBlush.opacity(openEffective))
                 )
             }
+
+            ctx.stroke(
+                dMouth,
+                with: .color(faceColor.opacity(openEffective)),
+                style: StrokeStyle(lineWidth: 11.0 * xf.s, lineJoin: .round)
+            )
+        }
+
+        // 4. Closed bold smile / calm resolute Sentinel mouth (.idle, .shield)
+        let closedAlpha = max(0.0, 1.0 - clampedOpen) * max(0.0, 1.0 - clampedO) * max(0.0, 1.0 - clampedSpeak)
+        if closedAlpha > 0.02 {
+            let baseY = 532.0 + mouthOffsetY
+            let curveY = baseY + pose.smileCurve
+            let halfSpan = pose.browMode > 0.4 ? 38.0 : 50.0
+            var smile = Path()
+            smile.move(to: xf.pt(500.0 - halfSpan + mouthOffsetX, baseY))
+            smile.addCurve(
+                to: xf.pt(500.0 + halfSpan + mouthOffsetX, baseY),
+                control1: xf.pt(500.0 - halfSpan * 0.56 + mouthOffsetX, curveY),
+                control2: xf.pt(500.0 + halfSpan * 0.56 + mouthOffsetX, curveY)
+            )
+            ctx.stroke(
+                smile,
+                with: .color(faceColor.opacity(closedAlpha)),
+                style: StrokeStyle(lineWidth: 26.0 * xf.s, lineCap: .round)
+            )
         }
     }
 }
@@ -1332,7 +1551,7 @@ struct RuzuOrb: View {
 
 /// Compact free-standing Ruzu mascot emblem with integrated live connection status dot for floating headers.
 struct RuzuSealBadge: View {
-    var size: CGFloat = 28
+    var size: CGFloat = 42
     var state: RuzuMascotState = .idle
     var statusColor: Color? = nil
     var isPulsing: Bool = false
@@ -1351,7 +1570,7 @@ struct RuzuSealBadge: View {
                 )
 
             if let statusColor {
-                let dotSize = max(8.0, size * 0.30)
+                let dotSize = max(8.5, min(11.0, size * 0.26))
                 ZStack {
                     if isPulsing && !reduceMotion {
                         TimelineView(.animation(paused: reduceMotion)) { timeline in
@@ -1360,8 +1579,8 @@ struct RuzuSealBadge: View {
                             Circle()
                                 .fill(statusColor.opacity(0.55 * (1.0 - phase)))
                                 .frame(
-                                    width: dotSize * CGFloat(1.0 + 0.90 * phase),
-                                    height: dotSize * CGFloat(1.0 + 0.90 * phase)
+                                    width: dotSize * CGFloat(1.0 + 0.85 * phase),
+                                    height: dotSize * CGFloat(1.0 + 0.85 * phase)
                                 )
                         }
                     }
@@ -1373,7 +1592,7 @@ struct RuzuSealBadge: View {
                                 .stroke(RuzuTheme.bg, lineWidth: 1.75)
                         )
                 }
-                .offset(x: 2, y: 2)
+                .offset(x: 1, y: 1)
             }
         }
         .frame(width: size, height: size)

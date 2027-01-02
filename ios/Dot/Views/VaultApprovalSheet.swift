@@ -24,8 +24,8 @@ struct VaultApprovalSheet: View {
                 Form {
                     Section {
                         HStack(spacing: 16) {
-                            RuzuMascot(size: 38, state: .shield, showSealBackground: false)
-                                .padding(6)
+                            RuzuMascot(size: 56, state: .shield, showSealBackground: false)
+                                .padding(8)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(tr("Gardien Sentinel", "Sentinel Keeper"))
                                     .font(.caption.weight(.semibold))

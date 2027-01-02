@@ -55,7 +55,6 @@ import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.VoiceSpeaker
 import com.agydots.dot.ui.components.RuzuLaunchReveal
 import com.agydots.dot.ui.tr
-import com.agydots.dot.ui.screens.ConnectorsAndVaultContent
 import com.agydots.dot.ui.screens.ExtensionsSheet
 import com.agydots.dot.ui.screens.FrictionReportSheet
 import com.agydots.dot.ui.screens.LiveBrowserDialog
@@ -63,7 +62,9 @@ import com.agydots.dot.ui.screens.MemoryActivitySheet
 import com.agydots.dot.ui.screens.MobileWebLoginDialog
 import com.agydots.dot.ui.screens.OnboardingScreen
 import com.agydots.dot.ui.screens.PermissionsSheet
+import com.agydots.dot.ui.screens.PluginsTabContent
 import com.agydots.dot.ui.screens.RoutinesSheet
+import com.agydots.dot.ui.screens.SafePassTabContent
 import com.agydots.dot.ui.screens.SettingsSheet
 import com.agydots.dot.ui.screens.ThreadScreen
 import com.agydots.dot.ui.screens.ThreadsSheet
@@ -594,19 +595,11 @@ class MainActivity : FragmentActivity() {
                         emailPresets = state.emailPresets,
                         remoteMcpPresets = state.remoteMcpPresets,
                         isBusyConnector = state.isBusyConnector,
-                        externalChannels = state.externalChannels,
-                        isBusyChannel = state.isBusyChannel,
-                        lastCreatedWebhookSecret = state.lastCreatedWebhookSecret,
                         gpmConfig = state.gpmConfig,
                         isActivatingGpm = state.isConnectingGoogle,
                         connectedSites = state.connectedSites,
                         statusMessage = state.extensionStatusMessage,
                         onDismiss = { viewModel.setExtensionsOpen(false) },
-                        onSetupTelegram = viewModel::setupTelegramChannel,
-                        onRegenerateTelegramPairingCode = viewModel::regenerateTelegramPairingCode,
-                        onSetupWebhook = viewModel::setupWebhookChannel,
-                        onUpdateChannel = viewModel::updateChannel,
-                        onDeleteChannel = viewModel::deleteChannel,
                         onStartGoogleOAuth = viewModel::startGoogleConnector,
                         onConfigureEmailImap = viewModel::configureEmailImap,
                         onAddRemoteMcp = viewModel::addRemoteMcpConnector,
@@ -614,9 +607,6 @@ class MainActivity : FragmentActivity() {
                         onRefreshRemoteMcp = viewModel::refreshRemoteMcpConnector,
                         onUpdateConnector = viewModel::updateConnector,
                         onDisconnectConnector = viewModel::disconnectConnector,
-                        gatewayOverview = state.gatewayOverview,
-                        onBridgeEngineMcp = viewModel::bridgeEngineMcp,
-                        onRemoveBridgedStdio = viewModel::removeBridgedStdio,
                         onActivateGpm = viewModel::activateGooglePasswordManager,
                         onToggleGpmAuthorized = viewModel::setGpmAuthorized,
                         onDisconnectSite = viewModel::disconnectSite
@@ -784,6 +774,8 @@ class MainActivity : FragmentActivity() {
                         initialTab = state.settingsInitialTab,
                         activeConnectorsCount = activeConnCount,
                         focusEngines = state.settingsFocusEngines,
+                        gatewayOverview = state.gatewayOverview,
+                        isBusyGateway = state.isBusyConnector,
                         engineAuthSheetEngineId = state.engineAuthSheetEngineId,
                         engineAuthSession = state.engineAuthSession,
                         isStartingEngineAuth = state.isStartingEngineAuth,
@@ -802,12 +794,16 @@ class MainActivity : FragmentActivity() {
                             viewModel.saveEngineCredentials(engineId, apiKey, activate = true)
                         },
                         onDeleteEngineCredentials = viewModel::deleteEngineCredentials,
+                        onBridgeEngineMcp = viewModel::bridgeEngineMcp,
+                        onRemoveBridgedStdio = viewModel::removeBridgedStdio,
                         onOpenEngineAuth = viewModel::openEngineAuth,
                         onDismissEngineAuth = viewModel::dismissEngineAuth,
                         onStartEngineOAuth = viewModel::startEngineOAuth,
                         onReopenEngineAuthUrl = viewModel::reopenEngineAuthUrl,
                         onReopenEngineAuthLiveBrowser = viewModel::reopenEngineAuthLiveBrowser,
-                        onCompleteEngineOAuth = viewModel::completeEngineOAuth,
+                        onCompleteEngineOAuth = { engineId, input ->
+                            viewModel.completeEngineOAuth(engineId, input)
+                        },
                         onDismiss = { viewModel.setSettingsOpen(false) },
                         onTest = viewModel::testConnection,
                         onSave = viewModel::saveSettings,
@@ -824,38 +820,32 @@ class MainActivity : FragmentActivity() {
                             viewModel.setSettingsOpen(false)
                             viewModel.openGoogleSignInInLiveBrowser()
                         },
-                        authAndVaultContent = {
-                            ConnectorsAndVaultContent(
+                        safePassContent = {
+                            SafePassTabContent(
+                                gpmConfig = state.gpmConfig,
+                                isActivatingGpm = state.isConnectingGoogle,
+                                connectedSites = state.connectedSites,
+                                statusMessage = state.extensionStatusMessage,
+                                onActivateGpm = viewModel::activateGooglePasswordManager,
+                                onToggleGpmAuthorized = viewModel::setGpmAuthorized,
+                                onDisconnectSite = viewModel::disconnectSite
+                            )
+                        },
+                        pluginsContent = {
+                            PluginsTabContent(
                                 serverUrl = state.config.serverUrl,
                                 connectors = state.connectors,
                                 emailPresets = state.emailPresets,
                                 remoteMcpPresets = state.remoteMcpPresets,
                                 isBusyConnector = state.isBusyConnector,
-                                externalChannels = state.externalChannels,
-                                isBusyChannel = state.isBusyChannel,
-                                lastCreatedWebhookSecret = state.lastCreatedWebhookSecret,
-                                gpmConfig = state.gpmConfig,
-                                isActivatingGpm = state.isConnectingGoogle,
-                                connectedSites = state.connectedSites,
                                 statusMessage = state.extensionStatusMessage,
-                                onSetupTelegram = viewModel::setupTelegramChannel,
-                                onRegenerateTelegramPairingCode = viewModel::regenerateTelegramPairingCode,
-                                onSetupWebhook = viewModel::setupWebhookChannel,
-                                onUpdateChannel = viewModel::updateChannel,
-                                onDeleteChannel = viewModel::deleteChannel,
                                 onStartGoogleOAuth = viewModel::startGoogleConnector,
                                 onConfigureEmailImap = viewModel::configureEmailImap,
                                 onAddRemoteMcp = viewModel::addRemoteMcpConnector,
                                 onStartMcpOAuth = viewModel::startMcpOAuth,
                                 onRefreshRemoteMcp = viewModel::refreshRemoteMcpConnector,
                                 onUpdateConnector = viewModel::updateConnector,
-                                onDisconnectConnector = viewModel::disconnectConnector,
-                                gatewayOverview = state.gatewayOverview,
-                                onBridgeEngineMcp = viewModel::bridgeEngineMcp,
-                                onRemoveBridgedStdio = viewModel::removeBridgedStdio,
-                                onActivateGpm = viewModel::activateGooglePasswordManager,
-                                onToggleGpmAuthorized = viewModel::setGpmAuthorized,
-                                onDisconnectSite = viewModel::disconnectSite
+                                onDisconnectConnector = viewModel::disconnectConnector
                             )
                         }
                     )

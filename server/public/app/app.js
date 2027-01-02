@@ -677,15 +677,52 @@ function humanToolAction(tool, finished = false) {
   return finished ? "Action effectuée" : "Ruzu travaille…";
 }
 
-function bareHouseMascotSvg(size = 24, thinking = true) {
+function bareHouseMascotSvg(size = 46, mode = true) {
+  const stateMode = mode === true ? "thinking" : mode === false ? "idle" : String(mode || "idle");
+  const isThinking = stateMode === "thinking";
+  const isBrowsing = stateMode === "browsing";
+  const cls = isBrowsing ? "browsing" : isThinking ? "thinking" : "idle";
+
+  let faceHtml = "";
+  if (isThinking) {
+    // Thinking: eyes shifted clearly up-right, slight curious left squint + raised right brow + pensive "o" mouth
+    faceHtml =
+      `<ellipse class="ruzu-eye ruzu-feature" cx="403" cy="462" rx="44" ry="40" fill="#B83A24" />` +
+      `<circle class="ruzu-eye-glint ruzu-glint" cx="394" cy="444" r="13" fill="#F5F2E9" />` +
+      `<ellipse class="ruzu-eye ruzu-feature" cx="645" cy="458" rx="44" ry="48" fill="#B83A24" />` +
+      `<circle class="ruzu-eye-glint ruzu-glint" cx="635" cy="436" r="14" fill="#F5F2E9" />` +
+      `<path class="ruzu-feature-stroke" d="M 604 392 C 626 374 662 374 684 390" fill="none" stroke="#B83A24" stroke-width="18" stroke-linecap="round" />` +
+      `<ellipse class="ruzu-feature-stroke" cx="506" cy="548" rx="22" ry="18" fill="none" stroke="#B83A24" stroke-width="24" />`;
+  } else if (isBrowsing) {
+    // Browsing: wide alert eyes scanning horizontally + small curious "o" mouth
+    faceHtml =
+      `<g class="ruzu-eyes-scan">` +
+        `<ellipse class="ruzu-eye ruzu-feature" cx="379" cy="474" rx="46" ry="50" fill="#B83A24" />` +
+        `<circle class="ruzu-eye-glint ruzu-glint" cx="368" cy="452" r="15" fill="#F5F2E9" />` +
+        `<circle class="ruzu-eye-glint ruzu-glint" cx="392" cy="488" r="6" fill="#F5F2E9" />` +
+        `<ellipse class="ruzu-eye ruzu-feature" cx="621" cy="474" rx="46" ry="50" fill="#B83A24" />` +
+        `<circle class="ruzu-eye-glint ruzu-glint" cx="610" cy="452" r="15" fill="#F5F2E9" />` +
+        `<circle class="ruzu-eye-glint ruzu-glint" cx="634" cy="488" r="6" fill="#F5F2E9" />` +
+      `</g>` +
+      `<ellipse class="ruzu-feature-stroke" cx="500" cy="552" rx="20" ry="17" fill="none" stroke="#B83A24" stroke-width="24" />`;
+  } else {
+    // Idle: big sparkling eyes (double glint), warm generous smile, soft rosy cheeks
+    faceHtml =
+      `<ellipse class="ruzu-eye ruzu-feature" cx="379" cy="476" rx="44" ry="48" fill="#B83A24" />` +
+      `<circle class="ruzu-eye-glint ruzu-glint" cx="368" cy="454" r="14.5" fill="#F5F2E9" />` +
+      `<circle class="ruzu-eye-glint ruzu-glint" cx="392" cy="490" r="6" fill="#F5F2E9" />` +
+      `<ellipse class="ruzu-eye ruzu-feature" cx="621" cy="476" rx="44" ry="48" fill="#B83A24" />` +
+      `<circle class="ruzu-eye-glint ruzu-glint" cx="610" cy="454" r="14.5" fill="#F5F2E9" />` +
+      `<circle class="ruzu-eye-glint ruzu-glint" cx="634" cy="490" r="6" fill="#F5F2E9" />` +
+      `<path class="ruzu-feature-stroke" d="M 446 532 C 470 564 530 564 554 532" fill="none" stroke="#B83A24" stroke-width="26" stroke-linecap="round" />`;
+  }
+
   return (
-    `<svg class="ruzu-house-svg ${thinking ? "thinking" : ""}" viewBox="180 200 640 580" width="${size}" height="${size}" aria-hidden="true">` +
-      `<path fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />` +
-      `<ellipse class="ruzu-eye" cx="379" cy="477" rx="36" ry="40" fill="#B83A24" />` +
-      `<circle class="ruzu-eye-glint" cx="371" cy="458" r="11.5" fill="#F5F2E9" />` +
-      `<ellipse class="ruzu-eye" cx="621" cy="477" rx="36" ry="40" fill="#B83A24" />` +
-      `<circle class="ruzu-eye-glint" cx="613" cy="458" r="11.5" fill="#F5F2E9" />` +
-      `<path d="M 454 522 C 472 547 528 547 546 522" fill="none" stroke="#B83A24" stroke-width="20" stroke-linecap="round" />` +
+    `<svg class="ruzu-house-svg ${cls}" viewBox="205 220 590 540" width="${size}" height="${size}" aria-hidden="true">` +
+      `<path class="ruzu-body" fill="#F5F2E9" d="M 474 250 C 492 234 508 234 526 250 C 580 292 688 374 742 434 C 765 460 776 485 776 518 C 776 628 672 738 500 738 C 328 738 224 628 224 518 C 224 485 235 460 258 434 C 312 374 420 292 474 250 Z" />` +
+      `<ellipse class="ruzu-cheek" cx="316" cy="542" rx="46" ry="24" fill="#F29E8E" opacity="0.55" />` +
+      `<ellipse class="ruzu-cheek" cx="684" cy="542" rx="46" ry="24" fill="#F29E8E" opacity="0.55" />` +
+      faceHtml +
     `</svg>`
   );
 }
@@ -1677,12 +1714,10 @@ async function loadBrowserTabs() {
 
 function updateNavBadges() {
   const activeConn = state.connectors.filter((c) => c.id !== "web_fetch" && c.connected && c.enabled).length;
-  const activeChannels = state.channels.filter((ch) => ch.enabled).length;
-  const totalConn = activeConn + activeChannels;
   const connBadge = $("badge-connectors");
   if (connBadge) {
-    connBadge.textContent = String(totalConn);
-    connBadge.classList.toggle("hidden", totalConn === 0);
+    connBadge.textContent = String(activeConn);
+    connBadge.classList.toggle("hidden", activeConn === 0);
   }
 
   const activeRoutines = state.routines.filter((r) => r.enabled).length;
@@ -1706,14 +1741,15 @@ function updateNavBadges() {
 
 const VIEW_META = {
   chat: { title: "Fil principal", subtitle: "Assistant autonome souverain" },
-  connectors: { title: "Comptes & MCP", subtitle: "Services connectés et serveurs MCP protégés par Sentinel" },
+  connectors: { title: "Plugins", subtitle: "Services connectés et serveurs MCP protégés par Sentinel" },
   files: { title: "Fichiers & Livrables", subtitle: "Documents et exports générés sur ta VM" },
   browser: { title: "Navigateur Live", subtitle: "Chrome isolé de ta VM · Reprise en main directe" },
-  settings: { title: "Réglages", subtitle: "Ton IA, autorisations et serveur privé" },
+  settings: { title: "Réglages", subtitle: "Mon IA, préférences de l'app et serveur privé" },
 };
 
 function setSettingsTab(tab) {
-  const clean = tab === "permissions" || tab === "server" ? tab : "ai";
+  const normalized = tab === "permissions" ? "app" : tab;
+  const clean = normalized === "app" || normalized === "server" ? normalized : "ai";
   state.settingsTab = clean;
   $("settings-tabs")?.querySelectorAll("[data-stab]").forEach((btn) => {
     const active = btn.dataset.stab === clean;
@@ -1721,7 +1757,7 @@ function setSettingsTab(tab) {
     btn.setAttribute("aria-selected", active ? "true" : "false");
   });
   $("settings-panel-ai")?.classList.toggle("hidden", clean !== "ai");
-  $("settings-panel-permissions")?.classList.toggle("hidden", clean !== "permissions");
+  $("settings-panel-app")?.classList.toggle("hidden", clean !== "app");
   $("settings-panel-server")?.classList.toggle("hidden", clean !== "server");
 }
 
@@ -1753,7 +1789,6 @@ function navigateTo(view, opts = {}) {
     ensureBrowserPreviewPolling();
   } else if (valid === "connectors") {
     void loadConnectors();
-    void loadChannels();
   } else if (valid === "files") {
     void loadArtifacts();
   } else if (valid === "browser") {
@@ -1888,14 +1923,13 @@ function parseDeepLink(rawInput) {
   if (head === "routines" || head === "watchers" || head === "quiet-hours" || head === "profile" || head === "memory" || head === "activity") {
     return { kind: "view", view: "chat", canonicalHash: "#chat" };
   }
-  if (head === "extensions" || head === "connectors") return { kind: "view", view: "connectors", canonicalHash: "#extensions" };
-  if (head === "channels") {
-    return { kind: "view", view: "connectors", scrollTarget: "external-channels-section", canonicalHash: "#channels" };
+  if (head === "extensions" || head === "connectors" || head === "channels") {
+    return { kind: "view", view: "connectors", canonicalHash: "#extensions" };
   }
   if (head === "artifacts" || head === "files") return { kind: "view", view: "files", canonicalHash: "#artifacts" };
   if (head === "settings") return { kind: "view", view: "settings", canonicalHash: "#settings" };
   if (head === "permissions") {
-    return { kind: "view", view: "settings", settingsTab: "permissions", scrollTarget: "permissions-section", canonicalHash: "#permissions" };
+    return { kind: "view", view: "settings", settingsTab: "app", scrollTarget: "permissions-section", canonicalHash: "#permissions" };
   }
   if (head === "voice") return { kind: "view", view: "chat", canonicalHash: "#chat" };
   if (head === "chat" || head === "home") return { kind: "view", view: "chat", canonicalHash: "#chat" };
@@ -2350,7 +2384,7 @@ function renderChat(forceScrollBottom = false) {
 
     container.innerHTML =
       `<div class="chat-empty">` +
-        bareHouseMascotSvg(54, false) +
+        bareHouseMascotSvg(68, false) +
         `<h2>${escapeHtml(headline)}</h2>` +
         `<p>${escapeHtml(sub)}</p>` +
         `<div class="starter-grid">` +
@@ -2871,7 +2905,7 @@ function renderStreamingHtml(streaming) {
   return (
     `<div id="streaming-card" class="streaming-card">` +
       `<div class="thinking-header">` +
-        bareHouseMascotSvg(26, true) +
+        bareHouseMascotSvg(46, showBrowserPreview ? "browsing" : "thinking") +
         `<span id="streaming-header-label" class="thinking-label">${escapeHtml(statusLabel)}</span>` +
       `</div>` +
       `<div id="streaming-timeline-slot">${timelineHtml}</div>` +
@@ -3583,6 +3617,10 @@ function renderConnectors() {
 
   const natives = state.connectors.filter((c) => c.kind !== "remote_mcp");
   const remotes = state.connectors.filter((c) => c.kind === "remote_mcp");
+  const mcpCountEl = $("mcp-advanced-count");
+  if (mcpCountEl) {
+    mcpCountEl.textContent = remotes.length > 0 ? `(${remotes.length})` : "";
+  }
 
   nativeGrid.innerHTML = natives
     .map((c) => {
@@ -5045,14 +5083,15 @@ function renderEngineAuthModal() {
     } else {
       oauthContent =
         `<p class="muted small" style="margin:0">Utilise ton abonnement <strong>${escapeHtml(label)}</strong> sans frais API supplémentaires.</p>` +
-        `<div class="row-sm" style="flex-wrap:wrap">` +
-          `<button type="button" class="btn btn-primary btn-sm" data-modal-start-oauth="browser" ${flow.busy ? "disabled" : ""}>` +
-            (flow.busy ? `<span class="spinner-inline"></span><span>Préparation…</span>` : `Connexion auto dans le navigateur Ruzu`) +
+        `<div class="stack-sm">` +
+          `<button type="button" class="btn btn-primary btn-block" data-modal-start-oauth="browser" ${flow.busy ? "disabled" : ""}>` +
+            (flow.busy ? `<span class="spinner-inline"></span><span>Préparation…</span>` : `Connecter automatiquement (Navigateur sécurisé)`) +
           `</button>` +
-          `<button type="button" class="btn btn-secondary btn-sm" data-modal-start-oauth="external" ${flow.busy ? "disabled" : ""}>` +
-            `Ouvrir dans un nouvel onglet` +
+          `<button type="button" class="btn btn-secondary btn-sm btn-block" data-modal-start-oauth="external" ${flow.busy ? "disabled" : ""}>` +
+            `Ouvrir dans un nouvel onglet (manuel — copier l'URL localhost)` +
           `</button>` +
-        `</div>`;
+        `</div>` +
+        `<p class="muted small" style="margin:0">Le navigateur sécurisé s'exécute directement sur ta VM (retour automatique). En onglet manuel, l'erreur <code>localhost</code> finale est normale : copie simplement l'URL affichée et colle-la ici.</p>`;
     }
     parts.push(
       `<div class="engine-auth-section">` +
@@ -6499,103 +6538,32 @@ function bindEvents() {
     }
   });
 
-  // External Channels setup forms & one-time secret banner
-  $("btn-dismiss-webhook-secret").addEventListener("click", () => {
+  // External Channels UI removed from Web Companion (kept null-safe for backward compatibility)
+  $("btn-dismiss-webhook-secret")?.addEventListener("click", () => {
     state.webhookSecretReveal = null;
     renderWebhookSecretBanner();
   });
 
-  $("btn-copy-wh-inbound").addEventListener("click", async () => {
+  $("btn-copy-wh-inbound")?.addEventListener("click", async () => {
     const val = $("wh-reveal-inbound")?.textContent || "";
     if (!val) return;
     await navigator.clipboard.writeText(val).catch(() => {});
     showToast("URL entrante copiée.", "positive");
   });
 
-  $("btn-copy-wh-secret").addEventListener("click", async () => {
+  $("btn-copy-wh-secret")?.addEventListener("click", async () => {
     const val = $("wh-reveal-secret")?.textContent || "";
     if (!val) return;
     await navigator.clipboard.writeText(val).catch(() => {});
     showToast("Secret HMAC copié.", "positive");
   });
 
-  $("telegram-channel-form").addEventListener("submit", async (e) => {
+  $("telegram-channel-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = $("btn-save-telegram");
-    const botToken = $("tg-bot-token").value.trim();
-    if (!botToken) return;
-    btn.disabled = true;
-    try {
-      const data = await apiFetch("/api/channels/telegram", {
-        method: "POST",
-        body: {
-          botToken,
-          displayName: $("tg-display-name").value.trim() || undefined,
-          forwardWatchers: $("tg-forward-watchers").checked,
-          forwardSentinel: $("tg-forward-sentinel").checked,
-        },
-      });
-      $("tg-bot-token").value = "";
-      $("tg-display-name").value = "";
-      if (data?.pairingCode) {
-        state.telegramPairing = {
-          channelId: data?.channel?.id || null,
-          code: data.pairingCode,
-          expiresAt: data.pairingExpiresAt || Date.now() + 10 * 60_000,
-        };
-      }
-      if (Array.isArray(data?.channels)) state.channels = data.channels;
-      else await loadChannels();
-      renderExternalChannels();
-      updateNavBadges();
-      showToast("Bot Telegram connecté ! Envoie /pair avec le code affiché.", "positive");
-    } catch (err) {
-      showToast(err.message, "err");
-    } finally {
-      btn.disabled = false;
-    }
   });
 
-  $("webhook-channel-form").addEventListener("submit", async (e) => {
+  $("webhook-channel-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = $("btn-save-webhook");
-    const displayName = $("wh-display-name").value.trim();
-    const webhookUrl = $("wh-url").value.trim();
-    const secret = $("wh-secret").value.trim();
-    if (!displayName || !webhookUrl) return;
-    btn.disabled = true;
-    try {
-      const data = await apiFetch("/api/channels/webhook", {
-        method: "POST",
-        body: {
-          displayName,
-          webhookUrl,
-          secret: secret || undefined,
-          forwardWatchers: $("wh-forward-watchers").checked,
-          forwardSentinel: $("wh-forward-sentinel").checked,
-        },
-      });
-      $("wh-display-name").value = "";
-      $("wh-url").value = "";
-      $("wh-secret").value = "";
-      if (data?.inboundPath || data?.signingSecret) {
-        state.webhookSecretReveal = {
-          displayName,
-          inboundPath: data.inboundPath || `/api/channels/webhook/${data?.channel?.id || ""}/inbound`,
-          signingSecret: data.signingSecret || "",
-        };
-      }
-      if (Array.isArray(data?.channels)) state.channels = data.channels;
-      else await loadChannels();
-      renderExternalChannels();
-      updateNavBadges();
-      $("webhook-secret-banner")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      showToast("Pont Webhook créé. Conserve ton secret HMAC affiché ci-dessus.", "positive");
-    } catch (err) {
-      showToast(err.message, "err");
-    } finally {
-      btn.disabled = false;
-    }
   });
 
   // Routines, Proactive Watchers & Quiet Hours events

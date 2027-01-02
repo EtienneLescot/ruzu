@@ -2,8 +2,9 @@ import SwiftUI
 
 private enum SettingsTab: Int, CaseIterable, Identifiable {
     case ai = 0
-    case accounts = 1
-    case server = 2
+    case safepass = 1
+    case plugins = 2
+    case app = 3
 
     var id: Int { rawValue }
 }
@@ -18,7 +19,8 @@ struct SettingsSheet: View {
     @State private var selectedTab: SettingsTab = .ai
     @State private var serverUrl = ""
     @State private var authToken = ""
-    @State private var showAdvanced = false
+    @State private var showAiAdvanced = false
+    @State private var showServerAdvanced = false
     @State private var showPermissionsSheet = false
     @State private var isReadyForChildSheet = false
     @State private var selectionTrigger = 0
@@ -26,8 +28,8 @@ struct SettingsSheet: View {
     @State private var warningTrigger = 0
 
     private var appVersionString: String {
-        let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.4"
-        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "23"
+        let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.5"
+        let buildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "24"
         return "v\(shortVer) (\(buildVer))"
     }
 
@@ -108,12 +110,15 @@ struct SettingsSheet: View {
                     Text(tr("Mon IA", "My AI"))
                         .tag(SettingsTab.ai)
                         .accessibilityIdentifier("ruzu.settings.tab.ai")
-                    Text(tr("Comptes", "Accounts"))
-                        .tag(SettingsTab.accounts)
-                        .accessibilityIdentifier("ruzu.settings.tab.accounts")
-                    Text(tr("Serveur", "Server"))
-                        .tag(SettingsTab.server)
-                        .accessibilityIdentifier("ruzu.settings.tab.server")
+                    Text("SafePass")
+                        .tag(SettingsTab.safepass)
+                        .accessibilityIdentifier("ruzu.settings.tab.safepass")
+                    Text("Plugins")
+                        .tag(SettingsTab.plugins)
+                        .accessibilityIdentifier("ruzu.settings.tab.plugins")
+                    Text("App")
+                        .tag(SettingsTab.app)
+                        .accessibilityIdentifier("ruzu.settings.tab.app")
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("ruzu.settings.tabPicker")
@@ -127,11 +132,14 @@ struct SettingsSheet: View {
                 switch selectedTab {
                 case .ai:
                     aiTabContent
-                case .accounts:
-                    AccountsVaultFormContent(viewModel: viewModel)
-                        .accessibilityIdentifier("ruzu.settings.accountsContent")
-                case .server:
-                    serverTabContent
+                case .safepass:
+                    SafePassTabContent(viewModel: viewModel)
+                        .accessibilityIdentifier("ruzu.settings.safepassContent")
+                case .plugins:
+                    PluginsTabContent(viewModel: viewModel)
+                        .accessibilityIdentifier("ruzu.settings.pluginsContent")
+                case .app:
+                    appTabContent
                 }
             }
             .navigationTitle(tr("Réglages Ruzu", "Ruzu Settings"))
@@ -155,6 +163,7 @@ struct SettingsSheet: View {
             .task {
                 await viewModel.permissions.refreshAll()
                 await viewModel.refreshEngines()
+                await viewModel.refreshGatewayOverview()
             }
             .sheet(isPresented: $showPermissionsSheet) {
                 PermissionsSheet(viewModel: viewModel)
@@ -183,7 +192,7 @@ struct SettingsSheet: View {
         .ruzuGlassSheet()
     }
 
-    // MARK: - Tab 0: Mon IA / My AI
+    // MARK: - Tab 0: Mon IA / My AI (100% dedicated to AI engines + collapsed Gateway/Plugins accordion)
 
     private var aiTabContent: some View {
         Form {
@@ -228,6 +237,92 @@ struct SettingsSheet: View {
                 }
             }
 
+            if let gateway = viewModel.gatewayOverview {
+                Section {
+                    DisclosureGroup(tr("Avancé · Passerelle & Plugins IA", "Advanced · AI Gateway & Plugins"), isExpanded: $showAiAdvanced) {
+                        gatewayOverviewRows(gateway)
+                    }
+                    .accessibilityIdentifier("ruzu.settings.aiAdvancedDisclosure")
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder
+    private func gatewayOverviewRows(_ gateway: GatewayOverviewResponse) -> some View {
+        ForEach(gateway.bridgedStdio) { bridged in
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bridged.name)
+                        .font(.subheadline.weight(.medium))
+                    Text(tr(
+                        "Source : \(bridged.sourceEngine) · partagé sur toutes tes IA",
+                        "Source: \(bridged.sourceEngine) · shared across all your AIs"
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(tr("Retirer", "Remove"), role: .destructive) {
+                    Task { await viewModel.removeBridgedStdio(id: bridged.id) }
+                }
+                .font(.caption)
+                .disabled(viewModel.isBusyConnector)
+            }
+        }
+
+        ForEach(gateway.engines.filter { $0.installed || !$0.plugins.isEmpty || !$0.mcpServers.isEmpty }) { eng in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(eng.engineName)
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(eng.active ? tr("Actif", "Active") : (eng.installed ? tr("Prêt", "Ready") : tr("Config", "Config")))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(eng.active ? RuzuTheme.jade : .secondary)
+                }
+                if !eng.plugins.isEmpty {
+                    Text(tr(
+                        "Plugins : \(eng.plugins.map(\.name).joined(separator: ", "))",
+                        "Plugins: \(eng.plugins.map(\.name).joined(separator: ", "))"
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                ForEach(eng.mcpServers) { mcp in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(mcp.name)
+                                .font(.caption.weight(.medium))
+                            Text(mcp.transport == "http" ? (mcp.url ?? "HTTP") : tr("Local (\(mcp.command ?? "local"))", "Local (\(mcp.command ?? "local"))"))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if mcp.alreadyShared {
+                            Text(tr("Partagé ✓", "Shared ✓"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(RuzuTheme.jade)
+                        } else {
+                            Button(tr("Partager", "Share")) {
+                                Task { await viewModel.bridgeEngineMcp(engineId: eng.engineId, mcpName: mcp.name) }
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .disabled(viewModel.isBusyConnector)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    // MARK: - Tab 2: App (Appearance, Permissions, Private Server, Collapsed Advanced)
+
+    private var appTabContent: some View {
+        Form {
             Section(tr("Apparence", "Appearance")) {
                 Picker(tr("Thème", "Theme"), selection: $appearanceModeRaw) {
                     ForEach(RuzuAppearanceMode.allCases) { mode in
@@ -240,15 +335,38 @@ struct SettingsSheet: View {
                     selectionTrigger += 1
                 }
             }
-        }
-        .scrollContentBackground(.hidden)
-    }
 
-    // MARK: - Tab 2: Serveur / Server
+            Section {
+                Button {
+                    selectionTrigger += 1
+                    showPermissionsSheet = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.body)
+                            .foregroundStyle(RuzuTheme.jade)
+                        Text(tr("Autorisations", "Permissions"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(RuzuTheme.textHi)
+                        Spacer()
+                        Text(viewModel.permissions.summaryBadge)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(RuzuTheme.positiveTint)
+                            .foregroundStyle(RuzuTheme.jade)
+                            .clipShape(Capsule())
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ruzu.settings.permissionsButton")
+            }
 
-    private var serverTabContent: some View {
-        Form {
-            Section(tr("Statut du serveur privé", "Private server status")) {
+            Section(tr("Serveur privé", "Private server")) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         Circle()
@@ -290,39 +408,7 @@ struct SettingsSheet: View {
                     .accessibilityIdentifier("ruzu.settings.scanQrButton")
                 }
                 .padding(.vertical, 4)
-            }
 
-            Section {
-                Button {
-                    selectionTrigger += 1
-                    showPermissionsSheet = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.body)
-                            .foregroundStyle(RuzuTheme.jade)
-                        Text(tr("Autorisations", "Permissions"))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(RuzuTheme.textHi)
-                        Spacer()
-                        Text(viewModel.permissions.summaryBadge)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(RuzuTheme.positiveTint)
-                            .foregroundStyle(RuzuTheme.jade)
-                            .clipShape(Capsule())
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ruzu.settings.permissionsButton")
-            }
-
-            Section {
                 Button {
                     selectionTrigger += 1
                     dismissAndPerform {
@@ -337,7 +423,7 @@ struct SettingsSheet: View {
             }
 
             Section {
-                DisclosureGroup(tr("Avancé", "Advanced"), isExpanded: $showAdvanced) {
+                DisclosureGroup(tr("Avancé", "Advanced"), isExpanded: $showServerAdvanced) {
                     TextField(tr("URL HTTPS (sslip.io, Tailscale ou domaine)", "HTTPS URL (sslip.io, Tailscale or domain)"), text: $serverUrl)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
@@ -422,10 +508,11 @@ struct SettingsSheet: View {
         let isReadyBinary = engine.installed || engine.id == "agy"
         let needsAuth = isReadyBinary && !engine.hasCredentials
         let canConfigureAuth = engine.supportsOAuth || !(engine.envKeyName ?? "").isEmpty
-        let canTapRow = isReadyBinary && !viewModel.isBusyEngine && !isInstalling && !isActiveReady
+        let isRowUnavailable = !isReadyBinary || viewModel.isBusyEngine || isInstalling
 
         VStack(alignment: .leading, spacing: 10) {
             Button {
+                guard !isActiveReady else { return }
                 selectionTrigger += 1
                 if needsAuth {
                     viewModel.beginGuidedEngineAuth(engineId: engine.id)
@@ -456,7 +543,7 @@ struct SettingsSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!canTapRow)
+            .disabled(isRowUnavailable)
 
             HStack(spacing: 8) {
                 if !engine.installed && engine.installable {

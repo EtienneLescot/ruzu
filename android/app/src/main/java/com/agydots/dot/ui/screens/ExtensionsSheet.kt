@@ -8,9 +8,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,18 +28,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Webhook
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,15 +63,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.agydots.dot.data.ExternalChannelView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.agydots.dot.data.HubApiClient
 import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.components.RuzuInlineSpinner
@@ -83,7 +81,6 @@ import com.agydots.dot.ui.components.RuzuTonalIconBadge
 import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
-import com.agydots.dot.ui.tr
 import com.agydots.dot.ui.theme.DotBorder
 import com.agydots.dot.ui.theme.DotEmerald
 import com.agydots.dot.ui.theme.DotPrimary
@@ -94,11 +91,12 @@ import com.agydots.dot.ui.theme.DotTextMuted
 import com.agydots.dot.ui.theme.KeepDarkSystemBars
 import com.agydots.dot.ui.theme.LocalRuzuReduceMotion
 import com.agydots.dot.ui.theme.RuzuAccent
-import com.agydots.dot.ui.theme.RuzuAccentSoft
 import com.agydots.dot.ui.theme.RuzuMotion
 import com.agydots.dot.ui.theme.RuzuOnInk
 import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
+import com.agydots.dot.ui.theme.ruzuPressScale
+import com.agydots.dot.ui.tr
 import com.agydots.dot.vault.ConnectedSiteRecord
 import com.agydots.dot.vault.ConnectorView
 import com.agydots.dot.vault.EmailImapConfigRequest
@@ -175,19 +173,11 @@ fun ExtensionsSheet(
     emailPresets: List<EmailPreset>,
     remoteMcpPresets: List<RemoteMcpPreset>,
     isBusyConnector: Boolean,
-    externalChannels: List<ExternalChannelView>,
-    isBusyChannel: Boolean,
-    lastCreatedWebhookSecret: String?,
     gpmConfig: GpmExtensionConfig,
     isActivatingGpm: Boolean,
     connectedSites: List<ConnectedSiteRecord>,
     statusMessage: String?,
     onDismiss: () -> Unit,
-    onSetupTelegram: (botToken: String, displayName: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
-    onRegenerateTelegramPairingCode: () -> Unit,
-    onSetupWebhook: (displayName: String, webhookUrl: String, secret: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
-    onUpdateChannel: (id: String, enabled: Boolean?, forwardWatchers: Boolean?, forwardSentinel: Boolean?) -> Unit,
-    onDeleteChannel: (id: String) -> Unit,
     onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
     onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
     onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
@@ -195,29 +185,10 @@ fun ExtensionsSheet(
     onRefreshRemoteMcp: (id: String) -> Unit,
     onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
     onDisconnectConnector: (id: String) -> Unit,
-    gatewayOverview: GatewayOverviewResponse? = null,
-    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit = { _, _ -> },
-    onRemoveBridgedStdio: (id: String) -> Unit = {},
     onActivateGpm: () -> Unit,
     onToggleGpmAuthorized: (Boolean) -> Unit,
     onDisconnectSite: (domain: String) -> Unit
 ) {
-    val gpmFullyActive = gpmConfig.enabled && gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled
-    val googleSignedInOnly = gpmConfig.googleConnected && !gpmFullyActive
-    val uiLocale = currentUiLocale()
-    val vmCallbackHint = remember(serverUrl, uiLocale) {
-        val clean = serverUrl.trim()
-        if (clean.isEmpty()) {
-            L10n.tr(
-                "https://<ton-serveur>/api/connectors/google/callback",
-                "https://<your-server>/api/connectors/google/callback",
-                uiLocale
-            )
-        } else {
-            "${HubApiClient.normalizeBaseUrl(clean)}/api/connectors/google/callback"
-        }
-    }
-
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -247,7 +218,7 @@ fun ExtensionsSheet(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    tr("Comptes & Coffre", "Accounts & Vault"),
+                    tr("Comptes", "Accounts"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -259,18 +230,10 @@ fun ExtensionsSheet(
                 emailPresets = emailPresets,
                 remoteMcpPresets = remoteMcpPresets,
                 isBusyConnector = isBusyConnector,
-                externalChannels = externalChannels,
-                isBusyChannel = isBusyChannel,
-                lastCreatedWebhookSecret = lastCreatedWebhookSecret,
                 gpmConfig = gpmConfig,
                 isActivatingGpm = isActivatingGpm,
                 connectedSites = connectedSites,
                 statusMessage = statusMessage,
-                onSetupTelegram = onSetupTelegram,
-                onRegenerateTelegramPairingCode = onRegenerateTelegramPairingCode,
-                onSetupWebhook = onSetupWebhook,
-                onUpdateChannel = onUpdateChannel,
-                onDeleteChannel = onDeleteChannel,
                 onStartGoogleOAuth = onStartGoogleOAuth,
                 onConfigureEmailImap = onConfigureEmailImap,
                 onAddRemoteMcp = onAddRemoteMcp,
@@ -278,9 +241,6 @@ fun ExtensionsSheet(
                 onRefreshRemoteMcp = onRefreshRemoteMcp,
                 onUpdateConnector = onUpdateConnector,
                 onDisconnectConnector = onDisconnectConnector,
-                gatewayOverview = gatewayOverview,
-                onBridgeEngineMcp = onBridgeEngineMcp,
-                onRemoveBridgedStdio = onRemoveBridgedStdio,
                 onActivateGpm = onActivateGpm,
                 onToggleGpmAuthorized = onToggleGpmAuthorized,
                 onDisconnectSite = onDisconnectSite
@@ -291,41 +251,259 @@ fun ExtensionsSheet(
     }
 }
 
+/**
+ * Tab 1 — `SafePass`:
+ * 1. SafePass · Vault (Google Password Manager, zero-cloud biometric activation)
+ * 2. Single compact `Connected sites (N) ›` row opening the dedicated [ConnectedSitesDialog]
+ */
 @Composable
-fun ConnectorsAndVaultContent(
+fun SafePassTabContent(
+    gpmConfig: GpmExtensionConfig,
+    isActivatingGpm: Boolean,
+    connectedSites: List<ConnectedSiteRecord>,
+    statusMessage: String?,
+    onActivateGpm: () -> Unit,
+    onToggleGpmAuthorized: (Boolean) -> Unit,
+    onDisconnectSite: (domain: String) -> Unit
+) {
+    val haptics = rememberRuzuHaptics()
+    val gpmFullyActive = gpmConfig.enabled && gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled
+    val googleSignedInOnly = gpmConfig.googleConnected && !gpmFullyActive
+    var showConnectedSitesModal by remember { mutableStateOf(false) }
+    val sitesInteraction = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (!statusMessage.isNullOrBlank()) {
+            Surface(
+                color = DotSurfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, DotAmber.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DotAmber,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        // 1. SafePass · Vault (Google Password Manager)
+        Text(
+            tr("SafePass · Coffre-fort", "SafePass · Vault"),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = DotTextMuted
+        )
+
+        Surface(
+            color = DotSurfaceVariant,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                when {
+                    gpmFullyActive -> DotEmerald.copy(alpha = 0.6f)
+                    googleSignedInOnly -> DotAmber.copy(alpha = 0.6f)
+                    else -> DotBorder
+                }
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = if (gpmFullyActive) DotEmerald else DotPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Google Password Manager",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DotText
+                        )
+                        val googleAccountFallback = tr("Compte Google", "Google account")
+                        val subtitle = when {
+                            gpmFullyActive -> tr(
+                                "Actif · ${gpmConfig.accountHint ?: googleAccountFallback}",
+                                "Active · ${gpmConfig.accountHint ?: googleAccountFallback}"
+                            )
+                            googleSignedInOnly && gpmConfig.passwordsSyncEnabled -> tr(
+                                "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · en pause",
+                                "Google account connected (${gpmConfig.accountHint ?: ""}) · paused"
+                            )
+                            googleSignedInOnly -> tr(
+                                "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · synchro à activer",
+                                "Google account connected (${gpmConfig.accountHint ?: ""}) · enable sync"
+                            )
+                            else -> tr(
+                                "Non activé · connexion Google requise",
+                                "Not enabled · Google sign-in required"
+                            )
+                        }
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                gpmFullyActive -> DotEmerald
+                                googleSignedInOnly -> DotAmber
+                                else -> DotTextMuted
+                            }
+                        )
+                    }
+                    if (gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled) {
+                        Switch(
+                            checked = gpmConfig.enabled,
+                            onCheckedChange = onToggleGpmAuthorized,
+                            colors = ruzuSwitchColors()
+                        )
+                    }
+                }
+
+                if (!gpmFullyActive && !(gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled)) {
+                    Text(
+                        if (googleSignedInOnly) {
+                            tr(
+                                "Ton compte Google est connecté. Active la synchronisation pour autoriser Ruzu.",
+                                "Your Google account is signed in. Turn on sync to authorize Ruzu."
+                            )
+                        } else {
+                            tr(
+                                "Remplissage sécurisé des mots de passe, sans jamais les exposer à l'IA.",
+                                "Secure password autofill, without ever exposing credentials to the AI."
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotTextMuted
+                    )
+                    Button(
+                        onClick = onActivateGpm,
+                        enabled = !isActivatingGpm,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotEmerald,
+                            contentColor = RuzuOnInk,
+                            disabledContainerColor = DotSurface,
+                            disabledContentColor = DotTextMuted
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isActivatingGpm) {
+                            RuzuInlineSpinner(size = 16.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            tr("Activer Google Password Manager", "Enable Google Password Manager"),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Single Compact Connected Sites Entry Row -> Dedicated Modal
+        Surface(
+            onClick = {
+                haptics.tick()
+                showConnectedSitesModal = true
+            },
+            interactionSource = sitesInteraction,
+            color = DotSurfaceVariant,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, DotBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .ruzuPressScale(sitesInteraction, pressedScale = 0.98f)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 13.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Language,
+                    contentDescription = null,
+                    tint = if (connectedSites.isNotEmpty()) DotEmerald else DotTextMuted,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = tr("Sites connectés", "Connected sites"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RuzuTextHi,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = if (connectedSites.isNotEmpty()) RuzuPositiveTint else DotSurface,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "${connectedSites.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (connectedSites.isNotEmpty()) DotEmerald else DotTextMuted,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = DotTextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+    }
+
+    if (showConnectedSitesModal) {
+        ConnectedSitesDialog(
+            sites = connectedSites,
+            onDisconnectSite = onDisconnectSite,
+            onDismiss = { showConnectedSitesModal = false }
+        )
+    }
+}
+
+/**
+ * Tab 2 — `Plugins`:
+ * 1. Connected services (Google Workspace, Email…)
+ * 2. Collapsed-by-default `Avancé · MCP (N)` accordion holding Remote MCP servers & add form
+ */
+@Composable
+fun PluginsTabContent(
     serverUrl: String,
     connectors: List<ConnectorView>,
     emailPresets: List<EmailPreset>,
     remoteMcpPresets: List<RemoteMcpPreset>,
     isBusyConnector: Boolean,
-    externalChannels: List<ExternalChannelView>,
-    isBusyChannel: Boolean,
-    lastCreatedWebhookSecret: String?,
-    gpmConfig: GpmExtensionConfig,
-    isActivatingGpm: Boolean,
-    connectedSites: List<ConnectedSiteRecord>,
     statusMessage: String?,
-    onSetupTelegram: (botToken: String, displayName: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
-    onRegenerateTelegramPairingCode: () -> Unit,
-    onSetupWebhook: (displayName: String, webhookUrl: String, secret: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
-    onUpdateChannel: (id: String, enabled: Boolean?, forwardWatchers: Boolean?, forwardSentinel: Boolean?) -> Unit,
-    onDeleteChannel: (id: String) -> Unit,
     onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
     onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
     onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
     onStartMcpOAuth: (preset: String?, name: String?, url: String?, autonomy: String) -> Unit = { _, _, _, _ -> },
     onRefreshRemoteMcp: (id: String) -> Unit,
     onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
-    onDisconnectConnector: (id: String) -> Unit,
-    gatewayOverview: GatewayOverviewResponse? = null,
-    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit = { _, _ -> },
-    onRemoveBridgedStdio: (id: String) -> Unit = {},
-    onActivateGpm: () -> Unit,
-    onToggleGpmAuthorized: (Boolean) -> Unit,
-    onDisconnectSite: (domain: String) -> Unit
+    onDisconnectConnector: (id: String) -> Unit
 ) {
-    val gpmFullyActive = gpmConfig.enabled && gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled
-    val googleSignedInOnly = gpmConfig.googleConnected && !gpmFullyActive
+    val reduceMotion = LocalRuzuReduceMotion.current
+    val haptics = rememberRuzuHaptics()
     val uiLocale = currentUiLocale()
     val vmCallbackHint = remember(serverUrl, uiLocale) {
         val clean = serverUrl.trim()
@@ -340,325 +518,356 @@ fun ConnectorsAndVaultContent(
         }
     }
 
+    var mcpAdvancedExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-
-            if (!statusMessage.isNullOrBlank()) {
-                Surface(
-                    color = DotSurfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, DotAmber.copy(alpha = 0.6f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DotAmber,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            val nativeConnectors = remember(connectors) {
-                connectors.filter { it.kind != "remote_mcp" }
-            }
-            val remoteMcpConnectors = remember(connectors) {
-                connectors.filter { it.kind == "remote_mcp" }
-            }
-            val effectiveMcpPresets = remember(remoteMcpPresets, uiLocale) {
-                remoteMcpPresets.ifEmpty { fallbackRemoteMcpPresets(uiLocale) }
-            }
-
-            // ---- Omnichannel External Channels (Telegram, Webhook / WhatsApp) ----
-            ExternalChannelsSection(
-                channels = externalChannels,
-                isBusy = isBusyChannel,
-                lastCreatedWebhookSecret = lastCreatedWebhookSecret,
-                onSetupTelegram = onSetupTelegram,
-                onRegenerateTelegramPairingCode = onRegenerateTelegramPairingCode,
-                onSetupWebhook = onSetupWebhook,
-                onUpdateChannel = onUpdateChannel,
-                onDeleteChannel = onDeleteChannel
-            )
-
-            HorizontalDivider(color = DotBorder)
-
-            // ---- Native Agent-Agnostic API Connectors ----
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    tr("Services connectés", "Connected services"),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DotTextMuted
-                )
-                Text(
-                    tr(
-                        "Partagés avec ton IA · accès chiffrés sur ton serveur privé.",
-                        "Shared with your AI · tokens encrypted on your private server."
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DotTextMuted
-                )
-            }
-
-            if (nativeConnectors.isEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(vertical = 4.dp)
-                ) {
-                    RuzuMorphingLoader(size = 18.dp, color = DotEmerald)
-                    Text(
-                        tr("Chargement des services de ton serveur…", "Loading services from your server…"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DotTextMuted
-                    )
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    nativeConnectors.forEach { connector ->
-                        when (connector.id) {
-                            "google_workspace" -> GoogleWorkspaceConnectorCard(
-                                connector = connector,
-                                vmCallbackHint = vmCallbackHint,
-                                isBusy = isBusyConnector,
-                                onStartOAuth = onStartGoogleOAuth,
-                                onToggleEnabled = { onUpdateConnector(connector.id, it, null) },
-                                onSelectAutonomy = { onUpdateConnector(connector.id, null, it) },
-                                onDisconnect = { onDisconnectConnector(connector.id) }
-                            )
-                            "email_imap" -> EmailImapConnectorCard(
-                                connector = connector,
-                                presets = emailPresets,
-                                isBusy = isBusyConnector,
-                                onConfigure = onConfigureEmailImap,
-                                onToggleEnabled = { onUpdateConnector(connector.id, it, null) },
-                                onSelectAutonomy = { onUpdateConnector(connector.id, null, it) },
-                                onDisconnect = { onDisconnectConnector(connector.id) }
-                            )
-                            else -> BuiltinConnectorCard(
-                                connector = connector,
-                                onToggleEnabled = { onUpdateConnector(connector.id, it, null) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = DotBorder)
-
-            // ---- Remote MCP Connectors Ecosystem (Universal OAuth 2.1 + Bearer) ----
-            RemoteMcpSection(
-                connectors = remoteMcpConnectors,
-                presets = effectiveMcpPresets,
-                isBusy = isBusyConnector,
-                onAddRemoteMcp = onAddRemoteMcp,
-                onStartMcpOAuth = onStartMcpOAuth,
-                onRefreshRemoteMcp = onRefreshRemoteMcp,
-                onToggleEnabled = { id, enabled -> onUpdateConnector(id, enabled, null) },
-                onSelectAutonomy = { id, autonomy -> onUpdateConnector(id, null, autonomy) },
-                onDisconnect = onDisconnectConnector
-            )
-
-            if (gatewayOverview != null) {
-                HorizontalDivider(color = DotBorder)
-                AcpGatewayBridgeSection(
-                    overview = gatewayOverview,
-                    isBusy = isBusyConnector,
-                    onBridgeEngineMcp = onBridgeEngineMcp,
-                    onRemoveBridgedStdio = onRemoveBridgedStdio
-                )
-            }
-
-            HorizontalDivider(color = DotBorder)
-
-            Text(
-                tr("Gestionnaires de mots de passe", "Password managers"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = DotTextMuted
-            )
-
+        if (!statusMessage.isNullOrBlank()) {
             Surface(
                 color = DotSurfaceVariant,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    1.dp,
-                    when {
-                        gpmFullyActive -> DotEmerald.copy(alpha = 0.6f)
-                        googleSignedInOnly -> DotAmber.copy(alpha = 0.6f)
-                        else -> DotBorder
-                    }
-                ),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, DotAmber.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            Icons.Rounded.Key,
-                            contentDescription = null,
-                            tint = if (gpmFullyActive) DotEmerald else DotPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Google Password Manager",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DotText
-                            )
-                            val googleAccountFallback = tr("Compte Google", "Google account")
-                            val subtitle = when {
-                                gpmFullyActive -> tr(
-                                    "Actif · ${gpmConfig.accountHint ?: googleAccountFallback}",
-                                    "Active · ${gpmConfig.accountHint ?: googleAccountFallback}"
-                                )
-                                googleSignedInOnly && gpmConfig.passwordsSyncEnabled -> tr(
-                                    "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · en pause",
-                                    "Google account connected (${gpmConfig.accountHint ?: ""}) · paused"
-                                )
-                                googleSignedInOnly -> tr(
-                                    "Compte Google connecté (${gpmConfig.accountHint ?: ""}) · synchro à activer",
-                                    "Google account connected (${gpmConfig.accountHint ?: ""}) · enable sync"
-                                )
-                                else -> tr(
-                                    "Non activé · connexion Google + autorisation requise",
-                                    "Not enabled · Google sign-in & approval required"
-                                )
-                            }
-                            Text(
-                                subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    gpmFullyActive -> DotEmerald
-                                    googleSignedInOnly -> DotAmber
-                                    else -> DotTextMuted
-                                }
-                            )
-                        }
-                        if (gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled) {
-                            Switch(
-                                checked = gpmConfig.enabled,
-                                onCheckedChange = onToggleGpmAuthorized,
-                                colors = ruzuSwitchColors()
-                            )
-                        }
-                    }
-
-                    if (!gpmFullyActive && !(gpmConfig.googleConnected && gpmConfig.passwordsSyncEnabled)) {
-                        Text(
-                            if (googleSignedInOnly) {
-                                tr(
-                                    "Ton compte Google est déjà connecté. Appuie ci-dessous pour activer la synchronisation et autoriser Ruzu.",
-                                    "Your Google account is already signed in. Tap below to turn on sync and authorize Ruzu."
-                                )
-                            } else {
-                                tr(
-                                    "Permet à Ruzu de remplir tes mots de passe automatiquement, sans jamais les voir.",
-                                    "Lets Ruzu autofill your passwords securely, without ever seeing them."
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DotTextMuted
-                        )
-                        Button(
-                            onClick = onActivateGpm,
-                            enabled = !isActivatingGpm,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = DotEmerald,
-                                contentColor = RuzuOnInk,
-                                disabledContainerColor = DotSurface,
-                                disabledContentColor = DotTextMuted
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (isActivatingGpm) {
-                                RuzuInlineSpinner(size = 16.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(
-                                tr("Activer Google Password Manager", "Enable Google Password Manager"),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = DotBorder)
-
-            Text(
-                tr("Sites connectés (Navigateur)", "Connected sites (Browser)"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = DotTextMuted
-            )
-
-            if (connectedSites.isEmpty()) {
                 Text(
-                    tr(
-                        "Aucun site connecté pour le moment. Demande simplement à Ruzu de se connecter dans le fil.",
-                        "No connected sites yet. Just ask Ruzu in chat to sign in to a website."
-                    ),
+                    statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DotAmber,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        val nativeConnectors = remember(connectors) {
+            connectors.filter { it.kind != "remote_mcp" }
+        }
+        val remoteMcpConnectors = remember(connectors) {
+            connectors.filter { it.kind == "remote_mcp" }
+        }
+        val effectiveMcpPresets = remember(remoteMcpPresets, uiLocale) {
+            remoteMcpPresets.ifEmpty { fallbackRemoteMcpPresets(uiLocale) }
+        }
+
+        // 1. Connected Services (Google Workspace, Email…)
+        Text(
+            tr("Services connectés", "Connected services"),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = DotTextMuted
+        )
+
+        if (nativeConnectors.isEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 4.dp)
+            ) {
+                RuzuMorphingLoader(size = 18.dp, color = DotEmerald)
+                Text(
+                    tr("Chargement des services…", "Loading services…"),
                     style = MaterialTheme.typography.bodySmall,
                     color = DotTextMuted
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    connectedSites.forEach { site ->
-                        Surface(
-                            color = DotSurfaceVariant,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, DotBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                nativeConnectors.forEach { connector ->
+                    when (connector.id) {
+                        "google_workspace" -> GoogleWorkspaceConnectorCard(
+                            connector = connector,
+                            vmCallbackHint = vmCallbackHint,
+                            isBusy = isBusyConnector,
+                            onStartOAuth = onStartGoogleOAuth,
+                            onToggleEnabled = { onUpdateConnector(connector.id, it, null) },
+                            onSelectAutonomy = { onUpdateConnector(connector.id, null, it) },
+                            onDisconnect = { onDisconnectConnector(connector.id) }
+                        )
+                        "email_imap" -> EmailImapConnectorCard(
+                            connector = connector,
+                            presets = emailPresets,
+                            isBusy = isBusyConnector,
+                            onConfigure = onConfigureEmailImap,
+                            onToggleEnabled = { onUpdateConnector(connector.id, it, null) },
+                            onSelectAutonomy = { onUpdateConnector(connector.id, null, it) },
+                            onDisconnect = { onDisconnectConnector(connector.id) }
+                        )
+                        else -> BuiltinConnectorCard(
+                            connector = connector,
+                            onToggleEnabled = { onUpdateConnector(connector.id, it, null) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Collapsed-by-default Advanced Accordion: Remote MCP Servers
+        Surface(
+            color = DotSurfaceVariant,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, DotBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            haptics.tick()
+                            mcpAdvancedExpanded = !mcpAdvancedExpanded
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp)
+                ) {
+                    Text(
+                        text = if (remoteMcpConnectors.isNotEmpty()) {
+                            tr(
+                                "Avancé · MCP (${remoteMcpConnectors.size})",
+                                "Advanced · MCP (${remoteMcpConnectors.size})"
+                            )
+                        } else {
+                            tr("Avancé · Serveurs MCP", "Advanced · MCP servers")
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = DotTextMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        if (mcpAdvancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = DotTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = mcpAdvancedExpanded,
+                    enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) +
+                        fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                    exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) +
+                        fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(color = DotBorder)
+                        RemoteMcpSection(
+                            connectors = remoteMcpConnectors,
+                            presets = effectiveMcpPresets,
+                            isBusy = isBusyConnector,
+                            onAddRemoteMcp = onAddRemoteMcp,
+                            onStartMcpOAuth = onStartMcpOAuth,
+                            onRefreshRemoteMcp = onRefreshRemoteMcp,
+                            onToggleEnabled = { id, enabled -> onUpdateConnector(id, enabled, null) },
+                            onSelectAutonomy = { id, autonomy -> onUpdateConnector(id, null, autonomy) },
+                            onDisconnect = onDisconnectConnector
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+/**
+ * Combined wrapper used by standalone [ExtensionsSheet] fallback.
+ */
+@Composable
+fun ConnectorsAndVaultContent(
+    serverUrl: String,
+    connectors: List<ConnectorView>,
+    emailPresets: List<EmailPreset>,
+    remoteMcpPresets: List<RemoteMcpPreset>,
+    isBusyConnector: Boolean,
+    gpmConfig: GpmExtensionConfig,
+    isActivatingGpm: Boolean,
+    connectedSites: List<ConnectedSiteRecord>,
+    statusMessage: String?,
+    onStartGoogleOAuth: (clientId: String?, clientSecret: String?) -> Unit,
+    onConfigureEmailImap: (EmailImapConfigRequest) -> Unit,
+    onAddRemoteMcp: (RemoteMcpConfigRequest) -> Unit,
+    onStartMcpOAuth: (preset: String?, name: String?, url: String?, autonomy: String) -> Unit = { _, _, _, _ -> },
+    onRefreshRemoteMcp: (id: String) -> Unit,
+    onUpdateConnector: (id: String, enabled: Boolean?, autonomy: String?) -> Unit,
+    onDisconnectConnector: (id: String) -> Unit,
+    onActivateGpm: () -> Unit,
+    onToggleGpmAuthorized: (Boolean) -> Unit,
+    onDisconnectSite: (domain: String) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SafePassTabContent(
+            gpmConfig = gpmConfig,
+            isActivatingGpm = isActivatingGpm,
+            connectedSites = connectedSites,
+            statusMessage = statusMessage,
+            onActivateGpm = onActivateGpm,
+            onToggleGpmAuthorized = onToggleGpmAuthorized,
+            onDisconnectSite = onDisconnectSite
+        )
+        HorizontalDivider(color = DotBorder)
+        PluginsTabContent(
+            serverUrl = serverUrl,
+            connectors = connectors,
+            emailPresets = emailPresets,
+            remoteMcpPresets = remoteMcpPresets,
+            isBusyConnector = isBusyConnector,
+            statusMessage = null,
+            onStartGoogleOAuth = onStartGoogleOAuth,
+            onConfigureEmailImap = onConfigureEmailImap,
+            onAddRemoteMcp = onAddRemoteMcp,
+            onStartMcpOAuth = onStartMcpOAuth,
+            onRefreshRemoteMcp = onRefreshRemoteMcp,
+            onUpdateConnector = onUpdateConnector,
+            onDisconnectConnector = onDisconnectConnector
+        )
+    }
+}
+
+@Composable
+private fun ConnectedSitesDialog(
+    sites: List<ConnectedSiteRecord>,
+    onDisconnectSite: (domain: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptics = rememberRuzuHaptics()
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        KeepDarkSystemBars()
+        Surface(
+            color = DotSurface,
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, DotBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    RuzuTonalIconBadge(
+                        icon = Icons.Rounded.Language,
+                        tint = DotEmerald,
+                        containerColor = RuzuPositiveTint,
+                        borderColor = DotEmerald.copy(alpha = 0.35f),
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("Sites connectés", "Connected sites"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RuzuTextHi
+                        )
+                        Text(
+                            text = tr(
+                                "${sites.size} session${if (sites.size > 1) "s" else ""} navigateur active${if (sites.size > 1) "s" else ""}",
+                                "${sites.size} active browser session${if (sites.size == 1) "" else "s"}"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = tr("Fermer", "Close"),
+                            tint = DotTextMuted
+                        )
+                    }
+                }
+
+                if (sites.isEmpty()) {
+                    Surface(
+                        color = DotSurfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, DotBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = tr(
+                                "Aucun site connecté pour le moment. Demande simplement à Ruzu de se connecter à un site dans le chat.",
+                                "No connected sites yet. Simply ask Ruzu in chat to sign in to a website."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextMuted,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        sites.forEach { site ->
+                            Surface(
+                                color = DotSurfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, DotBorder),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = DotEmerald,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    site.domain,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                IconButton(onClick = { onDisconnectSite(site.domain) }) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
                                     Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = tr("Déconnecter", "Disconnect"),
-                                        tint = DotTextMuted,
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = DotEmerald,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        site.domain,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = RuzuTextHi,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            haptics.reject()
+                                            onDisconnectSite(site.domain)
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = tr("Déconnecter", "Disconnect"),
+                                            tint = DotTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.height(6.dp))
         }
     }
+}
 
 @Composable
 private fun GoogleWorkspaceConnectorCard(
@@ -1240,30 +1449,22 @@ private fun RemoteMcpSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                tr("Apps connectées (Notion, GitHub, Linear…)", "Connected apps (Notion, GitHub, Linear…)"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = DotTextMuted
-            )
-            Text(
-                tr(
-                    "Connecte tes outils en 1 clic ou par clé API, chiffrés sur ton serveur privé et protégés par Sentinel.",
-                    "Connect your tools in 1 tap or via API key, encrypted on your private server and protected by Sentinel."
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = DotTextMuted
-            )
-        }
+        Text(
+            tr(
+                "Connecte tes serveurs MCP distants (Notion, GitHub, Linear…) en 1 clic ou par clé API.",
+                "Connect remote MCP servers (Notion, GitHub, Linear…) in 1 tap or via API key."
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = DotTextMuted
+        )
 
         if (connectors.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 connectors.forEach { connector ->
                     val toolCount = if (connector.toolsCount > 0) connector.toolsCount else connector.capabilities.size
                     Surface(
-                        color = DotSurfaceVariant,
-                        shape = RoundedCornerShape(16.dp),
+                        color = DotSurface,
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
                             1.dp,
                             if (connector.connected && connector.enabled) DotEmerald.copy(alpha = 0.55f) else DotBorder
@@ -1271,8 +1472,8 @@ private fun RemoteMcpSection(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1282,9 +1483,9 @@ private fun RemoteMcpSection(
                                     Icons.Rounded.Extension,
                                     contentDescription = null,
                                     tint = if (connector.enabled) DotEmerald else DotPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1393,7 +1594,11 @@ private fun RemoteMcpSection(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (showAddForm) tr("Masquer le formulaire", "Hide form") else tr("Connecter une app", "Connect an app"),
+                if (showAddForm) {
+                    tr("Masquer le formulaire", "Hide form")
+                } else {
+                    tr("Connecter une application MCP", "Connect an MCP app")
+                },
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -1404,13 +1609,13 @@ private fun RemoteMcpSection(
             exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
         ) {
             Surface(
-                color = DotSurfaceVariant,
-                shape = RoundedCornerShape(16.dp),
+                color = DotSurface,
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, DotBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -1422,7 +1627,7 @@ private fun RemoteMcpSection(
                         presets.forEach { preset ->
                             val active = selectedPresetId == preset.id
                             Surface(
-                                color = if (active) RuzuPositiveTint else DotSurface,
+                                color = if (active) RuzuPositiveTint else DotSurfaceVariant,
                                 shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(1.dp, if (active) DotEmerald else DotBorder),
                                 modifier = Modifier.clickable {
@@ -1508,7 +1713,7 @@ private fun RemoteMcpSection(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = RuzuTextHi,
                                 contentColor = RuzuOnInk,
-                                disabledContainerColor = DotSurface,
+                                disabledContainerColor = DotSurfaceVariant,
                                 disabledContentColor = DotTextMuted
                             ),
                             modifier = Modifier.fillMaxWidth()
@@ -1560,34 +1765,29 @@ private fun RemoteMcpSection(
     }
 }
 
+/**
+ * Shared cross-engine AI Gateway & Plugins section, tucked inside `Mon IA → Avancé` (collapsed by default).
+ */
 @Composable
-private fun AcpGatewayBridgeSection(
+internal fun AcpGatewayBridgeSection(
     overview: GatewayOverviewResponse,
     isBusy: Boolean,
     onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit,
     onRemoveBridgedStdio: (id: String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                tr("Partage d'outils entre tes IA", "Shared tools across your AIs"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = DotTextMuted
-            )
-            Text(
-                tr(
-                    "Partage tes connecteurs entre Gemini, Claude, ChatGPT et OpenCode.",
-                    "Share your connectors across Gemini, Claude, ChatGPT, and OpenCode."
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = DotTextMuted
-            )
-        }
+        Text(
+            tr(
+                "Partage tes connecteurs et plugins locaux entre Gemini, Claude, ChatGPT et OpenCode.",
+                "Share your local connectors and plugins across Gemini, Claude, ChatGPT, and OpenCode."
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = DotTextMuted
+        )
 
         if (overview.bridgedStdio.isNotEmpty()) {
             Surface(
-                color = DotSurfaceVariant,
+                color = DotSurface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
@@ -1622,7 +1822,7 @@ private fun AcpGatewayBridgeSection(
 
         overview.engines.filter { it.installed || it.plugins.isNotEmpty() || it.mcpServers.isNotEmpty() }.forEach { eng ->
             Surface(
-                color = DotSurfaceVariant,
+                color = DotSurface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, if (eng.active) DotEmerald.copy(alpha = 0.5f) else DotBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -1643,7 +1843,7 @@ private fun AcpGatewayBridgeSection(
                             color = RuzuTextHi
                         )
                         Surface(
-                            color = if (eng.active) RuzuPositiveTint else DotSurface,
+                            color = if (eng.active) RuzuPositiveTint else DotSurfaceVariant,
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
@@ -1763,728 +1963,6 @@ private fun AutonomySelectorRow(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ExternalChannelsSection(
-    channels: List<ExternalChannelView>,
-    isBusy: Boolean,
-    lastCreatedWebhookSecret: String?,
-    onSetupTelegram: (botToken: String, displayName: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
-    onRegenerateTelegramPairingCode: () -> Unit,
-    onSetupWebhook: (displayName: String, webhookUrl: String, secret: String?, forwardWatchers: Boolean, forwardSentinel: Boolean) -> Unit,
-    onUpdateChannel: (id: String, enabled: Boolean?, forwardWatchers: Boolean?, forwardSentinel: Boolean?) -> Unit,
-    onDeleteChannel: (id: String) -> Unit
-) {
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    val reduceMotion = LocalRuzuReduceMotion.current
-    val haptics = rememberRuzuHaptics()
-    var showTelegramForm by rememberSaveable { mutableStateOf(false) }
-    var telegramToken by remember { mutableStateOf("") }
-    var telegramName by rememberSaveable { mutableStateOf("") }
-    var telegramWatchers by rememberSaveable { mutableStateOf(true) }
-    var telegramSentinel by rememberSaveable { mutableStateOf(true) }
-
-    var showWebhookForm by rememberSaveable { mutableStateOf(false) }
-    val defaultWebhookName = tr("Pont WhatsApp", "WhatsApp Bridge")
-    var webhookName by rememberSaveable { mutableStateOf(defaultWebhookName) }
-    var webhookUrl by rememberSaveable { mutableStateOf("") }
-    var webhookSecret by remember { mutableStateOf("") }
-    var webhookWatchers by rememberSaveable { mutableStateOf(true) }
-    var webhookSentinel by rememberSaveable { mutableStateOf(true) }
-
-    var copiedTag by remember { mutableStateOf<String?>(null) }
-
-    val hasTelegram = remember(channels) { channels.any { it.kind == "telegram" } }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                tr("Messageries externes (Telegram, WhatsApp…)", "External messaging (Telegram, WhatsApp…)"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = RuzuTextHi
-            )
-            Text(
-                tr(
-                    "Pilote Ruzu depuis Telegram ou un pont WhatsApp / Webhook avec code privé.",
-                    "Control Ruzu from Telegram or a WhatsApp / Webhook bridge with private pairing."
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = DotTextMuted
-            )
-        }
-
-        if (!lastCreatedWebhookSecret.isNullOrBlank()) {
-            Surface(
-                color = DotSurfaceVariant,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            tr("Secret HMAC-SHA256 généré (à conserver)", "Generated HMAC-SHA256 secret (save this)"),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DotEmerald
-                        )
-                        Text(
-                            lastCreatedWebhookSecret,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = RuzuTextHi,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            haptics.confirm()
-                            clipboard.setText(AnnotatedString(lastCreatedWebhookSecret))
-                            copiedTag = "secret"
-                        }
-                    ) {
-                        Icon(
-                            Icons.Rounded.ContentCopy,
-                            contentDescription = tr("Copier le secret", "Copy secret"),
-                            tint = DotEmerald,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            if (copiedTag == "secret") tr("Copié ✓", "Copied ✓") else tr("Copier", "Copy"),
-                            color = DotEmerald,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-            }
-        }
-
-        if (channels.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                channels.forEach { channel ->
-                    if (channel.kind == "telegram") {
-                        TelegramChannelCard(
-                            channel = channel,
-                            isBusy = isBusy,
-                            copied = copiedTag == channel.id,
-                            onCopyCode = { code ->
-                                haptics.confirm()
-                                clipboard.setText(AnnotatedString("/pair $code"))
-                                copiedTag = channel.id
-                            },
-                            onRegenerateCode = onRegenerateTelegramPairingCode,
-                            onToggleEnabled = {
-                                haptics.tick()
-                                onUpdateChannel(channel.id, it, null, null)
-                            },
-                            onToggleWatchers = {
-                                haptics.tick()
-                                onUpdateChannel(channel.id, null, it, null)
-                            },
-                            onToggleSentinel = {
-                                haptics.tick()
-                                onUpdateChannel(channel.id, null, null, it)
-                            },
-                            onDisconnect = {
-                                haptics.reject()
-                                onDeleteChannel(channel.id)
-                            }
-                        )
-                    } else {
-                        WebhookChannelCard(
-                            channel = channel,
-                            isBusy = isBusy,
-                            onToggleEnabled = {
-                                haptics.tick()
-                                onUpdateChannel(channel.id, it, null, null)
-                            },
-                            onToggleWatchers = {
-                                haptics.tick()
-                                onUpdateChannel(channel.id, null, it, null)
-                            },
-                            onToggleSentinel = {
-                                haptics.tick()
-                                onUpdateChannel(channel.id, null, null, it)
-                            },
-                            onDisconnect = {
-                                haptics.reject()
-                                onDeleteChannel(channel.id)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedButton(
-                onClick = {
-                    showTelegramForm = !showTelegramForm
-                    if (showTelegramForm) showWebhookForm = false
-                },
-                enabled = !isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
-                border = BorderStroke(1.dp, DotBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    if (showTelegramForm) Icons.Rounded.ExpandLess else Icons.Rounded.Forum,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    if (hasTelegram) tr("Changer Telegram", "Change Telegram") else tr("Bot Telegram", "Telegram Bot"),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            OutlinedButton(
-                onClick = {
-                    showWebhookForm = !showWebhookForm
-                    if (showWebhookForm) showTelegramForm = false
-                },
-                enabled = !isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
-                border = BorderStroke(1.dp, DotBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    if (showWebhookForm) Icons.Rounded.ExpandLess else Icons.Rounded.Webhook,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    "Webhook / WhatsApp",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showTelegramForm,
-            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
-            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
-        ) {
-            Surface(
-                color = DotSurfaceVariant,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, DotBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        tr("Connecter un bot Telegram (@BotFather)", "Connect a Telegram bot (@BotFather)"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = RuzuTextHi
-                    )
-                    Text(
-                        tr(
-                            "Fonctionne en connexion sortante (même derrière un pare-feu). Un code privé RUZU-XXXXXX protège l'accès.",
-                            "Works via outbound polling (even behind a firewall). A private RUZU-XXXXXX code protects access."
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DotTextMuted
-                    )
-                    OutlinedTextField(
-                        value = telegramToken,
-                        onValueChange = { telegramToken = it },
-                        label = { Text(tr("Jeton Bot Telegram (@BotFather)", "Telegram Bot token (@BotFather)")) },
-                        placeholder = { Text("123456789:AAH…", color = DotTextMuted) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = telegramName,
-                        onValueChange = { telegramName = it },
-                        label = { Text(tr("Nom affiché (optionnel)", "Display name (optional)")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    ChannelForwardTogglesRow(
-                        forwardWatchers = telegramWatchers,
-                        forwardSentinel = telegramSentinel,
-                        onToggleWatchers = { telegramWatchers = it },
-                        onToggleSentinel = { telegramSentinel = it }
-                    )
-                    Button(
-                        onClick = {
-                            if (telegramToken.isNotBlank()) {
-                                haptics.confirm()
-                                onSetupTelegram(
-                                    telegramToken.trim(),
-                                    telegramName.trim().ifEmpty { null },
-                                    telegramWatchers,
-                                    telegramSentinel
-                                )
-                                telegramToken = ""
-                                showTelegramForm = false
-                            }
-                        },
-                        enabled = !isBusy && telegramToken.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DotEmerald,
-                            contentColor = RuzuOnInk,
-                            disabledContainerColor = DotSurface,
-                            disabledContentColor = DotTextMuted
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isBusy) {
-                            RuzuInlineSpinner(size = 16.dp)
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(tr("Connecter Telegram", "Connect Telegram"), fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showWebhookForm,
-            enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) + fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
-            exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) + fadeOut(RuzuMotion.effectsFast(reduceMotion))
-        ) {
-            Surface(
-                color = DotSurfaceVariant,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, DotBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        tr("Ajouter un pont Webhook / WhatsApp", "Add a Webhook / WhatsApp bridge"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = RuzuTextHi
-                    )
-                    Text(
-                        tr(
-                            "URL HTTPS publique signée avec HMAC-SHA256 (X-Ruzu-Signature).",
-                            "Public HTTPS URL signed with HMAC-SHA256 (X-Ruzu-Signature)."
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DotTextMuted
-                    )
-                    OutlinedTextField(
-                        value = webhookName,
-                        onValueChange = { webhookName = it },
-                        label = { Text(tr("Nom du canal", "Channel name")) },
-                        placeholder = { Text(tr("Pont WhatsApp", "WhatsApp Bridge"), color = DotTextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = webhookUrl,
-                        onValueChange = { webhookUrl = it },
-                        label = { Text(tr("URL HTTPS sortante", "Outbound HTTPS URL")) },
-                        placeholder = { Text(tr("https://hooks.exemple.fr/ruzu", "https://hooks.example.com/ruzu"), color = DotTextMuted) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = webhookSecret,
-                        onValueChange = { webhookSecret = it },
-                        label = { Text(tr("Secret HMAC (optionnel · auto-généré sinon)", "HMAC secret (optional · auto-generated)")) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    ChannelForwardTogglesRow(
-                        forwardWatchers = webhookWatchers,
-                        forwardSentinel = webhookSentinel,
-                        onToggleWatchers = { webhookWatchers = it },
-                        onToggleSentinel = { webhookSentinel = it }
-                    )
-                    val canSubmitWebhook = !isBusy &&
-                        webhookName.trim().isNotEmpty() &&
-                        webhookUrl.trim().startsWith("https://", ignoreCase = true)
-                    Button(
-                        onClick = {
-                            if (canSubmitWebhook) {
-                                haptics.confirm()
-                                onSetupWebhook(
-                                    webhookName.trim(),
-                                    webhookUrl.trim(),
-                                    webhookSecret.trim().ifEmpty { null },
-                                    webhookWatchers,
-                                    webhookSentinel
-                                )
-                                webhookUrl = ""
-                                webhookSecret = ""
-                                showWebhookForm = false
-                            }
-                        },
-                        enabled = canSubmitWebhook,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DotEmerald,
-                            contentColor = RuzuOnInk,
-                            disabledContainerColor = DotSurface,
-                            disabledContentColor = DotTextMuted
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isBusy) {
-                            RuzuInlineSpinner(size = 16.dp)
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(tr("Ajouter le pont Webhook", "Add Webhook bridge"), fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TelegramChannelCard(
-    channel: ExternalChannelView,
-    isBusy: Boolean,
-    copied: Boolean,
-    onCopyCode: (String) -> Unit,
-    onRegenerateCode: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit,
-    onToggleWatchers: (Boolean) -> Unit,
-    onToggleSentinel: (Boolean) -> Unit,
-    onDisconnect: () -> Unit
-) {
-    val botHandle = channel.botUsername?.takeIf { it.isNotBlank() }?.let { "@${it.removePrefix("@")}" }
-    Surface(
-        color = DotSurfaceVariant,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(
-            1.dp,
-            if (channel.enabled) DotEmerald.copy(alpha = 0.55f) else DotBorder
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    Icons.Rounded.Forum,
-                    contentDescription = null,
-                    tint = if (channel.enabled) DotEmerald else DotTextMuted,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = channel.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = RuzuTextHi,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = when {
-                            channel.isOwnerPaired -> {
-                                val countSuffix = if (channel.pairedChatsCount > 0) {
-                                    " · ${channel.pairedChatsCount} chat${if (channel.pairedChatsCount > 1) "s" else ""}"
-                                } else {
-                                    channel.ownerLabel?.let { " ($it)" }.orEmpty()
-                                }
-                                tr("Propriétaire vérifié$countSuffix", "Verified owner$countSuffix")
-                            }
-                            botHandle != null -> tr("$botHandle · en attente de /pair", "$botHandle · awaiting /pair")
-                            else -> tr("En attente d'appairage", "Awaiting pairing")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (channel.isOwnerPaired) DotEmerald else DotAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Switch(
-                    checked = channel.enabled,
-                    onCheckedChange = onToggleEnabled,
-                    colors = ruzuSwitchColors()
-                )
-            }
-
-            val pairingCode = channel.pairingCode?.takeIf { it.isNotBlank() }
-            if (pairingCode != null) {
-                Surface(
-                    color = DotSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                tr("Code d'appairage privé (10 min)", "Private pairing code (10 min)"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DotTextMuted
-                            )
-                            Text(
-                                text = "/pair $pairingCode",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = DotEmerald
-                            )
-                        }
-                        TextButton(onClick = { onCopyCode(pairingCode) }) {
-                            Icon(
-                                Icons.Rounded.ContentCopy,
-                                contentDescription = tr("Copier le code", "Copy code"),
-                                tint = DotEmerald,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                if (copied) tr("Copié ✓", "Copied ✓") else tr("Copier", "Copy"),
-                                color = DotEmerald,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!channel.lastError.isNullOrBlank()) {
-                Text(
-                    text = tr("Dernière erreur : ${channel.lastError}", "Last error: ${channel.lastError}"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RuzuAccent,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            ChannelForwardTogglesRow(
-                forwardWatchers = channel.forwardWatchers,
-                forwardSentinel = channel.forwardSentinel,
-                onToggleWatchers = onToggleWatchers,
-                onToggleSentinel = onToggleSentinel
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                TextButton(
-                    onClick = onRegenerateCode,
-                    enabled = !isBusy
-                ) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = DotEmerald,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        tr("Nouveau code", "New code"),
-                        color = DotEmerald,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-                TextButton(
-                    onClick = onDisconnect,
-                    enabled = !isBusy
-                ) {
-                    Text(
-                        tr("Déconnecter", "Disconnect"),
-                        color = RuzuAccent,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WebhookChannelCard(
-    channel: ExternalChannelView,
-    isBusy: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
-    onToggleWatchers: (Boolean) -> Unit,
-    onToggleSentinel: (Boolean) -> Unit,
-    onDisconnect: () -> Unit
-) {
-    Surface(
-        color = DotSurfaceVariant,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(
-            1.dp,
-            if (channel.enabled) DotEmerald.copy(alpha = 0.5f) else DotBorder
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    Icons.Rounded.Webhook,
-                    contentDescription = null,
-                    tint = if (channel.enabled) DotEmerald else DotTextMuted,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = channel.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = RuzuTextHi,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Surface(
-                            color = RuzuPositiveTint,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                "HMAC",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DotEmerald,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = channel.webhookUrl ?: channel.inboundPath ?: tr("Webhook bidirectionnel", "Two-way Webhook"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DotTextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Switch(
-                    checked = channel.enabled,
-                    onCheckedChange = onToggleEnabled,
-                    colors = ruzuSwitchColors()
-                )
-            }
-
-            ChannelForwardTogglesRow(
-                forwardWatchers = channel.forwardWatchers,
-                forwardSentinel = channel.forwardSentinel,
-                onToggleWatchers = onToggleWatchers,
-                onToggleSentinel = onToggleSentinel
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                TextButton(
-                    onClick = onDisconnect,
-                    enabled = !isBusy
-                ) {
-                    Text(
-                        tr("Déconnecter", "Disconnect"),
-                        color = RuzuAccent,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChannelForwardTogglesRow(
-    forwardWatchers: Boolean,
-    forwardSentinel: Boolean,
-    onToggleWatchers: (Boolean) -> Unit,
-    onToggleSentinel: (Boolean) -> Unit
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Surface(
-            color = if (forwardWatchers) RuzuPositiveTint else DotSurface,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, if (forwardWatchers) DotEmerald else DotBorder),
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onToggleWatchers(!forwardWatchers) }
-        ) {
-            Text(
-                text = if (forwardWatchers) tr("✓ Veille relayée", "✓ Watchers forwarded") else tr("Veille désactivée", "Watchers off"),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (forwardWatchers) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (forwardWatchers) DotEmerald else DotTextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-            )
-        }
-        Surface(
-            color = if (forwardSentinel) RuzuAccentSoft else DotSurface,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, if (forwardSentinel) DotAmber else DotBorder),
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onToggleSentinel(!forwardSentinel) }
-        ) {
-            Text(
-                text = if (forwardSentinel) tr("✓ Sentinel relayé", "✓ Sentinel forwarded") else tr("Sentinel local", "Sentinel in app"),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (forwardSentinel) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (forwardSentinel) DotAmber else DotTextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-            )
         }
     }
 }

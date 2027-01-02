@@ -100,40 +100,40 @@ final class RuzuAppStoreE2ETests: XCTestCase {
         )
         attachScreenshot(app: app, name: "04_demo_elevenlabs_reply")
 
-        // (d) Open 3-tab Settings -> capture Mon IA tab -> switch inline to Comptes (Accounts & SafePass Vault)
+        // (d) Open 4-tab Settings -> capture Mon IA tab -> switch inline to SafePass tab (index 1)
         let settingsTabPicker = openSettingsSheet(in: app)
         XCTAssertTrue(
             settingsTabPicker.exists,
-            "3-tab Settings sheet should open cleanly with segmented tab picker"
+            "4-tab Settings sheet should open cleanly with segmented tab picker"
         )
         attachScreenshot(app: app, name: "05_settings_sheet")
 
-        selectSettingsTab(in: app, identifier: "ruzu.settings.tab.accounts", index: 1)
+        selectSettingsTab(in: app, identifier: "ruzu.settings.tab.safepass", index: 1)
 
         let gpmLabel = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Google Password Manager")).firstMatch
         if !(gpmLabel.waitForExistence(timeout: 2.0) && gpmLabel.isHittable) {
-            let accountsScroll = scrollContainer(in: app)
-            for _ in 0..<8 where !(gpmLabel.exists && gpmLabel.isHittable) {
-                accountsScroll.swipeUp()
+            let safepassScroll = scrollContainer(in: app)
+            for _ in 0..<6 where !(gpmLabel.exists && gpmLabel.isHittable) {
+                safepassScroll.swipeUp()
             }
         }
         XCTAssertTrue(
             gpmLabel.exists,
-            "Inline Accounts & Vault tab should display Google Password Manager / SafePass"
+            "Inline SafePass tab should display Google Password Manager"
         )
         attachScreenshot(app: app, name: "06_accounts_vault_sheet")
 
-        // (e) Switch to Server tab -> tap 'Switch server' -> verify clean return to Onboarding
-        selectSettingsTab(in: app, identifier: "ruzu.settings.tab.server", index: 2)
+        // (e) Switch to App tab (index 3) -> tap 'Switch server' -> verify clean return to Onboarding
+        selectSettingsTab(in: app, identifier: "ruzu.settings.tab.app", index: 3)
 
         let switchServerButton = app.buttons["ruzu.settings.switchServerButton"].firstMatch
-        let serverScroll = scrollContainer(in: app)
+        let appTabScroll = scrollContainer(in: app)
         for _ in 0..<6 where !(switchServerButton.exists && switchServerButton.isHittable) {
-            serverScroll.swipeUp()
+            appTabScroll.swipeUp()
         }
         XCTAssertTrue(
             switchServerButton.waitForExistence(timeout: 5),
-            "'Switch server' button should be reachable in Server tab"
+            "'Switch server' button should be reachable in App tab"
         )
         switchServerButton.tap()
 

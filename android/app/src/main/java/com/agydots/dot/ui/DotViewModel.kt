@@ -30,6 +30,7 @@ import com.agydots.dot.data.HubConfigStore
 import com.agydots.dot.data.HubWebSocketClient
 import com.agydots.dot.data.ImageAttachment
 import com.agydots.dot.data.LocalMessageCache
+import com.agydots.dot.data.LoopbackOAuthRelay
 import com.agydots.dot.data.MemoryRecord
 import com.agydots.dot.data.MessagesResponse
 import com.agydots.dot.data.PairingUriParser
@@ -238,6 +239,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     private val richImageCache = LinkedHashMap<String, ByteArray>(24, 0.75f, true)
     private var pushPollJob: Job? = null
     private var engineAuthPollJob: Job? = null
+    private var loopbackOAuthRelay: LoopbackOAuthRelay? = null
     private var crossThreadSearchJob: Job? = null
     private val demoMessagesByThread = mutableMapOf<String, List<ChatMessage>>()
     private val demoRoutineRunsById = mutableMapOf<String, RoutineRunsResponse>()
@@ -698,6 +700,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             is WsEvent.EngineAuthCompleted -> {
                 engineAuthPollJob?.cancel()
                 engineAuthPollJob = null
+                stopLoopbackOAuthRelay()
                 val targetId = event.engineId.ifBlank { event.active }
                 _uiState.update { state ->
                     val nextActive = event.active.ifBlank { targetId.ifBlank { state.activeEngineId } }
@@ -1019,7 +1022,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isBusyConnector = false,
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
-                    settingsInitialTab = 1,
+                    settingsInitialTab = 2,
                     extensionStatusMessage = L10n.tr(
                         "Connexion $serviceLabel annulée${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}.",
                         "$serviceLabel sign-in cancelled${if (oauthError.isNotEmpty()) " ($oauthError)" else ""}."
@@ -1035,7 +1038,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isBusyConnector = false,
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
-                    settingsInitialTab = 1,
+                    settingsInitialTab = 2,
                     extensionStatusMessage = if (isMcp) {
                         L10n.tr(
                             "Application connectée et partagée avec toutes tes IA.",
@@ -1059,7 +1062,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                     isBusyConnector = true,
                     isExtensionsOpen = false,
                     isSettingsOpen = true,
-                    settingsInitialTab = 1,
+                    settingsInitialTab = 2,
                     extensionStatusMessage = L10n.tr(
                         "Finalisation sécurisée sur ton serveur privé…",
                         "Finishing secure setup on your private server…"
@@ -2813,7 +2816,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setExtensionsOpen(open: Boolean) {
         if (open) {
-            openSettings(focusEngines = false, initialTab = 1)
+            openSettings(focusEngines = false, initialTab = 2)
             return
         }
         _uiState.update {
@@ -3375,6 +3378,22 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun dispatchConfiguredDestination(destination: RuzuDestination) {
+        // When the loopback OAuth relay redirects Chrome back via `ruzu://engines?auth=relay`,
+        // keep the active SettingsSheet & in-flight OAuth completion session 100% untouched!
+        if (destination is RuzuDestination.Settings && destination.isAuthRelayReturn) {
+            _uiState.update { state ->
+                state.copy(
+                    isSettingsOpen = true,
+                    isExtensionsOpen = false,
+                    settingsInitialTab = 0,
+                    settingsFocusEngines = true
+                )
+            }
+            if (canCallLiveHub()) {
+                refreshEngines()
+            }
+            return
+        }
         closeAllSheets()
         when (destination) {
             is RuzuDestination.Pair -> pairFromQrPayload(destination.rawUri)
@@ -3739,9 +3758,16 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun stopLoopbackOAuthRelay() {
+        val relay = loopbackOAuthRelay
+        loopbackOAuthRelay = null
+        relay?.stop()
+    }
+
     fun dismissEngineAuth() {
         engineAuthPollJob?.cancel()
         engineAuthPollJob = null
+        stopLoopbackOAuthRelay()
         val pending = _uiState.value.engineAuthSession
         if (pending != null && pending.status == "pending" && !pending.sessionId.isNullOrBlank() && canCallLiveHub()) {
             viewModelScope.launch {
@@ -3796,6 +3822,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
         engineAuthPollJob?.cancel()
         engineAuthPollJob = null
+        stopLoopbackOAuthRelay()
         _uiState.update {
             it.copy(
                 isStartingEngineAuth = true,
@@ -3829,7 +3856,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         return@onSuccess
                     }
-                    val sessionUi = EngineAuthSessionUi(
+                    val baseSessionUi = EngineAuthSessionUi(
                         engineId = engineId,
                         sessionId = resp.sessionId,
                         authUrl = resp.authUrl,
@@ -3843,7 +3870,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 isStartingEngineAuth = false,
-                                engineAuthSession = sessionUi,
+                                engineAuthSession = baseSessionUi,
                                 isLiveBrowserOpen = true,
                                 isEngineAuthBrowserFlow = true
                             )
@@ -3851,12 +3878,86 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                         refreshBrowserTabs()
                         startEngineAuthPolling(engineId, resp.sessionId)
                     } else {
-                        _uiState.update {
-                            it.copy(
-                                isStartingEngineAuth = false,
-                                engineAuthSession = sessionUi,
-                                pendingOAuthLaunchUrl = resp.authUrl?.takeIf { u -> u.isNotBlank() }
-                            )
+                        val authUrl = resp.authUrl?.takeIf { u -> u.isNotBlank() }
+                        val loopbackTarget = LoopbackOAuthRelay.parseLoopbackRedirectTarget(authUrl)
+                        if (loopbackTarget != null) {
+                            val relay = LoopbackOAuthRelay()
+                            val bindResult = withContext(Dispatchers.IO) {
+                                relay.start(
+                                    target = loopbackTarget,
+                                    timeoutMs = LoopbackOAuthRelay.DEFAULT_TIMEOUT_MS,
+                                    onCallbackCaptured = { callbackUrl ->
+                                        viewModelScope.launch {
+                                            _uiState.update { st ->
+                                                st.copy(
+                                                    engineAuthSession = st.engineAuthSession?.copy(
+                                                        loopbackRelayActive = false
+                                                    )
+                                                )
+                                            }
+                                            completeEngineOAuth(
+                                                engineId = engineId,
+                                                callbackUrlOrCode = callbackUrl,
+                                                explicitSessionId = resp.sessionId
+                                            )
+                                        }
+                                    },
+                                    onTimeout = {
+                                        viewModelScope.launch {
+                                            _uiState.update { st ->
+                                                if (st.engineAuthSession?.sessionId == resp.sessionId) {
+                                                    st.copy(
+                                                        engineAuthSession = st.engineAuthSession.copy(
+                                                            loopbackRelayActive = false,
+                                                            loopbackRelayError = L10n.tr(
+                                                                "Le relais local a expiré (10 min). Relance la connexion ou colle l'URL manuellement.",
+                                                                "Local relay timed out (10 min). Restart sign-in or paste the callback URL manually."
+                                                            )
+                                                        )
+                                                    )
+                                                } else st
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            if (bindResult.isSuccess) {
+                                loopbackOAuthRelay = relay
+                                _uiState.update {
+                                    it.copy(
+                                        isStartingEngineAuth = false,
+                                        engineAuthSession = baseSessionUi.copy(
+                                            loopbackRelayActive = true,
+                                            loopbackRelayPort = loopbackTarget.port,
+                                            loopbackRelayError = null
+                                        ),
+                                        pendingOAuthLaunchUrl = authUrl
+                                    )
+                                }
+                            } else {
+                                relay.stop()
+                                _uiState.update {
+                                    it.copy(
+                                        isStartingEngineAuth = false,
+                                        engineAuthSession = baseSessionUi.copy(
+                                            loopbackRelayActive = false,
+                                            loopbackRelayPort = loopbackTarget.port,
+                                            loopbackRelayError = L10n.tr(
+                                                "Le port local ${loopbackTarget.port} est déjà utilisé sur ce téléphone. Utilise « Navigateur sécurisé (VM) » ci-dessus ou colle l'URL manuellement ci-dessous.",
+                                                "Local port ${loopbackTarget.port} is already busy on this phone. Use \"Secure browser (VM)\" above or paste the callback URL manually below."
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    isStartingEngineAuth = false,
+                                    engineAuthSession = baseSessionUi,
+                                    pendingOAuthLaunchUrl = authUrl
+                                )
+                            }
                         }
                     }
                 }
@@ -3877,7 +3978,47 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reopenEngineAuthUrl() {
-        val url = _uiState.value.engineAuthSession?.authUrl?.takeIf { it.isNotBlank() } ?: return
+        val session = _uiState.value.engineAuthSession ?: return
+        val url = session.authUrl?.takeIf { it.isNotBlank() } ?: return
+        val sessionId = session.sessionId?.takeIf { it.isNotBlank() }
+        val loopbackTarget = LoopbackOAuthRelay.parseLoopbackRedirectTarget(url)
+        if (loopbackTarget != null && sessionId != null && loopbackOAuthRelay?.isRunning != true) {
+            viewModelScope.launch {
+                val relay = LoopbackOAuthRelay()
+                val bindResult = withContext(Dispatchers.IO) {
+                    relay.start(
+                        target = loopbackTarget,
+                        timeoutMs = LoopbackOAuthRelay.DEFAULT_TIMEOUT_MS,
+                        onCallbackCaptured = { callbackUrl ->
+                            viewModelScope.launch {
+                                completeEngineOAuth(
+                                    engineId = session.engineId,
+                                    callbackUrlOrCode = callbackUrl,
+                                    explicitSessionId = sessionId
+                                )
+                            }
+                        }
+                    )
+                }
+                if (bindResult.isSuccess) {
+                    loopbackOAuthRelay = relay
+                    _uiState.update {
+                        it.copy(
+                            engineAuthSession = it.engineAuthSession?.copy(
+                                loopbackRelayActive = true,
+                                loopbackRelayPort = loopbackTarget.port,
+                                loopbackRelayError = null
+                            ),
+                            pendingOAuthLaunchUrl = url
+                        )
+                    }
+                } else {
+                    relay.stop()
+                    _uiState.update { it.copy(pendingOAuthLaunchUrl = url) }
+                }
+            }
+            return
+        }
         _uiState.update { it.copy(pendingOAuthLaunchUrl = url) }
     }
 
@@ -3914,15 +4055,24 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun completeEngineOAuth(engineId: String, callbackUrlOrCode: String) {
+    fun completeEngineOAuth(
+        engineId: String,
+        callbackUrlOrCode: String,
+        explicitSessionId: String? = null
+    ) {
         val cleanInput = callbackUrlOrCode.trim()
-        val sessionId = _uiState.value.engineAuthSession?.sessionId?.takeIf { it.isNotBlank() }
+        val sessionId = explicitSessionId?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.engineAuthSession?.sessionId?.takeIf { it.isNotBlank() }
         if (cleanInput.isEmpty() || sessionId == null) return
 
+        stopLoopbackOAuthRelay()
         _uiState.update { state ->
             state.copy(
                 isCompletingEngineAuth = true,
-                engineAuthSession = state.engineAuthSession?.copy(error = null)
+                engineAuthSession = state.engineAuthSession?.copy(
+                    error = null,
+                    loopbackRelayActive = false
+                )
             )
         }
         viewModelScope.launch {
@@ -4012,6 +4162,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             "completed" -> {
                 engineAuthPollJob?.cancel()
                 engineAuthPollJob = null
+                stopLoopbackOAuthRelay()
                 val nextActive = resp.active?.takeIf { it.isNotBlank() } ?: engineId
                 val nextEngines = resp.engines.ifEmpty { _uiState.value.engines }
                 val activeName = resp.engine?.name
@@ -4041,6 +4192,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
             "failed", "expired" -> {
                 engineAuthPollJob?.cancel()
                 engineAuthPollJob = null
+                stopLoopbackOAuthRelay()
                 _uiState.update { state ->
                     state.copy(
                         isLiveBrowserOpen = if (state.isEngineAuthBrowserFlow) false else state.isLiveBrowserOpen,
@@ -4284,6 +4436,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { resp ->
                     engineAuthPollJob?.cancel()
                     engineAuthPollJob = null
+                    stopLoopbackOAuthRelay()
                     val nextActive = resp.active.ifBlank { _uiState.value.activeEngineId }
                     val activatedNow = nextActive == id
                     _uiState.update { state ->
@@ -5426,6 +5579,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
     fun exitToOnboarding() {
         engineAuthPollJob?.cancel()
         engineAuthPollJob = null
+        stopLoopbackOAuthRelay()
         pushPollJob?.cancel()
         pushPollJob = null
         wsClient.stop()
@@ -6928,6 +7082,7 @@ class DotViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         engineAuthPollJob?.cancel()
+        stopLoopbackOAuthRelay()
         pushPollJob?.cancel()
         wsClient.stop()
         super.onCleared()

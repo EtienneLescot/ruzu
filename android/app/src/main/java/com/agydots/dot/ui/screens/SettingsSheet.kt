@@ -87,10 +87,11 @@ import com.agydots.dot.data.HubConfig
 import com.agydots.dot.permissions.PermissionsSnapshot
 import com.agydots.dot.ui.L10n
 import com.agydots.dot.ui.components.RuzuInlineSpinner
+import com.agydots.dot.ui.components.RuzuMascot
+import com.agydots.dot.ui.components.RuzuMascotState
 import com.agydots.dot.ui.components.RuzuMorphingLoader
 import com.agydots.dot.ui.components.RuzuSheetDragHandle
 import com.agydots.dot.ui.components.RuzuSheetShape
-import com.agydots.dot.ui.components.RuzuTonalIconBadge
 import com.agydots.dot.ui.components.rememberRuzuHaptics
 import com.agydots.dot.ui.currentUiLocale
 import com.agydots.dot.ui.theme.DotAmber
@@ -110,6 +111,7 @@ import com.agydots.dot.ui.theme.RuzuPositiveTint
 import com.agydots.dot.ui.theme.RuzuTextHi
 import com.agydots.dot.ui.theme.ruzuPressScale
 import com.agydots.dot.ui.tr
+import com.agydots.dot.vault.GatewayOverviewResponse
 import java.net.URI
 
 private fun fallbackEngines(locale: java.util.Locale): List<AcpEngineInfo> = listOf(
@@ -187,6 +189,8 @@ fun SettingsSheet(
     initialTab: Int = 0,
     activeConnectorsCount: Int = 0,
     focusEngines: Boolean = false,
+    gatewayOverview: GatewayOverviewResponse? = null,
+    isBusyGateway: Boolean = false,
     engineAuthSheetEngineId: String? = null,
     engineAuthSession: EngineAuthSessionUi? = null,
     isStartingEngineAuth: Boolean = false,
@@ -199,6 +203,8 @@ fun SettingsSheet(
     onInstallEngine: (String) -> Unit,
     onSaveEngineCredentials: (engineId: String, apiKey: String) -> Unit,
     onDeleteEngineCredentials: (engineId: String) -> Unit,
+    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit = { _, _ -> },
+    onRemoveBridgedStdio: (id: String) -> Unit = {},
     onOpenEngineAuth: (String) -> Unit = {},
     onDismissEngineAuth: () -> Unit = {},
     onStartEngineOAuth: (engineId: String, openInBrowser: Boolean) -> Unit = { _, _ -> },
@@ -212,7 +218,8 @@ fun SettingsSheet(
     onResetThread: () -> Unit,
     onSwitchVm: () -> Unit = {},
     onOpenChromeSync: () -> Unit = {},
-    authAndVaultContent: (@Composable () -> Unit)? = null
+    safePassContent: (@Composable () -> Unit)? = null,
+    pluginsContent: (@Composable () -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uiLocale = currentUiLocale()
@@ -238,9 +245,11 @@ fun SettingsSheet(
             isSavingEngineCredentials = isSavingEngineCredentials,
             engineStatusMessage = engineStatusMessage,
             permissionsSnapshot = permissionsSnapshot,
-            initialTab = if (focusEngines) 0 else initialTab.coerceIn(0, 2),
+            initialTab = if (focusEngines) 0 else initialTab.coerceIn(0, 3),
             activeConnectorsCount = activeConnectorsCount,
             focusEngines = focusEngines,
+            gatewayOverview = gatewayOverview,
+            isBusyGateway = isBusyGateway,
             isStartingEngineAuth = isStartingEngineAuth,
             isCompletingEngineAuth = isCompletingEngineAuth,
             engineAuthSuccessNonce = engineAuthSuccessNonce,
@@ -249,13 +258,16 @@ fun SettingsSheet(
             onSelectEngine = onSelectEngine,
             onInstallEngine = onInstallEngine,
             onOpenEngineAuth = onOpenEngineAuth,
+            onBridgeEngineMcp = onBridgeEngineMcp,
+            onRemoveBridgedStdio = onRemoveBridgedStdio,
             onTest = onTest,
             onSave = onSave,
             onScanQr = onScanQr,
             onResetThread = onResetThread,
             onSwitchVm = onSwitchVm,
             onOpenChromeSync = onOpenChromeSync,
-            authAndVaultContent = authAndVaultContent
+            safePassContent = safePassContent,
+            pluginsContent = pluginsContent
         )
     }
 
@@ -283,7 +295,7 @@ fun SettingsSheet(
 }
 
 /**
- * Calm, de-densified 3-tab Settings body (`Mon IA` · `Comptes` · `Serveur`).
+ * Calm, ultra-clean 4-tab Settings body (`Mon IA` · `SafePass` · `Plugins` · `App`).
  * Kept as a standalone composable so both [SettingsSheet] and visual snapshot tests render
  * the exact same layout.
  */
@@ -302,6 +314,8 @@ fun SettingsSheetContent(
     initialTab: Int = 0,
     activeConnectorsCount: Int = 0,
     focusEngines: Boolean = false,
+    gatewayOverview: GatewayOverviewResponse? = null,
+    isBusyGateway: Boolean = false,
     isStartingEngineAuth: Boolean = false,
     isCompletingEngineAuth: Boolean = false,
     engineAuthSuccessNonce: Int = 0,
@@ -310,23 +324,27 @@ fun SettingsSheetContent(
     onSelectEngine: (String) -> Unit = {},
     onInstallEngine: (String) -> Unit = {},
     onOpenEngineAuth: (String) -> Unit = {},
+    onBridgeEngineMcp: (engineId: String, mcpName: String) -> Unit = { _, _ -> },
+    onRemoveBridgedStdio: (id: String) -> Unit = {},
     onTest: (serverUrl: String, authToken: String) -> Unit = { _, _ -> },
     onSave: (serverUrl: String, authToken: String) -> Unit = { _, _ -> },
     onScanQr: () -> Unit = {},
     onResetThread: () -> Unit = {},
     onSwitchVm: () -> Unit = {},
     onOpenChromeSync: () -> Unit = {},
-    authAndVaultContent: (@Composable () -> Unit)? = null,
+    safePassContent: (@Composable () -> Unit)? = null,
+    pluginsContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val reduceMotion = LocalRuzuReduceMotion.current
     val haptics = rememberRuzuHaptics()
     val scrollState = rememberScrollState()
     var selectedTab by remember(initialTab, focusEngines) {
-        mutableIntStateOf(if (focusEngines) 0 else initialTab.coerceIn(0, 2))
+        mutableIntStateOf(if (focusEngines) 0 else initialTab.coerceIn(0, 3))
     }
     var serverUrl by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var authToken by remember(config.authToken) { mutableStateOf(config.authToken) }
+    var aiAdvancedExpanded by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
     var lastSuccessNonce by remember { mutableIntStateOf(engineAuthSuccessNonce) }
 
@@ -357,7 +375,7 @@ fun SettingsSheetContent(
             color = RuzuTextHi
         )
 
-        // ---- Clean 3-Tab Segmented Control: Mon IA · Comptes · Serveur ----
+        // ---- Clean 4-Tab Segmented Control: Mon IA · SafePass · Plugins · App ----
         Surface(
             color = DotSurfaceVariant,
             shape = RoundedCornerShape(14.dp),
@@ -365,19 +383,16 @@ fun SettingsSheetContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(4.dp)
+                    .padding(3.dp)
             ) {
                 val tabs = listOf(
                     0 to tr("Mon IA", "My AI"),
-                    1 to if (activeConnectorsCount > 0) {
-                        tr("Comptes ($activeConnectorsCount)", "Accounts ($activeConnectorsCount)")
-                    } else {
-                        tr("Comptes", "Accounts")
-                    },
-                    2 to tr("Serveur", "Server")
+                    1 to "SafePass",
+                    2 to "Plugins",
+                    3 to "App"
                 )
                 tabs.forEach { (idx, label) ->
                     val active = selectedTab == idx
@@ -395,7 +410,7 @@ fun SettingsSheetContent(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (active) RuzuOnInk else DotTextMuted,
                             textAlign = TextAlign.Center,
@@ -403,7 +418,7 @@ fun SettingsSheetContent(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 9.dp)
+                                .padding(horizontal = 4.dp, vertical = 9.dp)
                         )
                     }
                 }
@@ -420,12 +435,12 @@ fun SettingsSheetContent(
         ) { tab ->
             when (tab) {
                 // =============================================================
-                // TAB 0 — MON IA / MY AI (2 calm blocks: Ton IA + Apparence)
+                // TAB 0 — MON IA / MY AI (100% AI-only + collapsed Advanced AI Gateway)
                 // =============================================================
                 0 -> {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -484,7 +499,164 @@ fun SettingsSheetContent(
                             }
                         }
 
-                        // Compact 3-choice Appearance selector
+                        // Collapsed-by-default Advanced AI Gateway / Cross-Engine Tool Sharing
+                        if (gatewayOverview != null) {
+                            Surface(
+                                color = DotSurfaceVariant,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, DotBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                haptics.tick()
+                                                aiAdvancedExpanded = !aiAdvancedExpanded
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 13.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("Avancé · Partage d'outils", "Advanced · Shared AI tools"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = DotTextMuted,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            if (aiAdvancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = DotTextMuted,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = aiAdvancedExpanded,
+                                        enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) +
+                                            fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                                        exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) +
+                                            fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            HorizontalDivider(color = DotBorder)
+                                            AcpGatewayBridgeSection(
+                                                overview = gatewayOverview,
+                                                isBusy = isBusyGateway,
+                                                onBridgeEngineMcp = onBridgeEngineMcp,
+                                                onRemoveBridgedStdio = onRemoveBridgedStdio
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+
+                // =============================================================
+                // TAB 1 — SAFEPASS (Vault / Google Password Manager + Connected Sites modal)
+                // =============================================================
+                1 -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (safePassContent != null) {
+                            safePassContent()
+                        } else {
+                            Surface(
+                                color = DotSurfaceVariant,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, DotBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "Active SafePass (Google Password Manager) et gère tes sites connectés.",
+                                        "Enable SafePass (Google Password Manager) and manage connected sites."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DotTextMuted,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+
+                // =============================================================
+                // TAB 2 — PLUGINS (Connected Services + collapsed Advanced MCP)
+                // =============================================================
+                2 -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (pluginsContent != null) {
+                            pluginsContent()
+                        } else {
+                            Surface(
+                                color = DotSurfaceVariant,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, DotBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "Connecte tes services (Google Workspace, Email) et tes serveurs MCP distants.",
+                                        "Connect your services (Google Workspace, Email) and remote MCP servers."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DotTextMuted,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+
+                // =============================================================
+                // TAB 3 — APP / APP (Appearance, Permissions, Private Server, Advanced, Footer)
+                // =============================================================
+                else -> {
+                    val isDemo = config.isDemoMode
+                    val isServerReady = isDemo || (health?.ok == true && health.acpReady)
+                    val hostDisplay = when {
+                        isDemo -> tr("Mode démo", "Demo mode")
+                        else -> extractCleanServerHost(config.serverUrl).ifBlank {
+                            tr("Serveur privé", "Private server")
+                        }
+                    }
+                    val statusSubtitle = when {
+                        isDemo -> tr("Serveur démo interactif · Prêt", "Interactive demo server · Ready")
+                        isServerReady -> tr("Serveur connecté · Prêt", "Server connected · Ready")
+                        health?.ok == true -> tr("Serveur connecté · Démarrage…", "Server connected · Starting…")
+                        else -> tr("En attente de connexion", "Waiting for connection")
+                    }
+                    val statusDotColor = if (isServerReady) DotEmerald else DotAmber
+
+                    val activePerms = permissionsSnapshot?.activeCount ?: 0
+                    val totalPerms = permissionsSnapshot?.totalTracked ?: 5
+                    val allPermsActive = permissionsSnapshot != null && activePerms >= totalPerms
+                    val permsInteraction = remember { MutableInteractionSource() }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // 1. Appearance right at the top
                         Surface(
                             color = DotSurfaceVariant,
                             shape = RoundedCornerShape(16.dp),
@@ -551,72 +723,66 @@ fun SettingsSheetContent(
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-
-                // =============================================================
-                // TAB 1 — COMPTES / ACCOUNTS (Services, MCP & SafePass inline)
-                // =============================================================
-                1 -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (authAndVaultContent != null) {
-                            authAndVaultContent()
-                        } else {
-                            Surface(
-                                color = DotSurfaceVariant,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, DotBorder),
-                                modifier = Modifier.fillMaxWidth()
+                        // 2. Compact 1-Line Permissions Entry
+                        Surface(
+                            onClick = {
+                                haptics.tick()
+                                onOpenPermissions()
+                            },
+                            interactionSource = permsInteraction,
+                            color = DotSurfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (allPermsActive) DotEmerald.copy(alpha = 0.4f) else DotBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .ruzuPressScale(permsInteraction, pressedScale = 0.98f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 13.dp)
                             ) {
+                                Icon(
+                                    Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = if (allPermsActive) DotEmerald else DotAmber,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = tr(
-                                        "Connecte tes services, connecteurs MCP et SafePass depuis ton serveur privé.",
-                                        "Connect your services, MCP connectors, and SafePass from your private server."
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = DotTextMuted,
-                                    modifier = Modifier.padding(16.dp)
+                                    text = tr("Autorisations", "Permissions"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RuzuTextHi,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    color = if (allPermsActive) RuzuPositiveTint else RuzuAccentSoft,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = tr("$activePerms/$totalPerms actives", "$activePerms/$totalPerms active"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (allPermsActive) DotEmerald else DotAmber,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = DotTextMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
 
-                // =============================================================
-                // TAB 2 — SERVEUR / SERVER (Status, Permissions, Switch, Advanced)
-                // =============================================================
-                else -> {
-                    val isDemo = config.isDemoMode
-                    val isServerReady = isDemo || (health?.ok == true && health.acpReady)
-                    val hostDisplay = when {
-                        isDemo -> tr("Mode démo", "Demo mode")
-                        else -> extractCleanServerHost(config.serverUrl).ifBlank {
-                            tr("Serveur privé", "Private server")
-                        }
-                    }
-                    val statusSubtitle = when {
-                        isDemo -> tr("Serveur démo interactif · Prêt", "Interactive demo server · Ready")
-                        isServerReady -> tr("Serveur connecté · Prêt", "Server connected · Ready")
-                        health?.ok == true -> tr("Serveur connecté · Démarrage…", "Server connected · Starting…")
-                        else -> tr("En attente de connexion", "Waiting for connection")
-                    }
-                    val statusDotColor = if (isServerReady) DotEmerald else DotAmber
-
-                    val activePerms = permissionsSnapshot?.activeCount ?: 0
-                    val totalPerms = permissionsSnapshot?.totalTracked ?: 5
-                    val allPermsActive = permissionsSnapshot != null && activePerms >= totalPerms
-                    val permsInteraction = remember { MutableInteractionSource() }
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        // 1. Calm Private Server Status Card + Primary QR CTA
+                        // 3. Calm Private Server Card (status + Scan QR + Switch server)
                         Surface(
                             color = DotSurfaceVariant,
                             shape = RoundedCornerShape(16.dp),
@@ -627,7 +793,7 @@ fun SettingsSheetContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -702,83 +868,23 @@ fun SettingsSheetContent(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            }
-                        }
 
-                        // 2. Compact 1-Line Permissions Entry
-                        Surface(
-                            onClick = {
-                                haptics.tick()
-                                onOpenPermissions()
-                            },
-                            interactionSource = permsInteraction,
-                            color = DotSurfaceVariant,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (allPermsActive) DotEmerald.copy(alpha = 0.4f) else DotBorder
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .ruzuPressScale(permsInteraction, pressedScale = 0.98f)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 13.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Shield,
-                                    contentDescription = null,
-                                    tint = if (allPermsActive) DotEmerald else DotAmber,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = tr("Autorisations", "Permissions"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = RuzuTextHi,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    color = if (allPermsActive) RuzuPositiveTint else RuzuAccentSoft,
-                                    shape = RoundedCornerShape(999.dp)
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onSwitchVm()
+                                    },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
+                                    border = BorderStroke(1.dp, DotBorder),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = tr("$activePerms/$totalPerms actives", "$activePerms/$totalPerms active"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (allPermsActive) DotEmerald else DotAmber,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        text = tr("Changer de serveur", "Switch server"),
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    Icons.Rounded.ChevronRight,
-                                    contentDescription = null,
-                                    tint = DotTextMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
-                        }
-
-                        // 3. Secondary Switch Server Button
-                        OutlinedButton(
-                            onClick = {
-                                haptics.tick()
-                                onSwitchVm()
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RuzuTextHi),
-                            border = BorderStroke(1.dp, DotBorder),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = tr("Changer de serveur", "Switch server"),
-                                fontWeight = FontWeight.Medium
-                            )
                         }
 
                         // 4. Advanced Accordion (CLOSED by default)
@@ -1276,10 +1382,19 @@ private fun EngineSignInDialog(
     var callbackInput by remember(engine.id, session?.sessionId) { mutableStateOf("") }
     var apiKeyInput by remember(engine.id) { mutableStateOf("") }
     var showApiKeySection by remember(engine.id) { mutableStateOf(!engine.supportsOAuth) }
+    var manualPasteExpanded by remember(engine.id, session?.sessionId) {
+        mutableStateOf(false)
+    }
 
     LaunchedEffect(session?.status) {
         if (session?.status == "failed" && engine.envKeyName != null) {
             showApiKeySection = true
+        }
+    }
+
+    LaunchedEffect(session?.loopbackRelayActive, session?.loopbackRelayError) {
+        if (session != null && !session.openedInBrowser && (!session.loopbackRelayActive || !session.loopbackRelayError.isNullOrBlank())) {
+            manualPasteExpanded = true
         }
     }
 
@@ -1293,6 +1408,8 @@ private fun EngineSignInDialog(
         session.openedInBrowser &&
         !session.sessionId.isNullOrBlank() &&
         session.status == "pending"
+    val relayActive = waitingManualCallback && session?.loopbackRelayActive == true
+    val relayError = session?.loopbackRelayError?.takeIf { it.isNotBlank() }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1319,15 +1436,16 @@ private fun EngineSignInDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    RuzuTonalIconBadge(
-                        icon = Icons.Rounded.AutoAwesome,
-                        tint = DotEmerald,
-                        containerColor = RuzuPositiveTint,
-                        borderColor = DotEmerald.copy(alpha = 0.35f),
-                        size = 38.dp,
-                        iconSize = 20.dp
+                    RuzuMascot(
+                        size = 58.dp,
+                        state = when {
+                            isCompletingOAuth || isStartingOAuth || relayActive -> RuzuMascotState.Thinking
+                            engine.hasCredentials -> RuzuMascotState.Idle
+                            else -> RuzuMascotState.Listening
+                        },
+                        showSealBackground = false
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = tr("Connecter ${engine.name}", "Sign in to ${engine.name}"),
@@ -1415,7 +1533,7 @@ private fun EngineSignInDialog(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            tr("Connexion auto dans le navigateur Ruzu", "Auto sign-in in Ruzu browser"),
+                                            tr("Navigateur sécurisé (VM)", "Secure browser (VM)"),
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -1475,7 +1593,11 @@ private fun EngineSignInDialog(
                                 if (isStartingOAuth && session?.openedInBrowser != true) {
                                     RuzuInlineSpinner(size = 15.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(tr("Préparation du lien…", "Preparing link…"))
+                                    Text(tr("Préparation du relais…", "Preparing relay…"))
+                                } else if (isCompletingOAuth) {
+                                    RuzuInlineSpinner(size = 15.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(tr("Activation en cours…", "Activating…"), fontWeight = FontWeight.SemiBold)
                                 } else {
                                     Icon(
                                         Icons.AutoMirrored.Rounded.OpenInNew,
@@ -1490,6 +1612,76 @@ private fun EngineSignInDialog(
                                 }
                             }
 
+                            // Calm live-relay status card when phone loopback relay is actively listening
+                            if (relayActive) {
+                                Surface(
+                                    color = RuzuPositiveTint,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, DotEmerald.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        RuzuInlineSpinner(size = 14.dp, color = DotEmerald)
+                                        Text(
+                                            text = tr(
+                                                "Relais local actif — termine la connexion dans le navigateur, Ruzu reprendra automatiquement.",
+                                                "Local relay active — finish sign-in in your browser and Ruzu will resume automatically."
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RuzuTextHi,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (!session?.authUrl.isNullOrBlank()) {
+                                            TextButton(
+                                                onClick = onReopenAuthUrl,
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    tr("Rouvrir", "Reopen"),
+                                                    color = DotEmerald,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Clear busy-port / timeout fallback notice
+                            if (relayError != null) {
+                                Surface(
+                                    color = RuzuAccentSoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, DotAmber.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = DotAmber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = relayError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RuzuTextHi,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Discreet collapsible manual callback paste fallback (collapsed while loopback relay is active)
                             AnimatedVisibility(
                                 visible = waitingManualCallback,
                                 enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) +
@@ -1502,75 +1694,117 @@ private fun EngineSignInDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     HorizontalDivider(color = DotBorder)
-                                    Text(
-                                        text = session?.instructions?.takeIf { it.isNotBlank() } ?: tr(
-                                            "Après t'être connecté, copie l'URL de la page de retour (http://localhost:1455/…) et colle-la ci-dessous.",
-                                            "After signing in, copy the callback page URL (http://localhost:1455/…) and paste it below."
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DotTextMuted
-                                    )
-                                    if (!session?.authUrl.isNullOrBlank()) {
-                                        TextButton(
-                                            onClick = onReopenAuthUrl,
-                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.OpenInNew,
-                                                contentDescription = null,
-                                                tint = DotEmerald,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                tr("Rouvrir la page de connexion", "Reopen sign-in page"),
-                                                color = DotEmerald,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = callbackInput,
-                                        onValueChange = { callbackInput = it },
-                                        label = {
-                                            Text(
-                                                tr(
-                                                    "Colle l'URL de retour (http://localhost:1455/…)",
-                                                    "Paste callback URL (http://localhost:1455/…)"
-                                                )
-                                            )
-                                        },
-                                        placeholder = {
-                                            Text("http://localhost:1455/auth/callback?code=…", color = DotTextMuted)
-                                        },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Button(
-                                        onClick = {
-                                            if (callbackInput.isNotBlank()) {
-                                                haptics.confirm()
-                                                onCompleteOAuth(callbackInput.trim())
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                haptics.tick()
+                                                manualPasteExpanded = !manualPasteExpanded
                                             }
-                                        },
-                                        enabled = callbackInput.isNotBlank() && !isCompletingOAuth,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = RuzuTextHi,
-                                            contentColor = RuzuOnInk,
-                                            disabledContainerColor = DotSurface,
-                                            disabledContentColor = DotTextMuted
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(vertical = 2.dp)
                                     ) {
-                                        if (isCompletingOAuth) {
-                                            RuzuInlineSpinner(size = 15.dp)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(tr("Validation…", "Verifying…"), fontWeight = FontWeight.SemiBold)
-                                        } else {
-                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(tr("Valider et activer", "Verify & activate"), fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = if (relayActive) {
+                                                tr("Coller l'URL manuellement (secours)", "Paste callback URL manually (fallback)")
+                                            } else {
+                                                tr("Coller l'URL de retour ou le code", "Paste callback URL or code")
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = DotTextMuted,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            if (manualPasteExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = DotTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = manualPasteExpanded,
+                                        enter = expandVertically(RuzuMotion.spatialDefault(reduceMotion)) +
+                                            fadeIn(RuzuMotion.effectsDefault(reduceMotion)),
+                                        exit = shrinkVertically(RuzuMotion.spatialFast(reduceMotion)) +
+                                            fadeOut(RuzuMotion.effectsFast(reduceMotion))
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = session?.instructions?.takeIf { it.isNotBlank() } ?: tr(
+                                                    "Après t'être connecté, copie l'URL de retour (http://localhost:1455/…) et colle-la ci-dessous.",
+                                                    "After signing in, copy the callback URL (http://localhost:1455/…) and paste it below."
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = DotTextMuted
+                                            )
+                                            if (!session?.authUrl.isNullOrBlank()) {
+                                                TextButton(
+                                                    onClick = onReopenAuthUrl,
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Rounded.OpenInNew,
+                                                        contentDescription = null,
+                                                        tint = DotEmerald,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        tr("Ouvrir la page de connexion", "Open sign-in page"),
+                                                        color = DotEmerald,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                            OutlinedTextField(
+                                                value = callbackInput,
+                                                onValueChange = { callbackInput = it },
+                                                label = {
+                                                    Text(
+                                                        tr(
+                                                            "URL de retour (http://localhost:1455/…)",
+                                                            "Callback URL (http://localhost:1455/…)"
+                                                        )
+                                                    )
+                                                },
+                                                placeholder = {
+                                                    Text("http://localhost:1455/auth/callback?code=…", color = DotTextMuted)
+                                                },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    if (callbackInput.isNotBlank()) {
+                                                        haptics.confirm()
+                                                        onCompleteOAuth(callbackInput.trim())
+                                                    }
+                                                },
+                                                enabled = callbackInput.isNotBlank() && !isCompletingOAuth,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = RuzuTextHi,
+                                                    contentColor = RuzuOnInk,
+                                                    disabledContainerColor = DotSurface,
+                                                    disabledContentColor = DotTextMuted
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                if (isCompletingOAuth) {
+                                                    RuzuInlineSpinner(size = 15.dp)
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(tr("Validation…", "Verifying…"), fontWeight = FontWeight.SemiBold)
+                                                } else {
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(tr("Valider et activer", "Verify & activate"), fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
                                         }
                                     }
                                 }

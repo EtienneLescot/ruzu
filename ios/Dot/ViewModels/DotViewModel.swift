@@ -68,6 +68,9 @@ public final class DotViewModel {
     public var isCompletingEngineAuth = false
     public var engineAuthError: String?
     public var isEngineAuthInLiveBrowser = false
+    public var safariAuthUrl: URL?
+    public var isLoopbackRelayActive = false
+    public var engineAuthShowManualFallback = false
     public var engineAuthSuccessTrigger = 0
     public var lastWebhookSigningSecret: String?
     public var lastWebhookInboundPath: String?
@@ -112,6 +115,7 @@ public final class DotViewModel {
     private var pendingDestination: RuzuDestination?
     private var latestApnsToken: String?
     private var engineAuthPollTask: Task<Void, Never>?
+    private let loopbackRelay = LoopbackOAuthRelay()
     public let client: HubClient
     public let permissions = PermissionsManager()
 
@@ -1038,6 +1042,8 @@ public final class DotViewModel {
         if let current = engineAuthSession?.engineId, current != engineId {
             cancelEngineOAuth(closeLiveBrowser: false)
         }
+        stopLoopbackRelay()
+        engineAuthShowManualFallback = false
         engineAuthError = initialError
         authSheetEngineId = engineId
     }
@@ -1354,9 +1360,68 @@ public final class DotViewModel {
     }
 
     public func openEngineAuthInLiveBrowser() {
+        stopLoopbackRelay()
         isGoogleSignInFlow = false
         isEngineAuthInLiveBrowser = true
         isLiveBrowserOpen = true
+    }
+
+    /// Starts phone-native OAuth via `SFSafariViewController` + strictly loopback `LoopbackOAuthRelay`
+    /// so `http://localhost:<port>/auth/callback` auto-captures with zero Chrome error and zero copy-paste.
+    public func startPhoneOAuth(engineId: String) async {
+        stopLoopbackRelay()
+        engineAuthShowManualFallback = false
+        engineAuthError = nil
+
+        guard let resp = await startEngineOAuth(engineId: engineId, openInBrowser: false), resp.ok else {
+            return
+        }
+        if resp.status == "completed" {
+            return
+        }
+        guard let rawUrl = resp.authUrl, let authUrl = URL(string: rawUrl) else {
+            engineAuthShowManualFallback = true
+            return
+        }
+
+        if let target = LoopbackOAuthRelay.parseRedirectTarget(from: rawUrl) {
+            do {
+                try loopbackRelay.start(target: target) { [weak self] capturedUrl in
+                    Task { @MainActor [weak self] in
+                        await self?.handleLoopbackCallback(engineId: engineId, capturedUrl: capturedUrl)
+                    }
+                }
+                isLoopbackRelayActive = true
+                engineAuthShowManualFallback = false
+                safariAuthUrl = authUrl
+            } catch {
+                isLoopbackRelayActive = false
+                engineAuthError = error.localizedDescription
+                engineAuthShowManualFallback = true
+            }
+        } else {
+            isLoopbackRelayActive = false
+            engineAuthShowManualFallback = true
+            safariAuthUrl = authUrl
+        }
+    }
+
+    public func handlePhoneOAuthSafariDismissed() {
+        stopLoopbackRelay()
+    }
+
+    public func stopLoopbackRelay() {
+        isLoopbackRelayActive = false
+        safariAuthUrl = nil
+        loopbackRelay.stop()
+    }
+
+    private func handleLoopbackCallback(engineId: String, capturedUrl: String) async {
+        stopLoopbackRelay()
+        let ok = await completeEngineOAuth(engineId: engineId, callbackUrlOrCode: capturedUrl)
+        if !ok {
+            engineAuthShowManualFallback = true
+        }
     }
 
     @discardableResult
@@ -1427,6 +1492,8 @@ public final class DotViewModel {
     }
 
     public func cancelEngineOAuth(closeLiveBrowser: Bool = true) {
+        stopLoopbackRelay()
+        engineAuthShowManualFallback = false
         engineAuthPollTask?.cancel()
         engineAuthPollTask = nil
         let session = engineAuthSession
@@ -1484,6 +1551,8 @@ public final class DotViewModel {
     }
 
     private func finishEngineAuthSuccess(engineId: String, active: String?, engines updatedList: [AcpEngineInfo]?) {
+        stopLoopbackRelay()
+        engineAuthShowManualFallback = false
         engineAuthPollTask?.cancel()
         engineAuthPollTask = nil
         engineAuthSession = nil
@@ -3011,6 +3080,8 @@ public final class DotViewModel {
         channels = []
         engines = []
         activeEngineId = "agy"
+        stopLoopbackRelay()
+        engineAuthShowManualFallback = false
         engineAuthPollTask?.cancel()
         engineAuthPollTask = nil
         engineAuthRequired = nil

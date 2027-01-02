@@ -565,7 +565,7 @@ class VisualSnapshotTest {
                                             isSavingEngineCredentials = false,
                                             engineStatusMessage = null,
                                             permissionsSnapshot = samplePermissions,
-                                            initialTab = 2,
+                                            initialTab = 3,
                                             activeConnectorsCount = 2
                                         )
                                     }
@@ -584,6 +584,8 @@ class VisualSnapshotTest {
         }
 
         fun capturePng(filename: String) {
+            composeTestRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
             var bmp: Bitmap? = null
             composeTestRule.runOnUiThread {
                 bmp = captureWindowBitmap(composeTestRule.activity)
@@ -666,10 +668,14 @@ class VisualSnapshotTest {
 
         // ---- 7. De-densified 3-Tab Settings (Light My AI + Dark Server PNGs) ----
         scene = VisualScene.SettingsAiLight
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeByFrame()
         pump(200L)
         capturePng("android_07_settings_ai_light.png")
 
         scene = VisualScene.SettingsServerDark
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeByFrame()
         pump(200L)
         capturePng("android_08_settings_server_dark.png")
 
@@ -785,7 +791,7 @@ private fun GalleryBand(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
                         ) {
                             RuzuMascot(
-                                size = 44.dp,
+                                size = 48.dp,
                                 state = st,
                                 showSealBackground = false
                             )
