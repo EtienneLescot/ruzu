@@ -10,7 +10,7 @@
   <meta property="og:site_name" content="Ruzu" />
   <meta property="og:url" content="https://ruzu.me/" />
   <meta property="og:title" content="Ruzu — Your AI Keeper · Your private digital home" />
-  <meta property="og:description" content="Bring Gemini, Claude, or ChatGPT on your own machine. Calm mobile UX, ACP-first frontier agents, and Ruzu SafePass blind biometric login." />
+  <meta property="og:description" content="Bring Gemini, Claude, or ChatGPT on your own 24/7 private server. Calm mobile UX, ACP-first frontier agents, and Ruzu SafePass blind biometric login." />
   <meta property="og:image" content="https://ruzu.me/og-social.png" />
   <meta property="og:image:width" content="1600" />
   <meta property="og:image:height" content="900" />
@@ -44,7 +44,7 @@
       "Self-hosted on your own VPS or personal server",
       "ACP-first multi-AI support (AGY, Claude Code, Codex, OpenCode)",
       "Native iOS SwiftUI Liquid Glass & Android Material 3 Expressive apps",
-      "Ruzu SafePass biometric sign-in on your own machine",
+      "Ruzu SafePass biometric sign-in on your own 24/7 private server",
       "Portable long-term memory and connected tools across AI providers"
     ]
   }
@@ -188,6 +188,51 @@
     .card p { margin: 0; color: var(--ink-muted); font-size: 0.92rem; }
     .dot-ok { width: 8px; height: 8px; border-radius: 50%; background: var(--positive); display: inline-block; }
 
+    /* 3-step Effortless Cloud Deploy teaser */
+    .deploy-teaser {
+      margin-top: 40px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 20px;
+      padding: 26px 28px;
+    }
+    .deploy-teaser-head { max-width: 700px; margin-bottom: 18px; }
+    .deploy-teaser-head h2 {
+      font-family: var(--font-display); font-weight: 500; font-size: 1.48rem;
+      letter-spacing: -0.02em; margin: 0 0 6px;
+    }
+    .deploy-teaser-head p { margin: 0; color: var(--ink-muted); font-size: 0.94rem; }
+    .deploy-steps {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px; margin-bottom: 18px;
+    }
+    .deploy-step {
+      background: var(--page); border: 1px solid var(--line);
+      border-radius: 14px; padding: 16px;
+    }
+    .deploy-step-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 0.74rem; font-weight: 700;
+      padding: 2px 9px; border-radius: 999px;
+      background: var(--positive-soft); color: var(--positive);
+      margin-bottom: 8px;
+    }
+    .deploy-step h3 {
+      font-family: var(--font-display); font-weight: 600; font-size: 0.98rem;
+      margin: 0 0 5px;
+    }
+    .deploy-step p { margin: 0; font-size: 0.85rem; color: var(--ink-muted); }
+    .deploy-foot {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+      padding-top: 14px; border-top: 1px solid var(--line);
+    }
+    .host-pills { display: flex; flex-wrap: wrap; gap: 7px; }
+    .host-chip {
+      font-size: 0.8rem; font-weight: 500; color: var(--ink-muted);
+      background: var(--page); border: 1px solid var(--line-strong);
+      padding: 4px 11px; border-radius: 999px;
+    }
+
     /* Teaser Comparison Section */
     .cmp-teaser { margin-top: 44px; }
     .cmp-teaser-head { margin-bottom: 16px; max-width: 720px; }
@@ -313,8 +358,8 @@
       </a>
       <div class="nav-links">
         <a href="/compare/" data-i18n="nav_compare">Comparer</a>
+        <a href="/deploy/" data-i18n="nav_setup">Déployer</a>
         <a href="#beta" data-i18n="nav_beta">Rejoindre la bêta</a>
-        <a href="https://github.com/EtienneLescot/ruzu" data-i18n="nav_setup">Installer mon espace</a>
         <a href="/privacy/" data-i18n="nav_privacy">Confidentialité</a>
         <a href="/support/" data-i18n="nav_support">Support</a>
         <button class="pill-btn" id="lang-toggle" aria-label="Switch language">EN</button>
@@ -336,7 +381,7 @@
       </div>
       <div class="cta-row">
         <a class="btn btn-primary" href="#beta" data-i18n="cta_beta">Rejoindre la bêta Android &amp; iOS</a>
-        <a class="btn btn-secondary" href="https://github.com/EtienneLescot/ruzu#d%C3%A9ployer-ta-vm-en-quelques-clics" data-i18n="cta_setup">Installer mon espace (3 min)</a>
+        <a class="btn btn-secondary" href="/deploy/" data-i18n="cta_setup">Déployer mon serveur (3 min)</a>
       </div>
     </section>
 
@@ -353,22 +398,56 @@
       </div>
       <div class="card">
         <span class="card-tag"><span class="dot-ok"></span> <span data-i18n="c3_tag">3 · Ruzu SafePass</span></span>
-        <h3 data-i18n="c3_title">Connexion biométrique chez toi</h3>
-        <p data-i18n="c3_body">SafePass — Connexion biométrique chez toi : tu valides au doigt ou au visage, ta machine se connecte. Ni l'IA, ni aucun cloud tiers ne voit tes mots de passe.</p>
+        <h3 data-i18n="c3_title">Connexion biométrique sur ton serveur</h3>
+        <p data-i18n="c3_body">SafePass — Connexion biométrique sur ton serveur : tu valides au doigt ou au visage, ton serveur se connecte. Ni l’IA, ni aucun cloud tiers ne voit tes mots de passe.</p>
+      </div>
+    </section>
+
+    <section class="deploy-teaser" id="deploy">
+      <div class="deploy-teaser-head">
+        <h2 data-i18n="dep_title">Ton serveur privé 24/7, déployé sans prise de tête</h2>
+        <p data-i18n="dep_sub">Pas besoin de laisser ton PC allumé ni de maîtriser le terminal : pare-feu, HTTPS automatique sans domaine et Ruzu SafePass se déploient tout seuls en 3 minutes.</p>
+      </div>
+      <div class="deploy-steps">
+        <div class="deploy-step">
+          <span class="deploy-step-num" data-i18n="dep_s1_n">Étape 1</span>
+          <h3 data-i18n="dep_s1_t">Choisis un hébergeur (~8–12 €/mois)</h3>
+          <p data-i18n="dep_s1_b">Ton propre serveur cloud 24/7 chez OVHcloud, Hetzner, Scaleway ou DigitalOcean — 0 € de marge Ruzu.</p>
+        </div>
+        <div class="deploy-step">
+          <span class="deploy-step-num" data-i18n="dep_s2_n">Étape 2</span>
+          <h3 data-i18n="dep_s2_t">Installation sécurisée en 3 min</h3>
+          <p data-i18n="dep_s2_b">Colle 1 prompt dans ton IA ou notre plan Cloud-Init : pare-feu, HTTPS et navigateur isolé se configurent seuls.</p>
+        </div>
+        <div class="deploy-step">
+          <span class="deploy-step-num" data-i18n="dep_s3_n">Étape 3</span>
+          <h3 data-i18n="dep_s3_t">Scanne le QR code sur ton mobile</h3>
+          <p data-i18n="dep_s3_b">Appairage chiffré instantané sur iPhone ou Android, révocable en 1 tap à tout moment.</p>
+        </div>
+      </div>
+      <div class="deploy-foot">
+        <div class="host-pills" aria-label="Ready-to-deploy cloud hosts">
+          <span class="host-chip">OVHcloud</span>
+          <span class="host-chip">Hetzner</span>
+          <span class="host-chip">Scaleway</span>
+          <span class="host-chip">DigitalOcean</span>
+          <span class="host-chip">GCP / AWS</span>
+        </div>
+        <a class="btn btn-primary" href="/deploy/" data-i18n="dep_cta">Déployer mon serveur en 3 min →</a>
       </div>
     </section>
 
     <section class="cmp-teaser" id="compare">
       <div class="cmp-teaser-head">
         <h2 data-i18n="cmp_title">Le meilleur des deux mondes</h2>
-        <p data-i18n="cmp_sub">La simplicité mobile d’OpenAI Dots et Meta Muse, la souveraineté d’OpenClaw et Hermes Agent — avec Ruzu SafePass sur ta propre machine.</p>
+        <p data-i18n="cmp_sub">La simplicité mobile d’OpenAI Dots et Meta Muse, la souveraineté d’OpenClaw et Hermes Agent — avec Ruzu SafePass sur ton serveur privé 24/7.</p>
       </div>
       <div class="teaser-table-wrap">
         <table class="teaser-table">
           <thead>
             <tr>
               <th data-i18n="th_crit">Critère</th>
-              <th class="col-ruzu">Ruzu <span class="th-sub" data-i18n="th_ruzu_sub">Ta machine · ACP-first</span></th>
+              <th class="col-ruzu">Ruzu <span class="th-sub" data-i18n="th_ruzu_sub">Serveur privé 24/7 · ACP</span></th>
               <th>OpenAI Dots <span class="th-sub">chatgpt.com</span></th>
               <th>Meta Muse <span class="th-sub">muse.ai</span></th>
               <th>OpenClaw <span class="th-sub">~397k ★ GitHub</span></th>
@@ -378,11 +457,11 @@
           <tbody>
             <tr>
               <td data-i18n="r1_k">Où tournent tes sessions</td>
-              <td class="col-ruzu"><span class="t-yes" data-i18n="r1_ruzu">✓ Ta machine</span><span class="t-note" data-i18n="r1_ruzu_n">VPS / serveur perso</span></td>
+              <td class="col-ruzu"><span class="t-yes" data-i18n="r1_ruzu">✓ Ton serveur 24/7</span><span class="t-note" data-i18n="r1_ruzu_n">Serveur cloud privé à toi</span></td>
               <td><span class="t-no" data-i18n="r1_dots">Cloud OpenAI</span></td>
               <td><span class="t-no" data-i18n="r1_muse">Cloud Meta</span><span class="t-note">Secure VM</span></td>
-              <td><span class="t-yes" data-i18n="r1_oc">✓ Ta machine</span></td>
-              <td><span class="t-yes" data-i18n="r1_he">✓ Ta machine</span><span class="t-note" data-i18n="r1_he_n">ou Cloud</span></td>
+              <td><span class="t-yes" data-i18n="r1_oc">✓ Ton serveur</span></td>
+              <td><span class="t-yes" data-i18n="r1_he">✓ Ton serveur</span><span class="t-note" data-i18n="r1_he_n">ou Cloud</span></td>
             </tr>
             <tr>
               <td data-i18n="r2_k">Choix libre de l’IA (ACP)</td>
@@ -475,6 +554,7 @@
       <span>© 2027 Ruzu (<code>ruzu.me</code>)</span>
       <span>
         <a href="/compare/" data-i18n="nav_compare">Comparer</a> ·
+        <a href="/deploy/" data-i18n="nav_setup">Déployer</a> ·
         <a href="/privacy/" data-i18n="foot_privacy">Politique de confidentialité</a> ·
         <a href="/support/" data-i18n="foot_support">Support</a> ·
         <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>
@@ -487,7 +567,7 @@
         doc_title: "Ruzu — Ton gardien IA · Ta maison numérique privée",
         nav_compare: "Comparer",
         nav_beta: "Rejoindre la bêta",
-        nav_setup: "Installer mon espace",
+        nav_setup: "Déployer",
         nav_privacy: "Confidentialité",
         nav_support: "Support",
         kicker: "Ton gardien IA · Famille Rusuban (留守番)",
@@ -495,7 +575,7 @@
         hero_lead: "Branche l’IA de ton choix, connecte tes vrais outils en 1 tap et laisse Ruzu veiller et agir pour toi — dans ton propre espace privé, sans jamais confier tes données ni tes mots de passe à un cloud tiers.",
         prov_more: "+ ton IA au choix",
         cta_beta: "Rejoindre la bêta Android & iOS",
-        cta_setup: "Installer mon espace (3 min)",
+        cta_setup: "Déployer mon serveur (3 min)",
         c1_tag: "1 · L’IA de ton choix",
         c1_title: "Zéro enfermement",
         c1_body: "Utilise ton compte Gemini, Claude ou ChatGPT et change d’IA quand tu veux : tu gardes ton fil, ta mémoire et tous tes outils connectés.",
@@ -503,19 +583,31 @@
         c2_title: "Un seul fil, tes vrais outils",
         c2_body: "Gmail, Agenda, Drive, Notion, Slack, GitHub… Ruzu consulte, prépare, crée des synthèses visuelles et t’alerte quand quelque chose compte.",
         c3_tag: "3 · Ruzu SafePass",
-        c3_title: "Connexion biométrique chez toi",
-        c3_body: "SafePass — Connexion biométrique chez toi : tu valides au doigt ou au visage, ta machine se connecte. Ni l’IA, ni aucun cloud tiers ne voit tes mots de passe.",
+        c3_title: "Connexion biométrique sur ton serveur",
+        c3_body: "SafePass — Connexion biométrique sur ton serveur : tu valides au doigt ou au visage, ton serveur se connecte. Ni l’IA, ni aucun cloud tiers ne voit tes mots de passe.",
+        dep_title: "Ton serveur privé 24/7, déployé sans prise de tête",
+        dep_sub: "Pas besoin de laisser ton PC allumé ni de maîtriser le terminal : pare-feu, HTTPS automatique sans domaine et Ruzu SafePass se déploient tout seuls en 3 minutes.",
+        dep_s1_n: "Étape 1",
+        dep_s1_t: "Choisis un hébergeur (~8–12 €/mois)",
+        dep_s1_b: "Ton propre serveur cloud 24/7 chez OVHcloud, Hetzner, Scaleway ou DigitalOcean — 0 € de marge Ruzu.",
+        dep_s2_n: "Étape 2",
+        dep_s2_t: "Installation sécurisée en 3 min",
+        dep_s2_b: "Colle 1 prompt dans ton IA ou notre plan Cloud-Init : pare-feu, HTTPS et navigateur isolé se configurent seuls.",
+        dep_s3_n: "Étape 3",
+        dep_s3_t: "Scanne le QR code sur ton mobile",
+        dep_s3_b: "Appairage chiffré instantané sur iPhone ou Android, révocable en 1 tap à tout moment.",
+        dep_cta: "Déployer mon serveur en 3 min →",
         cmp_title: "Le meilleur des deux mondes",
-        cmp_sub: "La simplicité mobile d’OpenAI Dots et Meta Muse, la souveraineté d’OpenClaw et Hermes Agent — avec Ruzu SafePass sur ta propre machine.",
+        cmp_sub: "La simplicité mobile d’OpenAI Dots et Meta Muse, la souveraineté d’OpenClaw et Hermes Agent — avec Ruzu SafePass sur ton serveur privé 24/7.",
         th_crit: "Critère",
-        th_ruzu_sub: "Ta machine · ACP-first",
+        th_ruzu_sub: "Serveur privé 24/7 · ACP",
         r1_k: "Où tournent tes sessions",
-        r1_ruzu: "✓ Ta machine",
-        r1_ruzu_n: "VPS / serveur perso",
+        r1_ruzu: "✓ Ton serveur 24/7",
+        r1_ruzu_n: "Serveur cloud privé à toi",
         r1_dots: "Cloud OpenAI",
         r1_muse: "Cloud Meta",
-        r1_oc: "✓ Ta machine",
-        r1_he: "✓ Ta machine",
+        r1_oc: "✓ Ton serveur",
+        r1_he: "✓ Ton serveur",
         r1_he_n: "ou Cloud",
         r2_k: "Choix libre de l’IA (ACP)",
         r2_ruzu: "✓ Natif (ACP)",
@@ -562,7 +654,7 @@
         doc_title: "Ruzu — Your AI Keeper · Your private digital home",
         nav_compare: "Compare",
         nav_beta: "Join the beta",
-        nav_setup: "Set up your home",
+        nav_setup: "Deploy",
         nav_privacy: "Privacy",
         nav_support: "Support",
         kicker: "Your AI Keeper · Rusuban family (留守番)",
@@ -570,7 +662,7 @@
         hero_lead: "Plug in the AI you already love, connect your real apps in 1 tap, and let Ruzu watch and act for you — inside your own private space, without handing your data or passwords to a third-party cloud.",
         prov_more: "+ your AI of choice",
         cta_beta: "Join the Android & iOS beta",
-        cta_setup: "Set up your space (3 min)",
+        cta_setup: "Deploy my server (3 min)",
         c1_tag: "1 · Your AI of choice",
         c1_title: "Zero vendor lock-in",
         c1_body: "Bring Gemini, Claude, or ChatGPT and switch anytime — you keep your single thread, your memory, and every connected app.",
@@ -578,19 +670,31 @@
         c2_title: "One thread, all your tools",
         c2_body: "Gmail, Calendar, Drive, Notion, Slack, GitHub… Ruzu checks, drafts, shows clear visual summaries, and alerts you when it matters.",
         c3_tag: "3 · Ruzu SafePass",
-        c3_title: "Biometric sign-in on your machine",
-        c3_body: "SafePass — Biometric sign-in on your own machine: approve with Face ID or fingerprint, and your server signs in. Neither the AI nor any third-party cloud ever sees your passwords.",
+        c3_title: "Biometric sign-in on your server",
+        c3_body: "SafePass — Biometric sign-in on your own server: approve with Face ID or fingerprint, and your server signs in. Neither the AI nor any third-party cloud ever sees your passwords.",
+        dep_title: "Your own 24/7 cloud server, deployed effortlessly",
+        dep_sub: "No laptop left running, no terminal wizardry: pre-hardened firewall, automatic HTTPS with zero domain needed, and Ruzu SafePass deploy themselves in 3 minutes.",
+        dep_s1_n: "Step 1",
+        dep_s1_t: "Pick a cloud host (~€8–12/mo)",
+        dep_s1_b: "Your own always-on 24/7 server at OVHcloud, Hetzner, Scaleway, or DigitalOcean — €0 markup from Ruzu.",
+        dep_s2_n: "Step 2",
+        dep_s2_t: "Automatic hardened setup in 3 min",
+        dep_s2_b: "Paste 1 AI prompt or our Cloud-Init blueprint: firewall, HTTPS encryption, and isolated browser configure themselves.",
+        dep_s3_n: "Step 3",
+        dep_s3_t: "Scan QR on your phone",
+        dep_s3_b: "Instant encrypted pairing on iPhone or Android, revocable in 1 tap anytime.",
+        dep_cta: "Deploy my server in 3 min →",
         cmp_title: "The best of both worlds",
-        cmp_sub: "The calm mobile UX of OpenAI Dots and Meta Muse, the self-hosted freedom of OpenClaw and Hermes Agent — with Ruzu SafePass on your own machine.",
+        cmp_sub: "The calm mobile UX of OpenAI Dots and Meta Muse, the self-hosted freedom of OpenClaw and Hermes Agent — with Ruzu SafePass on your own 24/7 server.",
         th_crit: "Capability",
-        th_ruzu_sub: "Your machine · ACP-first",
+        th_ruzu_sub: "Your 24/7 server · ACP",
         r1_k: "Where sessions run",
-        r1_ruzu: "✓ Your machine",
-        r1_ruzu_n: "VPS / home server",
+        r1_ruzu: "✓ Your 24/7 server",
+        r1_ruzu_n: "Private cloud VM you own",
         r1_dots: "OpenAI cloud",
         r1_muse: "Meta cloud",
-        r1_oc: "✓ Your machine",
-        r1_he: "✓ Your machine",
+        r1_oc: "✓ Your server",
+        r1_he: "✓ Your server",
         r1_he_n: "or Cloud",
         r2_k: "Free AI choice (ACP)",
         r2_ruzu: "✓ Native (ACP)",

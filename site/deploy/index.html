@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title data-fr="Déployer Ruzu en 3 min — Ton serveur privé 24/7 (OVHcloud, Hetzner, Scaleway, DigitalOcean)">Deploy Ruzu in 3 Min — Your Own 24/7 Private Cloud Server (OVHcloud, Hetzner, Scaleway, DigitalOcean)</title>
+  <meta name="description" data-fr="Déploie ton serveur privé Ruzu 24/7 en 3 minutes sans prise de tête : pare-feu pré-durci, HTTPS automatique sans nom de domaine, Ruzu SafePass et hébergeurs prêts à déployer (~8–12 €/mois)." content="Launch your own always-on 24/7 private Ruzu cloud server in 3 minutes with zero guesswork: pre-hardened firewall, automatic HTTPS with zero domain needed, Ruzu SafePass, and ready-to-deploy cloud hosts (~€8–12/mo)." />
+  <link rel="canonical" href="https://ruzu.me/deploy/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Ruzu" />
+  <meta property="og:url" content="https://ruzu.me/deploy/" />
+  <meta property="og:title" content="Deploy Ruzu in 3 Minutes — Your Own 24/7 Private Cloud Server" />
+  <meta property="og:description" content="No terminal wizardry, no domain to buy, no security guesswork. Automated hardened firewall, HTTPS, isolated Chrome, and Ruzu SafePass on OVHcloud, Hetzner, Scaleway, or DigitalOcean." />
+  <meta property="og:image" content="https://ruzu.me/og-social.png" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="900" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Deploy Ruzu in 3 Minutes — Always-On 24/7 Private Cloud" />
+  <meta name="twitter:description" content="Pre-hardened firewall, automatic HTTPS with zero domain needed, and 1-scan QR pairing on OVHcloud, Hetzner, Scaleway, DigitalOcean, GCP, or AWS." />
+  <meta name="twitter:image" content="https://ruzu.me/og-social.png" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/compare/compare.css" />
+  <style>
+    /* Deploy-specific components built on Paper/Matsu tokens */
+    .guarantees-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .g-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .g-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      width: fit-content;
+      font-size: 0.76rem; font-weight: 600;
+      padding: 3px 10px; border-radius: 999px;
+      background: var(--positive-soft); color: var(--positive);
+    }
+    .g-card h3 {
+      font-family: var(--font-display); font-weight: 700; font-size: 1.03rem;
+      margin: 2px 0 0; line-height: 1.28; letter-spacing: -0.015em;
+    }
+    .g-card p { margin: 0; font-size: 0.89rem; color: var(--ink-muted); }
+
+    /* Ready-to-Deploy Cloud Hosts Grid */
+    .hosts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .host-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .host-card.host-wide {
+      grid-column: 1 / -1;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .host-card.host-wide .host-actions {
+      padding-top: 0;
+      border-top: none;
+      flex-shrink: 0;
+    }
+    @media (max-width: 720px) {
+      .hosts-grid { grid-template-columns: 1fr; }
+      .host-card.host-wide {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 14px;
+      }
+      .host-card.host-wide .host-actions {
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+    }
+    .host-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    }
+    .host-name {
+      font-family: var(--font-display); font-weight: 700; font-size: 1.12rem;
+      margin: 0; letter-spacing: -0.02em;
+    }
+    .host-region {
+      font-size: 0.73rem; font-weight: 600;
+      padding: 3px 9px; border-radius: 999px;
+      background: var(--surface-raised); color: var(--ink-muted);
+      white-space: nowrap;
+    }
+    .host-meta {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;
+      font-size: 0.81rem; color: var(--ink-muted);
+    }
+    .host-price {
+      font-weight: 600; color: var(--positive);
+      background: var(--positive-soft);
+      padding: 2px 9px; border-radius: 999px;
+    }
+    .host-plan {
+      background: var(--page); border: 1px solid var(--line);
+      padding: 2px 9px; border-radius: 999px;
+    }
+    .host-desc { margin: 10px 0 0; font-size: 0.87rem; color: var(--ink-muted); }
+    .host-actions {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding-top: 10px; border-top: 1px solid var(--line);
+    }
+    .host-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 0.83rem; font-weight: 600;
+      padding: 7px 13px; border-radius: 10px;
+      background: var(--ink); color: var(--on-ink);
+    }
+    .host-btn:hover { opacity: 0.88; }
+    .host-link {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 0.82rem; font-weight: 600;
+      padding: 7px 11px; border-radius: 10px;
+      background: var(--page); color: var(--ink-muted);
+      border: 1px solid var(--line-strong);
+    }
+    .host-link:hover { color: var(--ink); border-color: var(--positive); }
+    .host-tip {
+      margin-top: 14px; font-size: 0.84rem; color: var(--ink-faint);
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 12px; padding: 12px 15px;
+    }
+
+    /* 3 Launch Methods + Interactive Copy Boxes */
+    .launch-stack { display: grid; gap: 16px; }
+    .launch-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 22px 24px;
+      min-width: 0;
+    }
+    .launch-card.recommended {
+      border-color: var(--positive);
+      background: linear-gradient(180deg, var(--ruzu-col-bg) 0%, var(--surface) 38%);
+    }
+    .launch-top {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 8px;
+    }
+    .launch-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 0.76rem; font-weight: 700;
+      padding: 3px 10px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent);
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .launch-pill.green { background: var(--positive-soft); color: var(--positive); }
+    .launch-card h3 {
+      font-family: var(--font-display); font-weight: 700; font-size: 1.18rem;
+      margin: 4px 0 8px; letter-spacing: -0.02em;
+    }
+    .launch-card > p { margin: 0 0 14px; font-size: 0.92rem; color: var(--ink-muted); }
+
+    .code-box {
+      position: relative;
+      background: var(--shell);
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-top: 10px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .code-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
+      font-size: 0.76rem; font-weight: 600; color: var(--ink-faint);
+    }
+    .copy-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 30px; padding: 0 12px; border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface); color: var(--ink);
+      font-family: var(--font-sans); font-size: 0.78rem; font-weight: 600;
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .copy-btn:hover { border-color: var(--positive); color: var(--positive); }
+    .copy-btn.copied {
+      background: var(--positive); color: var(--on-ink); border-color: var(--positive);
+    }
+    .code-pre {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 0.81rem;
+      line-height: 1.52;
+      color: var(--ink);
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      word-break: normal;
+      overflow-x: auto;
+      max-width: 100%;
+    }
+    .mini-steps {
+      margin: 14px 0 0; padding-left: 18px;
+      color: var(--ink-muted); font-size: 0.88rem;
+      display: grid; gap: 6px;
+    }
+    .mini-steps strong { color: var(--ink); }
+
+    /* Collapsible Developer Card */
+    details.dev-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 18px 24px;
+      min-width: 0;
+    }
+    details.dev-card summary {
+      cursor: pointer; list-style: none;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      font-family: var(--font-display); font-weight: 700; font-size: 1.08rem;
+    }
+    details.dev-card summary::-webkit-details-marker { display: none; }
+    details.dev-card summary::after {
+      content: "+"; font-family: var(--font-mono); font-size: 1.2rem; color: var(--ink-faint);
+    }
+    details.dev-card[open] summary::after { content: "−"; color: var(--positive); }
+    .dev-body { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .dev-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+    @media (max-width: 720px) {
+      .launch-card, details.dev-card { padding: 18px; }
+    }
+  </style>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://ruzu.me/" },
+      { "@type": "ListItem", "position": 2, "name": "Deploy", "item": "https://ruzu.me/deploy/" }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "HowTo",
+    "name": "How to deploy your own always-on 24/7 Ruzu private cloud server in 3 minutes",
+    "description": "Launch a pre-hardened Ruzu private cloud server on OVHcloud, Hetzner, Scaleway, DigitalOcean, GCP, or AWS with automatic HTTPS, isolated browser, and 1-scan QR pairing.",
+    "totalTime": "PT3M",
+    "step": [
+      {
+        "@type": "HowToStep",
+        "position": 1,
+        "name": "Pick a cloud host (~€8–12/month)",
+        "text": "Choose any standard Ubuntu x86_64 server (4 vCPU / 8 GB RAM) at OVHcloud, Hetzner Cloud, Scaleway, DigitalOcean, Google Cloud, or AWS. You pay your host directly with zero markup from Ruzu."
+      },
+      {
+        "@type": "HowToStep",
+        "position": 2,
+        "name": "Run the automated hardened blueprint",
+        "text": "Paste our 1-line AI deploy prompt into Antigravity, Claude Code, Codex, Cursor, or Gemini CLI — or paste our ready-made Cloud-Init blueprint when creating your server. Firewall, automatic Let's Encrypt HTTPS, isolated Chrome, and Ruzu SafePass configure themselves automatically."
+      },
+      {
+        "@type": "HowToStep",
+        "position": 3,
+        "name": "Scan the one-time QR code in the Ruzu app",
+        "text": "Open the native Ruzu iOS or Android app and scan the single-use QR code printed by your server. Your phone pairs over end-to-end encrypted HTTPS and can be revoked in 1 tap anytime."
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Do I need to keep my laptop or phone turned on?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Ruzu runs on your own always-on 24/7 private cloud server at your chosen host (OVHcloud, Hetzner, Scaleway, DigitalOcean, etc.), so your AI keeper keeps watching and acting even while your laptop is closed and your phone is asleep."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do I need to buy a domain name or configure SSL certificates?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. By default, Ruzu automatically provisions a valid Let's Encrypt HTTPS certificate with zero domain purchase needed (via sslip.io), or you can opt for zero-open-port private access over Tailscale."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How much does hosting my private Ruzu server cost?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Typically around €8 to €12 per month for a 4 vCPU / 8 GB RAM European cloud server (such as OVHcloud VPS-2 or Hetzner CX33), paid directly to your cloud host. The Ruzu mobile app and deployment blueprints are free with €0 markup."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I switch cloud hosts later without losing my data?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Everything runs on open-source infrastructure blueprints (Docker, Cloud-Init, Terraform), and your memory, profile, and history are portable and exportable anytime."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="site-nav">
+      <a class="brand" href="/">
+        <img src="/favicon.svg" width="32" height="32" alt="Ruzu" style="border-radius:7px;" />
+        <span>Ruzu</span>
+      </a>
+      <div class="nav-links">
+        <a href="/" data-fr="Accueil">Home</a>
+        <a href="/compare/" data-fr="Comparer">Compare</a>
+        <a href="/deploy/" class="active" data-fr="Déployer">Deploy</a>
+        <a href="/#beta" data-fr="Bêta">Beta</a>
+        <a href="/privacy/" data-fr="Confidentialité">Privacy</a>
+        <a href="/support/" data-fr="Support">Support</a>
+        <button class="pill-btn" id="lang-toggle" aria-label="Passer en français">FR</button>
+        <button class="pill-btn theme-btn" id="theme-toggle" aria-label="Toggle theme" title="Matsu / Paper">◐</button>
+      </div>
+    </nav>
+
+    <div class="breadcrumbs" aria-label="Breadcrumb">
+      <a href="/" data-fr="Accueil">Home</a>
+      <span>/</span>
+      <span aria-current="page" data-fr="Déployer mon serveur">Deploy my server</span>
+    </div>
+
+    <header class="cmp-hero">
+      <p class="kicker"><span class="dot-ok"></span> <span data-fr="Serveur privé 24/7 · Sécurisé automatiquement">Always-On 24/7 Private Cloud · Hardened Automatically</span></p>
+      <h1 data-fr-html="Ton serveur privé toujours allumé <span>— déployé en toute sécurité en 3 minutes.</span>">Your own 24/7 private cloud server <span>— deployed safely in 3 minutes.</span></h1>
+      <p class="cmp-lead" data-fr="Zéro bricolage terminal, zéro nom de domaine à acheter, zéro doute sécurité. Nous avons automatisé toute l’infrastructure pour que le pare-feu, le chiffrement HTTPS, le navigateur isolé et Ruzu SafePass se configurent tout seuls.">
+        No terminal wizardry, no domain name to buy, no security guesswork. We engineered the entire infrastructure blueprint so firewall, automatic HTTPS encryption, isolated browser, and Ruzu SafePass configure themselves automatically.
+      </p>
+      <div class="meta-strip">
+        <span class="meta-chip" data-fr="~3 min de déploiement automatique">~3 min automated setup</span>
+        <span class="meta-chip" data-fr="~8–12 €/mois directement chez ton hébergeur">~€8–12/mo directly to your host</span>
+        <span class="meta-chip" data-fr="Fonctionne même PC éteint">Runs while your laptop is off</span>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#launch" data-fr="Déployer en 3 clics ↓">Launch in 3 clicks ↓</a>
+        <a class="btn btn-secondary" href="/#beta" data-fr="Tester le Mode Démo sur mobile">Try mobile Demo Mode first</a>
+      </div>
+    </header>
+
+    <!-- 4 Plain-Language Security Guarantees -->
+    <section class="sec" aria-labelledby="guarantees-title">
+      <div class="sec-head">
+        <h2 id="guarantees-title" data-fr="Toute la sécurité est déjà intégrée — sans rien configurer">All the hard security work is already built in</h2>
+        <p data-fr="Tu n’as pas besoin d’être administrateur système : chaque serveur déployé applique automatiquement nos standards de protection.">
+          You never need to be a systems engineer: every server launched with our blueprints automatically applies our full protection stack.
+        </p>
+      </div>
+      <div class="guarantees-grid">
+        <div class="g-card">
+          <span class="g-badge" data-fr="1 · HTTPS automatique">1 · Automatic HTTPS</span>
+          <h3 data-fr="Chiffrement immédiat, zéro domaine à acheter">Instant encryption, zero domain needed</h3>
+          <p data-fr="Un certificat HTTPS valide est généré tout seul au démarrage — ou opte pour un réseau privé Tailscale sans aucun port public ouvert.">
+            A valid Let's Encrypt HTTPS certificate is provisioned automatically on boot — or pick optional zero-open-port private access over Tailscale.
+          </p>
+        </div>
+
+        <div class="g-card">
+          <span class="g-badge" data-fr="2 · Pré-durci &amp; isolé">2 · Pre-hardened &amp; isolated</span>
+          <h3 data-fr="Pare-feu verrouillé et Ruzu SafePass inclus">Locked-down firewall &amp; Ruzu SafePass</h3>
+          <p data-fr="Le pare-feu du serveur se verrouille automatiquement, le navigateur tourne en conteneur isolé et SafePass garde tes mots de passe invisibles pour l’IA.">
+            The server firewall locks itself down, the browser runs sandboxed, and Ruzu SafePass keeps passwords completely invisible to the AI.
+          </p>
+        </div>
+
+        <div class="g-card">
+          <span class="g-badge" data-fr="3 · Toujours actif 24/7">3 · Always-on 24/7</span>
+          <h3 data-fr="~8–12 €/mois directement chez ton hébergeur">~€8–12/mo directly to your host</h3>
+          <p data-fr="Ruzu veille même quand ton ordinateur et ton téléphone sont éteints. Ton propre compte cloud, ta facture directe, 0 € de commission Ruzu.">
+            Works even while your laptop and phone are off. Your own cloud account, your own direct bill, €0 markup from Ruzu.
+          </p>
+        </div>
+
+        <div class="g-card">
+          <span class="g-badge" data-fr="4 · Appairage QR">4 · 1-Scan QR Pairing</span>
+          <h3 data-fr="Relié en 10 secondes, révocable en 1 tap">Paired in 10 seconds, revocable anytime</h3>
+          <p data-fr="Scanne un QR code à usage unique depuis l’app Ruzu iOS ou Android. Téléphone perdu ? Révoque l’accès à distance sans rien perdre.">
+            Scan one single-use QR code from the Ruzu iOS or Android app. Lost phone? Revoke device access in 1 tap anytime.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ready-to-Deploy Cloud Hosts -->
+    <section class="sec" id="hosts" aria-labelledby="hosts-title">
+      <div class="sec-head">
+        <h2 id="hosts-title" data-fr="Hébergeurs prêts à déployer">Ready-to-Deploy Cloud Hosts</h2>
+        <p data-fr="Choisis un hébergeur européen ou mondial de confiance : nous fournissons un guide et des plans automatisés vérifiés pour chacun.">
+          Pick any trusted European or global cloud provider — we maintain verified automated blueprints and step-by-step playbooks for every one.
+        </p>
+      </div>
+
+      <div class="hosts-grid">
+        <div class="host-card">
+          <div>
+            <div class="host-head">
+              <h3 class="host-name">OVHcloud</h3>
+              <span class="host-region" data-fr="France / UE">France / EU</span>
+            </div>
+            <div class="host-meta">
+              <span class="host-price" data-fr="~8–12 €/mois">~€8–12/mo</span>
+              <span class="host-plan">VPS-2 · 4 vCPU / 8 GB</span>
+            </div>
+            <p class="host-desc" data-fr="Leader cloud européen hébergé en France. Compatible Cloud-Init, Terraform et déploiement IA guidé.">
+              Leading European cloud hosted in France. Ready for Cloud-Init, Terraform, and guided AI deployment.
+            </p>
+          </div>
+          <div class="host-actions">
+            <a class="host-btn" href="https://www.ovhcloud.com/en/vps/" data-fr-href="https://www.ovhcloud.com/fr/vps/" target="_blank" rel="noopener noreferrer" data-fr="Ouvrir OVHcloud ↗">Open OVHcloud ↗</a>
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/.agents/skills/ruzu-deploy/references/ovhcloud.md" target="_blank" rel="noopener noreferrer" data-fr="Guide OVH →">Playbook →</a>
+          </div>
+        </div>
+
+        <div class="host-card">
+          <div>
+            <div class="host-head">
+              <h3 class="host-name">Hetzner Cloud</h3>
+              <span class="host-region" data-fr="Allemagne / UE">Germany / EU</span>
+            </div>
+            <div class="host-meta">
+              <span class="host-price" data-fr="~8–10 €/mois">~€8–10/mo</span>
+              <span class="host-plan">CX33 / CPX32 · 8 GB</span>
+            </div>
+            <p class="host-desc" data-fr="Excellent rapport performance/prix en Europe. Compatible Cloud-Init en 3 clics, Terraform et déploiement IA.">
+              Outstanding European price-to-performance. Ready for 3-click Cloud-Init, Terraform, and AI deployment.
+            </p>
+          </div>
+          <div class="host-actions">
+            <a class="host-btn" href="https://www.hetzner.com/cloud/" target="_blank" rel="noopener noreferrer" data-fr="Ouvrir Hetzner ↗">Open Hetzner ↗</a>
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/.agents/skills/ruzu-deploy/references/hetzner.md" target="_blank" rel="noopener noreferrer" data-fr="Guide Hetzner →">Playbook →</a>
+          </div>
+        </div>
+
+        <div class="host-card">
+          <div>
+            <div class="host-head">
+              <h3 class="host-name">Scaleway</h3>
+              <span class="host-region" data-fr="France / UE">France / EU</span>
+            </div>
+            <div class="host-meta">
+              <span class="host-price" data-fr="Souverain UE">EU Sovereign</span>
+              <span class="host-plan">Ubuntu x86_64 · 8 GB</span>
+            </div>
+            <p class="host-desc" data-fr="Cloud français axé souveraineté (Paris / Amsterdam / Varsovie). Prêt pour Cloud-Init et déploiement IA.">
+              French sovereignty-first cloud (Paris, Amsterdam, Warsaw). Ready for Cloud-Init and AI playbook deployment.
+            </p>
+          </div>
+          <div class="host-actions">
+            <a class="host-btn" href="https://www.scaleway.com/" target="_blank" rel="noopener noreferrer" data-fr="Ouvrir Scaleway ↗">Open Scaleway ↗</a>
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/.agents/skills/ruzu-deploy/references/scaleway.md" target="_blank" rel="noopener noreferrer" data-fr="Guide Scaleway →">Playbook →</a>
+          </div>
+        </div>
+
+        <div class="host-card">
+          <div>
+            <div class="host-head">
+              <h3 class="host-name">DigitalOcean</h3>
+              <span class="host-region" data-fr="Mondial">Global</span>
+            </div>
+            <div class="host-meta">
+              <span class="host-price" data-fr="Simple &amp; rapide">Simple &amp; fast</span>
+              <span class="host-plan">Ubuntu Droplet · 8 GB</span>
+            </div>
+            <p class="host-desc" data-fr="Console ultra-claire avec régions US, Europe et Asie. Déploiement Cloud-Init (User Data) ou via ton IA.">
+              Clean developer-friendly console with US, EU, and Asia regions. Launch via User Data (Cloud-Init) or AI playbook.
+            </p>
+          </div>
+          <div class="host-actions">
+            <a class="host-btn" href="https://www.digitalocean.com/products/droplets" target="_blank" rel="noopener noreferrer" data-fr="Ouvrir DigitalOcean ↗">Open DigitalOcean ↗</a>
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/.agents/skills/ruzu-deploy/references/digitalocean.md" target="_blank" rel="noopener noreferrer" data-fr="Guide DO →">Playbook →</a>
+          </div>
+        </div>
+
+        <div class="host-card host-wide">
+          <div>
+            <div class="host-head">
+              <h3 class="host-name" data-fr="Google Cloud / AWS / Tout serveur Linux">Google Cloud / AWS / Any Linux Server</h3>
+              <span class="host-region" data-fr="Partout / Maison">Anywhere / Home</span>
+            </div>
+            <div class="host-meta">
+              <span class="host-price" data-fr="Déjà équipé ?">Already own one?</span>
+              <span class="host-plan">Ubuntu / Debian x86_64</span>
+            </div>
+            <p class="host-desc" data-fr="Déjà un VPS (Netcup, Contabo, AWS, GCP) ou un mini-PC Linux à la maison ? Lance simplement notre installateur automatisé.">
+              Already have a VPS (GCP, AWS, Netcup, Contabo) or a Linux mini-PC at home? Run our automated installer directly.
+            </p>
+          </div>
+          <div class="host-actions">
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/.agents/skills/ruzu-deploy/references/gcp-aws.md" target="_blank" rel="noopener noreferrer">GCP / AWS →</a>
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/.agents/skills/ruzu-deploy/references/existing-vps.md" target="_blank" rel="noopener noreferrer" data-fr="Serveur existant →">Existing server →</a>
+          </div>
+        </div>
+      </div>
+
+      <p class="host-tip" data-fr-html="<strong>Astuce simple :</strong> choisis toujours un serveur standard <strong>Ubuntu 24.04 / 26.04 x86_64 (Intel/AMD)</strong> avec <strong>4 vCPU / 8 Go RAM</strong>. Nos hébergeurs listés ci-dessus sont indépendants (liens officiels directs, zéro surcoût).">
+        <strong>Simple rule of thumb:</strong> always choose a standard <strong>Ubuntu 24.04 / 26.04 x86_64 (Intel/AMD)</strong> server with <strong>4 vCPU / 8 GB RAM</strong>. All hosts above are independent direct official links with €0 markup.
+      </p>
+    </section>
+
+    <!-- 3 Effortless Ways to Launch -->
+    <section class="sec" id="launch" aria-labelledby="launch-title">
+      <div class="sec-head">
+        <h2 id="launch-title" data-fr="3 façons simples de lancer ton serveur privé">3 Effortless Ways to Launch</h2>
+        <p data-fr="Choisis la méthode qui te met le plus à l’aise — toutes déploient exactement le même serveur privé durci et chiffré.">
+          Pick whichever feels easiest — all three deploy the exact same hardened, encrypted private server.
+        </p>
+      </div>
+
+      <div class="launch-stack">
+        <!-- Method 1: AI Prompt -->
+        <div class="launch-card recommended">
+          <div class="launch-top">
+            <span class="launch-pill green" data-fr="Le plus simple · Recommandé">Easiest · Recommended</span>
+          </div>
+          <h3 data-fr="1 · Laisse ton IA le déployer pour toi (1 copier-coller)">1 · Let your AI deploy it for you (1 copy-paste prompt)</h3>
+          <p data-fr-html="Fonctionne avec <strong>Antigravity, Claude Code, Codex, Cursor ou Gemini CLI</strong>. Colle simplement cette phrase : ton IA vérifie les tarifs en direct, demande ta confirmation avant toute création, sécurise HTTPS et t’affiche ton QR code.">
+            Works out of the box with <strong>Antigravity, Claude Code, Codex, Cursor, and Gemini CLI</strong>. Paste this prompt: your AI checks live host pricing first, asks before creating anything billable, hardens HTTPS, and prints your mobile pairing QR code.
+          </p>
+          <div class="code-box">
+            <div class="code-head">
+              <span data-fr="Prompt prêt à copier (.agents/skills/ruzu-deploy/SKILL.md)">Ready-to-paste AI prompt (.agents/skills/ruzu-deploy/SKILL.md)</span>
+              <button type="button" class="copy-btn" data-copy-target="prompt-code" data-fr="Copier">Copy</button>
+            </div>
+            <pre class="code-pre" id="prompt-code">Clone https://github.com/EtienneLescot/ruzu and follow the skill at .agents/skills/ruzu-deploy/SKILL.md to deploy my personal Ruzu assistant on a VM.</pre>
+          </div>
+        </div>
+
+        <!-- Method 2: 3-Click Cloud-Init -->
+        <div class="launch-card">
+          <div class="launch-top">
+            <span class="launch-pill" data-fr="3 clics chez ton hébergeur · Zéro outil">3 Clicks at Your Host · Zero Local Tools</span>
+          </div>
+          <h3 data-fr="2 · Blueprint Cloud-Init automatique">2 · Automated Cloud-Init Blueprint</h3>
+          <p data-fr-html="Lors de la création de ton serveur Ubuntu chez Hetzner, OVHcloud, Scaleway ou DigitalOcean, colle simplement ce bloc dans la case <em>Cloud-Init / User Data</em>. En ~3 minutes, tout est prêt.">
+            When creating your Ubuntu server at Hetzner, OVHcloud, Scaleway, or DigitalOcean, paste this block into the <em>Cloud-Init / User Data</em> field. Wait ~3 minutes, and your server configures itself completely.
+          </p>
+          <div class="code-box">
+            <div class="code-head">
+              <span>iac/cloud-init.yaml</span>
+              <button type="button" class="copy-btn" data-copy-target="cloudinit-code" data-fr="Copier">Copy</button>
+            </div>
+            <pre class="code-pre" id="cloudinit-code">#cloud-config
+package_update: true
+packages: [git, curl, jq, ca-certificates]
+runcmd:
+  - |
+    set -euo pipefail
+    git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu
+    RUZU_NONINTERACTIVE=1 RUZU_HTTPS_MODE="sslip" TZ="Europe/Paris" bash /opt/ruzu/iac/install.sh</pre>
+          </div>
+          <ol class="mini-steps">
+            <li data-fr-html="Démarre le serveur et patiente <strong>~3 minutes</strong> pendant l’installation automatique.">Boot the server and wait <strong>~3 minutes</strong> for automated installation to finish.</li>
+            <li data-fr-html="Connecte-toi au serveur pour lancer <code>sudo ruzu-auth</code> puis <code>sudo ruzu-pair</code>.">Sign into your server for the only two commands: <code>sudo ruzu-auth</code> then <code>sudo ruzu-pair</code>.</li>
+            <li data-fr-html="Ouvre l’app Ruzu sur ton téléphone et <strong>scanne le QR code</strong> — c’est terminé.">Open the Ruzu app on your phone and <strong>scan the QR code</strong> — done.</li>
+          </ol>
+          <div class="dev-links">
+            <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/iac/cloud-init.yaml" target="_blank" rel="noopener noreferrer" data-fr="Voir iac/cloud-init.yaml complet ↗">View full iac/cloud-init.yaml ↗</a>
+          </div>
+        </div>
+
+        <!-- Method 3: Collapsible Developer Path -->
+        <details class="dev-card">
+          <summary data-fr="3 · Pour développeurs — Installateur SSH 1 ligne &amp; modules Terraform">3 · For Developers — 1-Line SSH Installer &amp; Terraform Modules</summary>
+          <div class="dev-body">
+            <p style="margin:0 0 12px; color:var(--ink-muted); font-size:0.9rem;" data-fr="Sur n’importe quel serveur Ubuntu / Debian x86_64 existant, une seule commande configure Docker, le pare-feu UFW, Caddy HTTPS (ou Tailscale) et imprime le QR code d’appairage :">
+              On any existing Ubuntu or Debian x86_64 server, one command installs Docker, UFW firewall, automatic Caddy HTTPS (or zero-port Tailscale), and prints your pairing QR code:
+            </p>
+            <div class="code-box">
+              <div class="code-head">
+                <span>install.sh</span>
+                <button type="button" class="copy-btn" data-copy-target="ssh-code" data-fr="Copier">Copy</button>
+              </div>
+              <pre class="code-pre" id="ssh-code">git clone https://github.com/EtienneLescot/ruzu.git /opt/ruzu &amp;&amp; sudo bash /opt/ruzu/iac/install.sh</pre>
+            </div>
+            <div class="dev-links">
+              <a class="host-link" href="https://github.com/EtienneLescot/ruzu/tree/main/iac/terraform/hetzner" target="_blank" rel="noopener noreferrer">Terraform · Hetzner ↗</a>
+              <a class="host-link" href="https://github.com/EtienneLescot/ruzu/tree/main/iac/terraform/ovh" target="_blank" rel="noopener noreferrer">Terraform · OVHcloud ↗</a>
+              <a class="host-link" href="https://github.com/EtienneLescot/ruzu/blob/main/iac/README.md" target="_blank" rel="noopener noreferrer" data-fr="Documentation IaC complète ↗">Full IaC Documentation ↗</a>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Plain-Language Consumer FAQ -->
+    <section class="sec" aria-labelledby="faq-title">
+      <div class="sec-head">
+        <h2 id="faq-title" data-fr="Questions fréquentes">Frequently Asked Questions</h2>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary data-fr="Dois-je laisser mon ordinateur ou mon téléphone allumé ?">Do I need to keep my laptop or phone turned on?</summary>
+          <p data-fr="Non. Ruzu tourne sur ton propre serveur cloud privé allumé 24h/24 chez ton hébergeur (OVHcloud, Hetzner, Scaleway, DigitalOcean…). Ton gardien IA continue de veiller et d’agir même quand ton PC est fermé et ton téléphone en veille.">
+            No. Ruzu runs on your own always-on 24/7 private cloud server at your chosen host (OVHcloud, Hetzner, Scaleway, DigitalOcean, etc.), so your AI keeper keeps watching and acting even while your laptop is closed and your phone is asleep.
+          </p>
+        </details>
+
+        <details class="faq-item">
+          <summary data-fr="Dois-je acheter un nom de domaine ou gérer des certificats SSL ?">Do I need to buy a domain name or configure SSL certificates?</summary>
+          <p data-fr-html="Non. Par défaut, Ruzu configure automatiquement un certificat HTTPS Let’s Encrypt valide sans aucun nom de domaine à acheter (via <code>sslip.io</code>), ou tu peux choisir un accès privé Tailscale sans aucun port public ouvert.">
+            No. By default, Ruzu automatically provisions a valid Let's Encrypt HTTPS certificate with zero domain purchase needed (via <code>sslip.io</code>), or you can opt for zero-open-port private access over Tailscale.
+          </p>
+        </details>
+
+        <details class="faq-item">
+          <summary data-fr="Combien coûte l’hébergement ?">How much does hosting cost?</summary>
+          <p data-fr="En général ~8 à 12 €/mois pour un serveur cloud européen 4 vCPU / 8 Go RAM (ex. OVHcloud VPS-2 ou Hetzner CX33), payés directement à ton hébergeur. L’application Ruzu et nos plans de déploiement sont gratuits, avec 0 € de marge.">
+            Typically around €8–12/month for a 4 vCPU / 8 GB RAM European cloud server (such as OVHcloud VPS-2 or Hetzner CX33), paid directly to your cloud host. The Ruzu app and deployment blueprints are free, with €0 markup.
+          </p>
+        </details>
+
+        <details class="faq-item">
+          <summary data-fr="Puis-je changer d’hébergeur plus tard sans rien perdre ?">Can I switch cloud hosts later?</summary>
+          <p data-fr="Oui. Tout repose sur des standards open-source (Docker, Cloud-Init, Terraform) : ta mémoire, ton profil et ton historique t’appartiennent et sont exportables à tout moment.">
+            Yes. Everything is built on standard open-source infrastructure blueprints (Docker, Cloud-Init, Terraform), and your memory, profile, and history remain 100% portable and exportable anytime.
+          </p>
+        </details>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <div>
+        <h2 data-fr="Envie de découvrir Ruzu avant de louer un serveur ?">Want to explore Ruzu before launching a server?</h2>
+        <p data-fr="L’application iOS &amp; Android inclut un Mode Démo interactif en 1 tap — zéro serveur requis pour tester.">
+          Both the iOS and Android apps include an instant 1-tap interactive Demo Mode — zero server required to explore.
+        </p>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/#beta" data-fr="Rejoindre la bêta →">Join the beta →</a>
+        <a class="btn btn-secondary" href="/compare/" data-fr="Comparer aux 8 acteurs">Compare vs 8 players</a>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <span>© 2027 Ruzu (<code>ruzu.me</code>)</span>
+      <span>
+        <a href="/" data-fr="Accueil">Home</a> ·
+        <a href="/compare/" data-fr="Comparer">Compare</a> ·
+        <a href="/deploy/" data-fr="Déployer">Deploy</a> ·
+        <a href="/privacy/" data-fr="Politique de confidentialité">Privacy Policy</a> ·
+        <a href="/support/" data-fr="Support">Support</a> ·
+        <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>
+      </span>
+    </footer>
+  </div>
+
+  <script src="/compare/compare.js"></script>
+  <script>
+    (function () {
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          const targetId = btn.getAttribute("data-copy-target");
+          const codeEl = targetId ? document.getElementById(targetId) : null;
+          if (!codeEl) return;
+          const text = codeEl.textContent || "";
+          const isFr = document.documentElement.lang === "fr";
+          const okLabel = isFr ? "Copié ✓" : "Copied ✓";
+          const prevLabel = isFr ? (btn.getAttribute("data-fr") || "Copier") : (btn.getAttribute("data-en") || "Copy");
+          let copied = false;
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(text);
+              copied = true;
+            }
+          } catch (_) {
+            copied = false;
+          }
+          if (!copied) {
+            try {
+              const ta = document.createElement("textarea");
+              ta.value = text;
+              ta.style.position = "fixed";
+              ta.style.opacity = "0";
+              document.body.appendChild(ta);
+              ta.focus();
+              ta.select();
+              copied = document.execCommand("copy");
+              document.body.removeChild(ta);
+            } catch (_) {
+              copied = false;
+            }
+          }
+          if (copied) {
+            btn.classList.add("copied");
+            btn.textContent = okLabel;
+            setTimeout(function () {
+              btn.classList.remove("copied");
+              btn.textContent = document.documentElement.lang === "fr"
+                ? (btn.getAttribute("data-fr") || "Copier")
+                : (btn.getAttribute("data-en") || "Copy");
+            }, 1800);
+          } else {
+            btn.textContent = prevLabel;
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -45,7 +45,7 @@
         "name": "Is Ruzu a direct replacement for OpenClaw?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Both are self-hosted personal AI agents running on your own machine, but they serve different preferences. OpenClaw (~397k GitHub stars) excels as a hackable power-user gateway with deep chat bridges (WhatsApp, Telegram, Discord, Slack, iMessage) and plugins. Ruzu is designed for people who want that same self-hosted sovereignty wrapped in a calm consumer mobile app, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric login."
+          "text": "Both are self-hosted personal AI agents running on your own server, but they serve different preferences. OpenClaw (~397k GitHub stars) excels as a hackable power-user gateway with deep chat bridges (WhatsApp, Telegram, Discord, Slack, iMessage) and plugins. Ruzu is designed for people who want that same self-hosted sovereignty wrapped in a calm consumer mobile app, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric login."
         }
       },
       {
@@ -85,8 +85,8 @@
       </a>
       <div class="nav-links">
         <a href="/compare/" class="active" data-fr="Comparer">Compare</a>
+        <a href="/deploy/" data-fr="Déployer">Deploy</a>
         <a href="/#beta" data-fr="Rejoindre la bêta">Join the beta</a>
-        <a href="https://github.com/EtienneLescot/ruzu" data-fr="Installer mon espace">Set up your home</a>
         <a href="/privacy/" data-fr="Confidentialité">Privacy</a>
         <a href="/support/" data-fr="Support">Support</a>
         <button class="pill-btn" id="lang-toggle" aria-label="Passer en français">FR</button>
@@ -149,7 +149,7 @@
             </tr>
             <tr>
               <td data-fr="Connexions web &amp; mots de passe">Web logins &amp; passwords</td>
-              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ruzu SafePass (biométrie)">✓ Ruzu SafePass (biometric)</span><span class="cell-note" data-fr="Remplissage aveugle sur ta machine — l’IA ne voit jamais les secrets">Blind encrypted autofill on your server — AI never sees secrets</span></td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ruzu SafePass (biométrie)">✓ Ruzu SafePass (biometric)</span><span class="cell-note" data-fr="Remplissage aveugle sur ton serveur — l’IA ne voit jamais les secrets">Blind encrypted autofill on your server — AI never sees secrets</span></td>
               <td><span class="v-no" data-fr="Profil navigateur hôte">Host browser profile</span><span class="cell-note" data-fr="Chrome géré sans coffre biométrique aveugle natif">Managed Chrome without a blind biometric login vault</span></td>
             </tr>
             <tr>
@@ -159,8 +159,8 @@
             </tr>
             <tr>
               <td data-fr="Où tournent tes données">Where your data lives</td>
-              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ta machine">✓ Your machine</span></td>
-              <td><span class="v-yes" data-fr="✓ Ta machine">✓ Your machine</span></td>
+              <td class="col-ruzu"><span class="v-yes" data-fr="✓ Ton serveur privé 24/7">✓ Your own 24/7 server</span></td>
+              <td><span class="v-yes" data-fr="✓ Ton serveur">✓ Your own server</span></td>
             </tr>
           </tbody>
         </table>
@@ -186,7 +186,7 @@
         </div>
         <div class="pillar-card">
           <h3 data-fr="3 · SafePass contre les prompt injections">3 · SafePass against prompt-injection risk</h3>
-          <p data-fr="Laisser des mots de passe dans un profil navigateur partagé avec un agent expose une surface d’attaque importante. Avec Ruzu SafePass, l’IA ne touche jamais à tes identifiants : tu approuves par Face ID ou empreinte sur ton téléphone, et ta machine se connecte de façon aveugle.">
+          <p data-fr="Laisser des mots de passe dans un profil navigateur partagé avec un agent expose une surface d’attaque importante. Avec Ruzu SafePass, l’IA ne touche jamais à tes identifiants : tu approuves par Face ID ou empreinte sur ton téléphone, et ton serveur se connecte de façon aveugle.">
             Keeping credentials inside an agent-accessible host browser expands prompt-injection blast radius. With Ruzu SafePass, the AI never touches your passwords: you approve with Face ID or fingerprint on your phone, and your server signs in blindly.
           </p>
         </div>
@@ -211,7 +211,7 @@
           <ul>
             <li data-fr-html="<strong>Tu veux la simplicité mobile d’OpenAI Dots</strong> sur ton propre serveur — sans aucun écran gateway ni CLI sur téléphone."><strong>You want Dots-level consumer mobile polish</strong> on your own server — zero gateway or CLI screens on your phone.</li>
             <li data-fr-html="<strong>Tu veux brancher tes abonnements IA (ACP-first)</strong> et basculer librement entre Gemini, Claude, Codex et OpenCode."><strong>You want ACP-first subscriptions</strong> so you can switch freely between Gemini, Claude, Codex, and OpenCode.</li>
-            <li data-fr-html="<strong>Tu veux Ruzu SafePass</strong> : connexions web validées par Face ID / empreinte sur ta machine sans jamais exposer tes mots de passe à l’IA."><strong>You want Ruzu SafePass</strong>: biometric sign-in on your own server where the AI never sees a password.</li>
+            <li data-fr-html="<strong>Tu veux Ruzu SafePass</strong> : connexions web validées par Face ID / empreinte sur ton serveur sans jamais exposer tes mots de passe à l’IA."><strong>You want Ruzu SafePass</strong>: biometric sign-in on your own server where the AI never sees a password.</li>
           </ul>
         </div>
       </div>
@@ -222,8 +222,8 @@
       <div class="faq-list">
         <details class="faq-item" open>
           <summary data-fr="Ruzu remplace-t-il directement OpenClaw ?">Is Ruzu a direct replacement for OpenClaw?</summary>
-          <p data-fr="Les deux sont des agents auto-hébergés sur ta machine, mais avec des philosophies complémentaires. OpenClaw brille comme gateway power-user et ponts messagerie ; Ruzu apporte une app mobile grand public apaisée, le pilotage ACP-first et la biométrie aveugle Ruzu SafePass.">
-            Both are self-hosted personal AI agents running on your own machine, but they serve different preferences. OpenClaw (~397k GitHub stars) excels as a hackable power-user gateway with deep chat bridges and plugins. Ruzu is designed for people who want that same self-hosted sovereignty wrapped in a calm consumer mobile app, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric login.
+          <p data-fr="Les deux sont des agents auto-hébergés sur ton propre serveur, mais avec des philosophies complémentaires. OpenClaw brille comme gateway power-user et ponts messagerie ; Ruzu apporte une app mobile grand public apaisée, le pilotage ACP-first et la biométrie aveugle Ruzu SafePass.">
+            Both are self-hosted personal AI agents running on your own server, but they serve different preferences. OpenClaw (~397k GitHub stars) excels as a hackable power-user gateway with deep chat bridges and plugins. Ruzu is designed for people who want that same self-hosted sovereignty wrapped in a calm consumer mobile app, ACP-first frontier subscriptions, and Ruzu SafePass blind biometric login.
           </p>
         </details>
         <details class="faq-item">
@@ -267,6 +267,7 @@
       </div>
       <div class="cta-row">
         <a class="btn btn-primary" href="/#beta" data-fr="Rejoindre la bêta →">Join the beta →</a>
+        <a class="btn btn-secondary" href="/deploy/" data-fr="Déployer en 3 min">Deploy in 3 min</a>
       </div>
     </section>
 
@@ -275,6 +276,7 @@
       <span>
         <a href="/" data-fr="Accueil">Home</a> ·
         <a href="/compare/" data-fr="Comparer">Compare</a> ·
+        <a href="/deploy/" data-fr="Déployer">Deploy</a> ·
         <a href="/privacy/" data-fr="Politique de confidentialité">Privacy Policy</a> ·
         <a href="/support/" data-fr="Support">Support</a> ·
         <a href="https://github.com/EtienneLescot/ruzu">GitHub</a>

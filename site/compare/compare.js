@@ -54,6 +54,11 @@
       el.setAttribute("data-en-html", el.innerHTML);
     }
   });
+  document.querySelectorAll("[data-fr-href]").forEach(function (el) {
+    if (!el.hasAttribute("data-en-href")) {
+      el.setAttribute("data-en-href", el.getAttribute("href") || "");
+    }
+  });
 
   function syncTableHints() {
     document.querySelectorAll(".table-hint").forEach(function (hint) {
@@ -79,6 +84,9 @@
     });
     document.querySelectorAll("[data-fr-html]").forEach(function (el) {
       el.innerHTML = lang === "fr" ? el.getAttribute("data-fr-html") : el.getAttribute("data-en-html");
+    });
+    document.querySelectorAll("[data-fr-href]").forEach(function (el) {
+      el.setAttribute("href", lang === "fr" ? el.getAttribute("data-fr-href") : el.getAttribute("data-en-href"));
     });
     if (langBtn) {
       langBtn.textContent = lang === "fr" ? "EN" : "FR";
