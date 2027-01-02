@@ -388,7 +388,7 @@ describe("Multi-ACP Engine Authentication, Persistence & Guided OAuth", () => {
     const saveRes = await fetch(`${baseUrl}/api/engines/codex/credentials`, {
       method: "POST",
       headers: { ...AUTH, "Content-Type": "application/json" },
-      body: JSON.stringify({ apiKey: "sk-proj-activate-test9a1f", activate: true }),
+      body: JSON.stringify({ apiKey: "sk-proj-0000000000009a1f", activate: true }), // gitleaks:allow
     });
     expect(saveRes.status).toBe(200);
     const saveJson = (await saveRes.json()) as {
