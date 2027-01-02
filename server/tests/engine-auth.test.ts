@@ -4,9 +4,12 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { createHubServer, type HubServerHandle } from "../src/index.js";
+import { ConnectorSecretCipher } from "../src/connectors/crypto-store.js";
+import { HubDatabase } from "../src/db.js";
 import {
   getActiveEngineEnv,
   getEngineConfigPaths,
+  getEngineCredentialMeta,
   isAcpAuthError,
   type AcpEngineInfo,
 } from "../src/engines.js";
@@ -767,6 +770,72 @@ describe("Multi-ACP Engine Authentication, Persistence & Guided OAuth", () => {
       expect(enginesAfter.engines.find((e) => e.id === "codex")?.hasCredentials).toBe(false);
     } finally {
       ws.close();
+    }
+  });
+
+  it("detects extensionless ~/.gemini/antigravity-cli/antigravity-oauth-token-unified synchronously and self-heals startup from codex to agy", async () => {
+    const healDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-agy-selfheal-"));
+    const healHome = path.join(healDir, "home");
+    const healEnginesDir = path.join(healDir, "engines");
+    const healDbPath = path.join(healDir, "heal.sqlite");
+    const agyCliDir = path.join(healHome, ".gemini", "antigravity-cli");
+    fs.mkdirSync(agyCliDir, { recursive: true });
+    fs.mkdirSync(healEnginesDir, { recursive: true });
+
+    let healHub: HubServerHandle | null = null;
+    try {
+      // 1. Pre-seed DB stuck on unauthenticated `codex` (matches live OVH VM state)
+      const preDb = new HubDatabase(healDbPath);
+      const cipher = new ConnectorSecretCipher(healDir);
+      preDb.setMeta("active_acp_engine", "codex");
+
+      // Empty dir -> AGY not signed in
+      expect(
+        getEngineCredentialMeta(preDb, cipher, "agy", { enginesDir: healEnginesDir, homeDir: healHome })
+      ).toEqual({ hasCredentials: false, authMethod: "none", credentialHint: null });
+
+      // 0-byte file -> still false
+      const unifiedTokenPath = path.join(agyCliDir, "antigravity-oauth-token-unified");
+      fs.writeFileSync(unifiedTokenPath, "", "utf8");
+      expect(
+        getEngineCredentialMeta(preDb, cipher, "agy", { enginesDir: healEnginesDir, homeDir: healHome }).hasCredentials
+      ).toBe(false);
+
+      // Non-empty extensionless AGY file-keyring token -> synchronously detected as Google OAuth!
+      fs.writeFileSync(unifiedTokenPath, "opaque-file-keyring-token-payload", "utf8");
+      expect(
+        getEngineCredentialMeta(preDb, cipher, "agy", { enginesDir: healEnginesDir, homeDir: healHome })
+      ).toEqual({ hasCredentials: true, authMethod: "oauth", credentialHint: "Google ✓" });
+      preDb.close();
+
+      // 2. Boot fresh HubServer -> synchronous startup self-heal switches `codex` -> `agy` immediately!
+      const mockAgy = path.join(healDir, "mock-agy.mjs");
+      createMockAgyAcpScript(mockAgy);
+      healHub = await createHubServer({
+        port: 0,
+        host: "127.0.0.1",
+        dbPath: healDbPath,
+        workspaceDir: path.join(healDir, "workspace"),
+        acpCommand: process.execPath,
+        acpArgs: [mockAgy],
+        authMode: "token",
+        token: ADMIN_TOKEN,
+        enginesDir: healEnginesDir,
+        engineHomeDir: healHome,
+      });
+
+      const res = await fetch(`http://127.0.0.1:${healHub.port}/api/engines`, { headers: AUTH });
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { active: string; engines: AcpEngineInfo[] };
+      expect(data.active).toBe("agy");
+      expect(healHub.db.getMeta("active_acp_engine")).toBe("agy");
+      const agyInfo = data.engines.find((e) => e.id === "agy")!;
+      expect(agyInfo.hasCredentials).toBe(true);
+      expect(agyInfo.authMethod).toBe("oauth");
+      expect(agyInfo.credentialHint).toBe("Google ✓");
+    } finally {
+      if (healHub) await healHub.close();
+      fs.rmSync(healDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

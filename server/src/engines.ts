@@ -520,7 +520,28 @@ function hasAnyValidJsonAuthInDir(dirPath: string): boolean {
   return false;
 }
 
+function isNonEmptyFile(filePath: string): boolean {
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
 function inspectAgyPersistedAuth(homeDir: string, cachedAgySignedIn?: boolean | null): EngineCredentialState {
+  const agyCliDir = path.join(homeDir, ".gemini", "antigravity-cli");
+  if (
+    isNonEmptyFile(path.join(agyCliDir, "antigravity-oauth-token-unified")) ||
+    isNonEmptyFile(path.join(agyCliDir, "antigravity-oauth-token-unified-session"))
+  ) {
+    return {
+      hasCredentials: true,
+      authMethod: "oauth",
+      credentialHint: ENGINE_OAUTH_META.agy.oauthHint,
+    };
+  }
+
   const oauthCredsPath = path.join(homeDir, ".gemini", "oauth_creds.json");
   const oauthJson = readJsonObjectSafe(oauthCredsPath);
   if (
@@ -733,6 +754,10 @@ export function deleteEngineCredential(
     if (homeDir && unlinkSafe(path.join(homeDir, ".local", "share", "opencode", "auth.json"))) removed = true;
   } else if (engineId === "agy" && homeDir) {
     if (unlinkSafe(path.join(homeDir, ".gemini", "oauth_creds.json"))) removed = true;
+    if (unlinkSafe(path.join(homeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified"))) removed = true;
+    if (unlinkSafe(path.join(homeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified-session"))) {
+      removed = true;
+    }
   }
 
   return removed;

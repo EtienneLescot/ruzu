@@ -3658,10 +3658,22 @@ export async function createHubServer(opts: HubServerOptions = {}): Promise<HubS
         enginesDir,
         execFileImpl: opts.engineExecFile,
       })
-        .then((signedIn) => {
-          if (signedIn !== null && signedIn !== cachedAgySignedIn) {
-            cachedAgySignedIn = signedIn;
-            if (signedIn) authInvalidatedEngines.delete("agy");
+        .then(async (signedIn) => {
+          if (signedIn === null) return;
+          let changed = signedIn !== cachedAgySignedIn;
+          cachedAgySignedIn = signedIn;
+          if (signedIn) {
+            authInvalidatedEngines.delete("agy");
+            if (activeEngineId !== "agy") {
+              const currentEngines = listEnginesInfo();
+              const activeInfo = currentEngines.find((e) => e.id === activeEngineId);
+              if (!activeInfo?.installed || !activeInfo.hasCredentials) {
+                await switchActiveEngineInternal("agy");
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
             broadcast({ type: "engines:updated", active: activeEngineId, engines: listEnginesInfo() });
           }
         })
