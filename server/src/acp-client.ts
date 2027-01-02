@@ -5,6 +5,108 @@ import readline from "node:readline";
 import type { HubDatabase, ImageAttachment, MemoryRecord, ToolEventRecord, UserProfile } from "./db.js";
 import { killProcessTree } from "./engines.js";
 
+const GENERIC_RPC_ERROR_RE = /^(?:internal|server|unknown|unexpected)\s+error$/i;
+
+function extractDetailFromRpcData(data: unknown, depth = 0): string | null {
+  if (data == null || depth > 3) return null;
+
+  if (typeof data === "string") {
+    const trimmed = data.trim();
+    if (!trimmed) return null;
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        const nested = extractDetailFromRpcData(parsed, depth + 1);
+        if (nested) return nested;
+      } catch {
+        // Not valid JSON; check for embedded JSON below
+      }
+    }
+    const jsonStart = trimmed.indexOf("{");
+    const jsonEnd = trimmed.lastIndexOf("}");
+    if (jsonStart > 0 && jsonEnd > jsonStart) {
+      try {
+        const parsed = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)) as unknown;
+        const nested = extractDetailFromRpcData(parsed, depth + 1);
+        if (nested) return nested;
+      } catch {
+        // Fall through to raw string
+      }
+    }
+    return trimmed;
+  }
+
+  if (typeof data === "object" && !Array.isArray(data)) {
+    const obj = data as Record<string, unknown>;
+    let genericFallback: string | null = null;
+    for (const key of ["message", "detail", "details", "reason", "error_description"]) {
+      const val = obj[key];
+      if (typeof val === "string" && val.trim()) {
+        const resolved = extractDetailFromRpcData(val, depth + 1) ?? val.trim();
+        if (!GENERIC_RPC_ERROR_RE.test(resolved)) return resolved;
+        if (!genericFallback) genericFallback = resolved;
+      }
+    }
+    if (obj.error !== undefined) {
+      const nested = extractDetailFromRpcData(obj.error, depth + 1);
+      if (nested && !GENERIC_RPC_ERROR_RE.test(nested)) return nested;
+      if (nested && !genericFallback) genericFallback = nested;
+    }
+    if (obj.data !== undefined) {
+      const nested = extractDetailFromRpcData(obj.data, depth + 1);
+      if (nested && !GENERIC_RPC_ERROR_RE.test(nested)) return nested;
+      if (nested && !genericFallback) genericFallback = nested;
+    }
+    if (genericFallback) return genericFallback;
+    try {
+      const serialized = JSON.stringify(obj);
+      if (serialized && serialized !== "{}") return serialized;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function clampRpcErrorMessage(raw: string, maxLength = 280): string {
+  const compact = raw.replace(/\s+/g, " ").trim();
+  if (compact.length <= maxLength) return compact;
+  return `${compact.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+}
+
+export function formatAcpRpcErrorMessage(error: unknown, maxLength = 280): string {
+  if (!error || typeof error !== "object") {
+    return clampRpcErrorMessage(String(error ?? "ACP RPC error"), maxLength);
+  }
+  const errObj = error as { message?: unknown; code?: unknown; data?: unknown };
+  const baseMessage = typeof errObj.message === "string" ? errObj.message.trim() : "";
+  const detail = extractDetailFromRpcData(errObj.data);
+
+  if (detail) {
+    if (!baseMessage || GENERIC_RPC_ERROR_RE.test(baseMessage)) {
+      return clampRpcErrorMessage(detail, maxLength);
+    }
+    if (detail.toLowerCase().includes(baseMessage.toLowerCase())) {
+      return clampRpcErrorMessage(detail, maxLength);
+    }
+    if (baseMessage.toLowerCase().includes(detail.toLowerCase())) {
+      return clampRpcErrorMessage(baseMessage, maxLength);
+    }
+    return clampRpcErrorMessage(`${baseMessage}: ${detail}`, maxLength);
+  }
+
+  if (baseMessage) {
+    return clampRpcErrorMessage(baseMessage, maxLength);
+  }
+
+  try {
+    return clampRpcErrorMessage(JSON.stringify(error), maxLength);
+  } catch {
+    return "ACP RPC error";
+  }
+}
+
 export type SteeringCapability = "meta_steering" | "concurrent_prompt" | "none";
 export type TurnPriority = "user" | "background";
 
@@ -389,8 +491,8 @@ export class AcpClient {
       clearTimeout(entry.timer);
       this.pending.delete(msg.id);
       if (msg.error) {
-        const errObj = msg.error as { message?: string; code?: number };
-        const err = new Error(errObj.message || JSON.stringify(msg.error)) as Error & { code?: number };
+        const errObj = msg.error as { message?: string; code?: number; data?: unknown };
+        const err = new Error(formatAcpRpcErrorMessage(errObj)) as Error & { code?: number };
         if (typeof errObj.code === "number") err.code = errObj.code;
         entry.reject(err);
       } else {

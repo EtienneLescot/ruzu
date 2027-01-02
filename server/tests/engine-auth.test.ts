@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { AcpClient, formatAcpRpcErrorMessage } from "../src/acp-client.js";
 import { createHubServer, type HubServerHandle } from "../src/index.js";
 import { ConnectorSecretCipher } from "../src/connectors/crypto-store.js";
 import { HubDatabase } from "../src/db.js";
@@ -12,8 +13,10 @@ import {
   getActiveEngineEnv,
   getEngineConfigPaths,
   getEngineCredentialMeta,
+  installAcpEngine,
   isAcpAuthError,
   killProcessTree,
+  resolveAcpEngineLaunch,
   type AcpEngineInfo,
 } from "../src/engines.js";
 
@@ -38,17 +41,25 @@ rl.on("line", (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
 
+  const hyphenFlag = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, "use-hyphenated-chatgpt") : "";
+  const useHyphenatedMethod = Boolean(hyphenFlag && fs.existsSync(hyphenFlag));
+
   if (msg.method === "initialize") {
     send({
       jsonrpc: "2.0",
       id: msg.id,
       result: {
         protocolVersion: 1,
-        authMethods: [
-          { id: "chatgpt", name: "Login with ChatGPT" },
-          { id: "codex-api-key", name: "Codex API Key" },
-          { id: "openai-api-key", name: "OpenAI API Key" }
-        ]
+        authMethods: useHyphenatedMethod
+          ? [
+              { id: "api-key", name: "API Key" },
+              { id: "chat-gpt", name: "Login with ChatGPT" }
+            ]
+          : [
+              { id: "chatgpt", name: "Login with ChatGPT" },
+              { id: "codex-api-key", name: "Codex API Key" },
+              { id: "openai-api-key", name: "OpenAI API Key" }
+            ]
       }
     });
     return;
@@ -56,8 +67,9 @@ rl.on("line", (line) => {
 
   if (msg.method === "authenticate") {
     const methodId = msg.params?.methodId;
-    if (methodId !== "chatgpt") {
-      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unsupported method" } });
+    const expectedMethod = useHyphenatedMethod ? "chat-gpt" : "chatgpt";
+    if (methodId !== expectedMethod) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unsupported method: " + String(methodId) } });
       return;
     }
     const authId = msg.id;
@@ -1007,5 +1019,219 @@ setInterval(() => {}, 60000);
       await new Promise((r) => setTimeout(r, 80));
     }
     expect(portFreed).toBe(true);
+  });
+
+  it("selects hyphenated 'chat-gpt' authMethod advertised by @agentclientprotocol/codex-acp 2.18+", async () => {
+    await fetch(`${baseUrl}/api/engines/codex/credentials`, { method: "DELETE", headers: AUTH });
+    const cfgPaths = getEngineConfigPaths(enginesDir);
+    fs.mkdirSync(cfgPaths.codexHome, { recursive: true });
+    const hyphenFlag = path.join(cfgPaths.codexHome, "use-hyphenated-chatgpt");
+    fs.writeFileSync(hyphenFlag, "1", "utf8");
+
+    try {
+      const startRes = await fetch(`${baseUrl}/api/engines/codex/auth/start`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({ openInBrowser: false }),
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as { ok: boolean; sessionId: string; authUrl: string };
+      expect(started.ok).toBe(true);
+      expect(started.authUrl).toMatch(/^https:\/\/auth\.openai\.com\/oauth\/authorize\?/);
+
+      const redirectUri = new URL(started.authUrl).searchParams.get("redirect_uri")!;
+      const completeRes = await fetch(`${baseUrl}/api/engines/codex/auth/complete`, {
+        method: "POST",
+        headers: { ...AUTH, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: started.sessionId,
+          callbackUrlOrCode: `${redirectUri}?code=codex_hyphen_ok&state=state123`,
+          activate: true,
+        }),
+      });
+      expect(completeRes.status).toBe(200);
+      const completed = (await completeRes.json()) as { ok: boolean; active: string; engine: AcpEngineInfo };
+      expect(completed.ok).toBe(true);
+      expect(completed.active).toBe("codex");
+      expect(completed.engine.authMethod).toBe("oauth");
+    } finally {
+      fs.rmSync(hyphenFlag, { force: true });
+    }
+  });
+
+  it("resolves claude-agent-acp ahead of legacy claude-code-acp with empty launch args", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-claude-bin-"));
+    try {
+      const binDir = path.join(dir, "node_modules", ".bin");
+      fs.mkdirSync(binDir, { recursive: true });
+      fs.writeFileSync(path.join(binDir, "claude-code-acp"), "#!/usr/bin/env node\n", { mode: 0o755 });
+
+      const legacyLaunch = resolveAcpEngineLaunch("claude", { enginesDir: dir });
+      expect(path.basename(legacyLaunch.command)).toMatch(/^claude-code-acp/i);
+      expect(legacyLaunch.args).toEqual([]);
+
+      fs.writeFileSync(path.join(binDir, "claude-agent-acp"), "#!/usr/bin/env node\n", { mode: 0o755 });
+      const officialLaunch = resolveAcpEngineLaunch("claude", { enginesDir: dir });
+      expect(path.basename(officialLaunch.command)).toMatch(/^claude-agent-acp/i);
+      expect(officialLaunch.args).toEqual([]);
+
+      const cliLaunch = resolveAcpEngineLaunch("claude", {
+        customDetector: () => [
+          {
+            id: "claude",
+            name: "Claude Code",
+            command: "/usr/local/bin/claude",
+            installed: true,
+            description: "Claude",
+          },
+        ],
+      });
+      expect(cliLaunch.args).toEqual(["--acp"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it("uninstalls legacy @zed-industries/* packages before installing official @agentclientprotocol/*@latest", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-legacy-migrate-"));
+    try {
+      // Case 1: legacy codex package present in node_modules/@zed-industries/codex-acp
+      fs.mkdirSync(path.join(dir, "node_modules", "@zed-industries", "codex-acp"), { recursive: true });
+      const codexCalls: Array<{ file: string; args: readonly string[]; shell?: false }> = [];
+      await installAcpEngine("codex", {
+        enginesDir: dir,
+        execFileImpl: async (file, args, options) => {
+          codexCalls.push({ file, args, shell: options.shell });
+          return { stdout: "", stderr: "" };
+        },
+      });
+      expect(codexCalls).toHaveLength(2);
+      expect(codexCalls[0]).toEqual({
+        file: "npm",
+        args: ["uninstall", "--prefix", dir, "--no-audit", "--no-fund", "@zed-industries/codex-acp"],
+        shell: false,
+      });
+      expect(codexCalls[1]).toEqual({
+        file: "npm",
+        args: ["install", "--prefix", dir, "--no-audit", "--no-fund", "@agentclientprotocol/codex-acp@latest"],
+        shell: false,
+      });
+
+      // Case 2: legacy claude package recorded in package.json dependencies
+      fs.writeFileSync(
+        path.join(dir, "package.json"),
+        JSON.stringify({ dependencies: { "@zed-industries/claude-code-acp": "^0.14.0" } }),
+        "utf8"
+      );
+      const claudeCalls: Array<{ file: string; args: readonly string[]; shell?: false }> = [];
+      await installAcpEngine("claude", {
+        enginesDir: dir,
+        execFileImpl: async (file, args, options) => {
+          claudeCalls.push({ file, args, shell: options.shell });
+          return { stdout: "", stderr: "" };
+        },
+      });
+      expect(claudeCalls).toHaveLength(2);
+      expect(claudeCalls[0]).toEqual({
+        file: "npm",
+        args: ["uninstall", "--prefix", dir, "--no-audit", "--no-fund", "@zed-industries/claude-code-acp"],
+        shell: false,
+      });
+      expect(claudeCalls[1]).toEqual({
+        file: "npm",
+        args: ["install", "--prefix", dir, "--no-audit", "--no-fund", "@agentclientprotocol/claude-agent-acp@latest"],
+        shell: false,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it("extracts nested JSON-RPC msg.error.data details instead of opaque 'Internal error' and bounds length <= 280 chars", async () => {
+    expect(
+      formatAcpRpcErrorMessage({
+        code: -32603,
+        message: "Internal error",
+        data: '{"error":{"message":"The model gpt-5.3-codex is not accessible on this account"}}',
+      })
+    ).toBe("The model gpt-5.3-codex is not accessible on this account");
+
+    expect(
+      formatAcpRpcErrorMessage({
+        code: -32603,
+        message: "Internal error",
+        data: { message: "ChatGPT session expired" },
+      })
+    ).toBe("ChatGPT session expired");
+
+    expect(
+      formatAcpRpcErrorMessage({
+        code: -32603,
+        message: "Internal error",
+        data: { message: "Internal error", details: "Upstream 502 Bad Gateway" },
+      })
+    ).toBe("Upstream 502 Bad Gateway");
+
+    expect(
+      formatAcpRpcErrorMessage({
+        code: -32000,
+        message: "Request failed",
+        data: { error: { message: "401 Unauthorized: invalid_api_key" } },
+      })
+    ).toBe("Request failed: 401 Unauthorized: invalid_api_key");
+
+    const longMsg = formatAcpRpcErrorMessage({
+      code: -32603,
+      message: "Internal error",
+      data: { message: "X".repeat(500) },
+    });
+    expect(longMsg.length).toBeLessThanOrEqual(280);
+    expect(longMsg.endsWith("…")).toBe(true);
+
+    // End-to-end AcpClient verification: msg.error with generic "Internal error" + nested JSON in data.message
+    const errDir = fs.mkdtempSync(path.join(os.tmpdir(), "ruzu-acp-err-"));
+    const errScript = path.join(errDir, "mock-err-acp.mjs");
+    fs.writeFileSync(
+      errScript,
+      `
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-err-1" } });
+  } else if (msg.method === "session/prompt") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: { message: JSON.stringify({ error: { message: "model_not_in_accessible_catalog" } }) }
+      }
+    });
+  }
+});
+`,
+      "utf8"
+    );
+
+    const db = new HubDatabase(path.join(errDir, "err.sqlite"));
+    const client = new AcpClient(db, {
+      workspaceDir: errDir,
+      command: process.execPath,
+      args: [errScript],
+    });
+    try {
+      await expect(client.prompt({ text: "test prompt" })).rejects.toThrow("model_not_in_accessible_catalog");
+    } finally {
+      client.close();
+      db.close();
+      fs.rmSync(errDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 });

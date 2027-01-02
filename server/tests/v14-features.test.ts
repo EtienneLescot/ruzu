@@ -772,8 +772,8 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
     const base = `http://127.0.0.1:${hub.port}`;
 
     // Verify strict allowlist definitions & masking
-    expect(ENGINE_INSTALL_ALLOWLIST.claude?.packageName).toBe("@zed-industries/claude-code-acp");
-    expect(ENGINE_INSTALL_ALLOWLIST.codex?.packageName).toBe("@zed-industries/codex-acp");
+    expect(ENGINE_INSTALL_ALLOWLIST.claude?.packageName).toBe("@agentclientprotocol/claude-agent-acp");
+    expect(ENGINE_INSTALL_ALLOWLIST.codex?.packageName).toBe("@agentclientprotocol/codex-acp");
     expect(ENGINE_INSTALL_ALLOWLIST.opencode?.packageName).toBe("opencode-ai");
     expect(ENGINE_INSTALL_ALLOWLIST.agy).toBeUndefined();
     expect(maskApiKey("sk-ant-api03-secretvalue9f2b")).toBe("sk-a…9f2b");
@@ -795,7 +795,7 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
     const codexBefore = list1.engines.find((e) => e.id === "codex")!;
     expect(codexBefore.installed).toBe(false);
     expect(codexBefore.installable).toBe(true);
-    expect(codexBefore.packageName).toBe("@zed-industries/codex-acp");
+    expect(codexBefore.packageName).toBe("@agentclientprotocol/codex-acp");
     expect(codexBefore.envKeyName).toBe("OPENAI_API_KEY");
     expect(codexBefore.hasCredentials).toBe(false);
 
@@ -827,7 +827,7 @@ describe("Ruzu v1.4.0 backend, E2EE Push, VAPID Web Push, Omnichannel Bridges, M
       enginesDir,
       "--no-audit",
       "--no-fund",
-      "@zed-industries/codex-acp",
+      "@agentclientprotocol/codex-acp@latest",
     ]);
 
     // Save encrypted credentials for BOTH claude and codex

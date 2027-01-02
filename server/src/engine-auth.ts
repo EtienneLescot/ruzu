@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import type { ConnectorSecretCipher } from "./connectors/crypto-store.js";
+import { formatAcpRpcErrorMessage } from "./acp-client.js";
 import type { HubDatabase } from "./db.js";
 import {
   deleteEngineCredential,
@@ -545,8 +546,7 @@ export class EngineAuthManager {
           clearTimeout(entry.timer);
           pendingRpcs.delete(msg.id);
           if (msg.error) {
-            const errObj = msg.error as { message?: string };
-            entry.reject(new Error(errObj.message || JSON.stringify(msg.error)));
+            entry.reject(new Error(formatAcpRpcErrorMessage(msg.error)));
           } else {
             entry.resolve(msg.result);
           }
@@ -619,9 +619,10 @@ export class EngineAuthManager {
     const methods = Array.isArray(initResult?.authMethods) ? initResult.authMethods : [];
     let selectedMethodId: string | null = null;
     if (engineId === "codex") {
-      const chatgptMethod = methods.find((m) => m.id === "chatgpt") ??
+      const chatgptMethod =
+        methods.find((m) => typeof m.id === "string" && /^chat-?gpt$/i.test(m.id.trim())) ??
         methods.find((m) => typeof m.id === "string" && !/api[-_]?key/i.test(m.id));
-      selectedMethodId = chatgptMethod?.id || "chatgpt";
+      selectedMethodId = chatgptMethod?.id || "chat-gpt";
     } else {
       const oauthMethod = methods.find(
         (m) =>

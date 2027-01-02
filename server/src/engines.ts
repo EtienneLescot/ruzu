@@ -34,6 +34,7 @@ export interface ResolvedEngineLaunch {
 export interface EngineInstallSpec {
   packageName: string;
   envKeyName: string;
+  legacyPackageName?: string;
 }
 
 export interface EngineOAuthSpec {
@@ -58,12 +59,14 @@ export interface EngineConfigPaths {
  */
 export const ENGINE_INSTALL_ALLOWLIST: Readonly<Partial<Record<AcpEngineId, EngineInstallSpec>>> = Object.freeze({
   claude: {
-    packageName: "@zed-industries/claude-code-acp",
+    packageName: "@agentclientprotocol/claude-agent-acp",
     envKeyName: "ANTHROPIC_API_KEY",
+    legacyPackageName: "@zed-industries/claude-code-acp",
   },
   codex: {
-    packageName: "@zed-industries/codex-acp",
+    packageName: "@agentclientprotocol/codex-acp",
     envKeyName: "OPENAI_API_KEY",
+    legacyPackageName: "@zed-industries/codex-acp",
   },
   opencode: {
     packageName: "opencode-ai",
@@ -237,16 +240,18 @@ const ENGINE_DEFINITIONS: EngineDefinition[] = [
     candidatePaths: () =>
       [
         process.env.CLAUDE_ACP_COMMAND,
+        "/home/node/.local/bin/claude-agent-acp",
+        "/usr/local/bin/claude-agent-acp",
         "/home/node/.local/bin/claude-code-acp",
         "/usr/local/bin/claude-code-acp",
         "/home/node/.local/bin/claude",
         "/usr/local/bin/claude",
       ].filter((v): v is string => Boolean(v)),
-    candidateBins: ["claude-code-acp", "claude"],
+    candidateBins: ["claude-agent-acp", "claude-code-acp", "claude"],
     resolveArgs: (cmd) =>
       parseJsonArgsEnv(
         process.env.CLAUDE_ACP_ARGS,
-        /claude-code-acp/i.test(cmd) ? [] : ["--acp"]
+        /claude-(?:agent|code)-acp/i.test(cmd) ? [] : ["--acp"]
       ),
   },
   {
@@ -999,6 +1004,22 @@ function defaultExecFile(
   });
 }
 
+function hasLegacyPackageInstalled(enginesDir: string, legacyPackageName: string): boolean {
+  const pkgDir = path.join(enginesDir, "node_modules", ...legacyPackageName.split("/"));
+  if (fs.existsSync(pkgDir)) return true;
+  const manifest = readJsonObjectSafe(path.join(enginesDir, "package.json"));
+  if (!manifest) return false;
+  for (const field of ["dependencies", "optionalDependencies", "devDependencies"]) {
+    const section = manifest[field];
+    if (section && typeof section === "object" && !Array.isArray(section)) {
+      if (Object.prototype.hasOwnProperty.call(section, legacyPackageName)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function installAcpEngine(
   engineId: string,
   opts?: {
@@ -1026,9 +1047,31 @@ export async function installAcpEngine(
   locks?.add(cleanId);
   try {
     const runner = opts?.execFileImpl ?? defaultExecFile;
+    if (spec.legacyPackageName && hasLegacyPackageInstalled(enginesDir, spec.legacyPackageName)) {
+      try {
+        await runner(
+          "npm",
+          ["uninstall", "--prefix", enginesDir, "--no-audit", "--no-fund", spec.legacyPackageName],
+          {
+            timeout: 2 * 60_000,
+            maxBuffer: 4 * 1024 * 1024,
+            shell: false,
+          }
+        );
+      } catch {
+        try {
+          fs.rmSync(
+            path.join(enginesDir, "node_modules", ...spec.legacyPackageName.split("/")),
+            { recursive: true, force: true }
+          );
+        } catch {
+          // Ignore fallback cleanup failure and proceed with install
+        }
+      }
+    }
     await runner(
       "npm",
-      ["install", "--prefix", enginesDir, "--no-audit", "--no-fund", spec.packageName],
+      ["install", "--prefix", enginesDir, "--no-audit", "--no-fund", `${spec.packageName}@latest`],
       {
         timeout: 5 * 60_000,
         maxBuffer: 4 * 1024 * 1024,
